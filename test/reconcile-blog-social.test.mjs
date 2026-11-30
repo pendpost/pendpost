@@ -36,7 +36,11 @@ assert.equal(zurichIso('2026-07-14', '17:00'), '2026-07-14T17:00:00+02:00');
   assert.equal(ig.type, 'image');
   assert.equal(ig.imageUrl, 'https://pendpost.com/og/blog/demo-post.png');
   assert.equal(ig.path, 'data/media/blog-og-demo-post.png');
-  assert.equal(ig.scheduledAt, '2026-11-03T17:00:00+01:00');
+  assert.equal(ig.scheduledAt, '2026-11-03T17:30:00+01:00');
+  // Every lane posts in the afternoon, well after the release rebuild (GitHub can
+  // delay the scheduled run by hours; the morning slots once linked a 404).
+  assert.equal(drafts[0].scheduledAt, '2026-11-03T15:30:00+01:00');
+  for (const d of drafts) assert.ok(d.scheduledAt.slice(11, 16) >= '15:30', `${d.id} at ${d.scheduledAt}`);
   // Never carries approval state: drafts only.
   for (const d of drafts) assert.equal('approved' in d, false);
 }

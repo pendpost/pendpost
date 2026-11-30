@@ -72,7 +72,7 @@ try {
     actor: 'agent:claude',
   });
   assert.ok(cp.ok, `createPost(r1): ${JSON.stringify(cp)}`);
-  const ap = await approvePost({ campaign: 'crash', postId: 'r1', actor: 'owner' });
+  const ap = await approvePost({ late: 'now', campaign: 'crash', postId: 'r1', actor: 'owner' });
   assert.ok(ap.ok, `approvePost(r1): ${JSON.stringify(ap)}`);
 
   for (let t = 1; t <= TICKS; t++) await runDueExclusive('scheduler', { campaign: 'crash', postId: 'r1' });
@@ -105,7 +105,7 @@ try {
     actor: 'agent:claude',
   });
   assert.ok(cx.ok, `createPost(x1): ${JSON.stringify(cx)}`);
-  const ax = await approvePost({ campaign: 'crash', postId: 'x1', actor: 'owner' });
+  const ax = await approvePost({ late: 'now', campaign: 'crash', postId: 'x1', actor: 'owner' });
   assert.ok(ax.ok, `approvePost(x1): ${JSON.stringify(ax)}`);
   for (let t = 1; t <= TICKS; t++) await runDueExclusive('scheduler', { campaign: 'crash', postId: 'x1' });
   p = getPost('crash', 'x1');

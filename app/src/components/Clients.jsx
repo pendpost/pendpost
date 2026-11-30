@@ -351,7 +351,7 @@ export default function Clients({ createIntent = false, onCreateIntentConsumed }
   const [announce, setAnnounce] = useState(''); // SR-only confirmation of the active-client switch
   const [actionError, setActionError] = useState(null);
 
-  const clients = data?.clients || [];
+  const clients = useMemo(() => data?.clients || [], [data?.clients]);
   // Archived projects sink to the bottom (stable within each group) and read
   // muted, so the active roster stays front-and-centre while a one-click restore
   // stays fully legible. Only the table order changes - counts/forms keep `clients`.

@@ -55,7 +55,7 @@ async function approvedXPost(camp, id) {
     actor: 'agent:claude',
   });
   assert.ok(cp.ok, `createPost(${id}): ${JSON.stringify(cp)}`);
-  const ap = await approvePost({ campaign: camp, postId: id, actor: 'owner' });
+  const ap = await approvePost({ late: 'now', campaign: camp, postId: id, actor: 'owner' });
   assert.ok(ap.ok, `approvePost(${id}): ${JSON.stringify(ap)}`);
 }
 

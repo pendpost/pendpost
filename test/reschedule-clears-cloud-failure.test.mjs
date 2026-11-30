@@ -43,7 +43,7 @@ try {
     actor: 'agent:claude',
   });
   assert.ok(cp.ok, `createPost: ${JSON.stringify(cp)}`);
-  const ap = await approvePost({ campaign: 'growth', postId: 'ig29', actor: 'owner' });
+  const ap = await approvePost({ late: 'now', campaign: 'growth', postId: 'ig29', actor: 'owner' });
   assert.ok(ap.ok, `approvePost: ${JSON.stringify(ap)}`);
 
   // Seed the relics a failed-then-abandoned cloud attempt leaves behind.

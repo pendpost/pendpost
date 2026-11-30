@@ -82,7 +82,7 @@ const fired = (postId, res) => readPost(postId).status === 'posted' || res.ran.s
 async function addAckedReel(postId) {
   cloudDown = false;
   await createPost({ campaign: CAMP, post: { id: postId, type: 'reel', platforms: ['instagram'], scheduledAt: SLOT, path: 'data/media/clip.mp4', caption: `a quiet clip ${postId}` }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId, actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId, actor: 'owner' });
   if (!planAbs) planAbs = path.resolve(WS, loadPlanStore().campaigns.find((cc) => cc.id === CAMP).path);
   await cloud.pushApprovedJobs();
   const { saveState } = await import('../lib/state.mjs');
@@ -120,7 +120,7 @@ try {
   await holdOnce('p-edit', 'edit variant');
   const u = await updatePost({ campaign: CAMP, postId: 'p-edit', ifRev: postRev(readPost('p-edit')), fields: { caption: 'a quiet clip, edited' }, actor: 'owner' });
   ok(u && u.ok === true, 'the owner edited the held post');
-  await approvePost({ campaign: CAMP, postId: 'p-edit', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'p-edit', actor: 'owner' });
   const t3 = await runDueExclusive('scheduler');
   ok(!fired('p-edit', t3), 'after edit + re-approve the post is STILL held (the cloud still has a job for it)');
 
@@ -132,7 +132,7 @@ try {
   setBrandAlwaysOn(CLIENT, false);
   await runDueExclusive('scheduler'); // paused tick: pruneCloudMarkers reaps the non-open post's markers
   ok(!((loadState().cloudAccepted || {})[`${CAMP}:p-paused:meta`]), 'the paused tick pruned the edited (non-open) post\'s push-ack');
-  await approvePost({ campaign: CAMP, postId: 'p-paused', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'p-paused', actor: 'owner' });
   setBrandAlwaysOn(CLIENT, true);
   const t4 = await runDueExclusive('scheduler');
   ok(!fired('p-paused', t4), 'after the prune, re-approve and resume the post is STILL held');

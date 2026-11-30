@@ -112,7 +112,7 @@ try {
   let p = getPost('ds1');
   ok(JSON.stringify(p.ttInteraction) === JSON.stringify(goodInteraction) && p.spoilerText === 'spoilers' && p.xReplySettings === 'following', 'all three persist through createPost');
 
-  const appr = await approvePost({ campaign: CAMP, postId: 'ds1', actor: 'owner' });
+  const appr = await approvePost({ late: 'now', campaign: CAMP, postId: 'ds1', actor: 'owner' });
   ok(appr.ok, 'owner approves the agent-created post');
   p = getPost('ds1');
   ok(!p.editedSinceApproval, 'a freshly-approved post is NOT flagged edited-since-approval');

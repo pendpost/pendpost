@@ -118,7 +118,8 @@ describe('fmtFull (the full stamp: weekday + date + time)', () => {
     expect(out).toContain('09:00');
     // The regression this replaced: "Mittwoch, 22. Juli 2026 um 09:00".
     expect(out).not.toMatch(/Mittwoch|Juli|\bum\b/);
-    expect(out.length).toBeLessThan(25);
+    // The four-digit year (P6, 19.11.2026) is the longest it gets: "Wed, 07/22/2026 · 09:00 AM".
+    expect(out.length).toBeLessThan(28);
   });
 
   it('is composed from fmtStampShort, so the app has ONE date+time style', () => {

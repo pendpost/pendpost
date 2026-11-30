@@ -5,8 +5,10 @@
 // entry per article: an X thread, a Mastodon post, a Nostr note and an
 // Instagram caption). This script turns that file into drafts in the local
 // Studio, in campaign blog-<YYYY-MM>, scheduled on each article's publish day:
-//   X thread 09:30, Mastodon 10:30, Nostr 11:30, Instagram 17:00 (Europe/Zurich)
-// so every lane posts after the 05:00 UTC rebuild has put the article live.
+//   X thread 15:30, Mastodon 16:00, Nostr 16:30, Instagram 17:30 (Europe/Zurich)
+// so every lane posts well after the release rebuild has put the article live
+// (first run just past midnight Zurich, backups at 05:17 and 10:47; GitHub can
+// delay a scheduled run by hours, so the slots keep a wide margin).
 //
 // Drafts only: it never approves (actor agent:reconciler is bound by the
 // no-self-approval rule anyway), and the founder approves in the Studio.
@@ -42,7 +44,7 @@ const SITE = 'https://pendpost.com';
 const STUDIO = `http://127.0.0.1:${process.env.PENDPOST_PORT || 8090}`;
 const ACTOR = 'agent:reconciler';
 const TZ = 'Europe/Zurich';
-const SLOTS = { x: '09:30', mastodon: '10:30', nostr: '11:30', instagram: '17:00' };
+const SLOTS = { x: '15:30', mastodon: '16:00', nostr: '16:30', instagram: '17:30' };
 
 function parseArgs(argv) {
   const out = {};

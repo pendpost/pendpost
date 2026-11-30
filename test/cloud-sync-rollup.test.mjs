@@ -51,7 +51,7 @@ async function seed(id, { failure = null } = {}) {
     assert.ok(c.ok, `${id} createCampaign: ${JSON.stringify(c)}`);
     const p = await createPost({ campaign: `${id}-camp`, post: { id: `${id}-1`, type: 'text', platforms: ['linkedin'], caption: `${id} launch note\nsecond line`, scheduledAt: RECENT }, actor: 'agent:claude' });
     assert.ok(p.ok, `${id} createPost: ${JSON.stringify(p)}`);
-    const a = await approvePost({ campaign: `${id}-camp`, postId: `${id}-1`, actor: 'owner' });
+    const a = await approvePost({ late: 'now', campaign: `${id}-camp`, postId: `${id}-1`, actor: 'owner' });
     assert.ok(a.ok, `${id} approvePost: ${JSON.stringify(a)}`);
     const s = loadState();
     s.cloudContact = { okAt: new Date().toISOString() };

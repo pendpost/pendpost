@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ShieldCheck, ExternalLink, Send, CalendarDays, List as ListIcon, ChevronLeft, ChevronRight, Recycle } from 'lucide-react';
 import { useAccounts, verifyPost } from '../lib/api.js';
 import { useT } from '../lib/i18n.js';
-import { StatusPill, CoverThumb, LaneTile, PlatformIcons, EYEBROW, PLATFORM_META, INNER_SURFACE, Skeleton, Segmented } from './ui.jsx';
+import { StatusPill, CoverThumb, PlatformIcons, EYEBROW, PLATFORM_META, INNER_SURFACE, Skeleton, Segmented } from './ui.jsx';
 import { Tip } from './ui/Tooltip.jsx';
 import ActionButton from './ui/ActionButton.jsx';
 import ActionError from './ui/ActionError.jsx';
@@ -99,8 +99,9 @@ function Row({ post, onOpen, t, recyclable = false, onRecycle }) {
     if (out) throw { canceled: true };
   };
   // The media-first row (the Freigaben row's rule, 2026-11-05): the post's real picture at its
-  // real aspect in a 56px column (a quiet lane tile for a text post, never a fake image of its
-  // own words), then the meta line, a bold title ONLY when a lane publishes one
+  // real aspect in a 56px column, then the meta line. A text post has no media column at all
+  // (UX round 10): a grey lane tile only repeated the platform glyph the meta line shows, and
+  // never a fake image of its own words. Then a bold title ONLY when a lane publishes one
   // (postPublishedTitle) and the caption as ONE paragraph. A post with neither falls back to
   // its name (postDisplayTitle), muted.
   const title = postPublishedTitle(post);
@@ -117,13 +118,11 @@ function Row({ post, onOpen, t, recyclable = false, onRecycle }) {
           onClick={() => onOpen(post)}
           className="flex min-w-0 flex-1 items-start gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
         >
-          <span data-row-media="" aria-hidden="true" className="block w-14 shrink-0">
-            {hasVisual(post) ? (
+          {hasVisual(post) ? (
+            <span data-row-media="" aria-hidden="true" className="block w-14 shrink-0">
               <CoverThumb media={post.media} image={post.image} className={`block w-full ${gridDisplayAspect(post)} rounded-lg`} />
-            ) : (
-              <LaneTile platform={post.platforms?.[0]} className="w-full" />
-            )}
-          </span>
+            </span>
+          ) : null}
           <span className="flex min-w-0 flex-1 flex-col gap-1">
             <span data-row-meta="" className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-zinc-600 dark:text-zinc-300">
               <PlatformIcons platforms={post.platforms || []} />

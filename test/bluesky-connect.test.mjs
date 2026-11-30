@@ -146,7 +146,7 @@ try {
   for (const id of ['b-cred', 'b-old', 'b-dup', 'x-cred']) {
     const r = await createPost({ campaign: 'bsky', post: { id, type: 'text', platforms: ['x'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'a short honest note' }, actor: 'agent:claude' });
     assert.ok(r.ok, `createPost(${id}): ${JSON.stringify(r)}`);
-    const a = await approvePost({ campaign: 'bsky', postId: id, actor: 'owner' });
+    const a = await approvePost({ late: 'now', campaign: 'bsky', postId: id, actor: 'owner' });
     assert.ok(a.ok, `approvePost(${id}): ${JSON.stringify(a)}`);
   }
   const planPath = resolvePlanPath(loadPlanStore().campaigns.find((c) => c.id === 'bsky').path);

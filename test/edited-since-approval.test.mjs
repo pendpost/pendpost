@@ -57,7 +57,7 @@ try {
     'postContentHash changes when a content field changes');
 
   // ---- approve: stamps approvedContentHash, no edited flag --------------------
-  const appr = await approvePost({ campaign: CAMP, postId: 'p1', actor: 'owner' });
+  const appr = await approvePost({ late: 'now', campaign: CAMP, postId: 'p1', actor: 'owner' });
   ok(appr.ok, 'owner approves the agent-created post (not self-approval)');
   let p = getPost('p1');
   ok(p.approval === 'approved', 'post is approved');
@@ -88,7 +88,7 @@ try {
 
   // ---- SCHEDULING-only edit does NOT flag ------------------------------------
   // Re-approve to clear, then move only the time.
-  await approvePost({ campaign: CAMP, postId: 'p1', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'p1', actor: 'owner' });
   p = getPost('p1');
   ok(!p.editedSinceApproval, 're-approval clears the flag');
   r = await updatePost({ campaign: CAMP, postId: 'p1', ifRev: p.rev, fields: { scheduledAt: '2020-02-02T00:00:00Z' }, actor: 'owner' });
@@ -138,7 +138,7 @@ try {
     post: { id: 'legacy', type: 'reel', platforms: ['instagram'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'legacy approved copy' },
     actor: 'agent:claude',
   });
-  await approvePost({ campaign: CAMP, postId: 'legacy', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'legacy', actor: 'owner' });
   makeLegacy('legacy');
   ok(getPost('legacy').approval === 'approved' && !readRaw('legacy').approvedContentHash,
     'legacy fixture: approved with no approvedContentHash on disk');
@@ -185,7 +185,7 @@ try {
 
   // Re-approval re-stamps the hash of the current content.
   await updatePost({ campaign: CAMP, postId: 'legacy', ifRev: getPost('legacy').rev, fields: { caption: 'legacy edit two' }, actor: 'owner' });
-  await approvePost({ campaign: CAMP, postId: 'legacy', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'legacy', actor: 'owner' });
   ok(!getPost('legacy').editedSinceApproval && readRaw('legacy').approvedContentHash === postContentHash(readRaw('legacy')),
     're-approving the edited legacy post stamps the hash of the current content');
   ok(!('legacyBaselineHash' in readRaw('legacy')), 're-approval drops the legacy baseline');

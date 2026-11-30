@@ -42,6 +42,25 @@ function laneFromMessage(message) {
   return m && (PLATFORM_META[m[1]] || m[1] === 'meta') ? m[1] : null;
 }
 
+// An X media upload step the platform refused (scripts/x-social.mjs uploadStageError):
+// "X media upload failed at initialize for image 2 of 4: HTTP 400 - <X's words>". The
+// engine records these as media_upload_rejected; the cloud carries the same text with a
+// "x: " prefix. Returns { step, kind, n, m, status } or null.
+const MEDIA_UPLOAD_RE = /\bmedia upload failed at (\w+) for (image|video|GIF) (\d+) of (\d+): HTTP (\d{3})\b/i;
+export function mediaUploadStage(message) {
+  const m = String(message || '').match(MEDIA_UPLOAD_RE);
+  if (!m) return null;
+  return { step: m[1], kind: m[2].toLowerCase(), n: Number(m[3]), m: Number(m[4]), status: Number(m[5]) };
+}
+// The statuses that mean the platform refused the upload itself. 413 keeps its own
+// "too large" sentence; 401/402/403/429/5xx keep the credential, credits, permission,
+// rate-limit and outage sentences.
+const MEDIA_UPLOAD_REFUSED = new Set([400, 415, 422]);
+function mediaUploadKey(stage) {
+  if (stage.kind === 'video') return 'failure.mediaUploadVideo';
+  return stage.m > 1 ? 'failure.mediaUpload' : 'failure.mediaUploadImage';
+}
+
 // errorCode (local engine / activity feed) -> copy key. Checked before any text pattern:
 // the code is the engine's own classification and the most reliable signal.
 const CODE_KEYS = {
@@ -81,6 +100,10 @@ export function failureKey({ message, code, haltCode } = {}) {
   // missing, reconnecting fixes it" (there was nothing to reconnect). postIssue reads the
   // same predicate, so the sentence and its Connect button always agree.
   if (isNotConnectedFailure({ code, message: s })) return 'issue.notConnected';
+  // X refused a media UPLOAD, not the post: say which file, never "rejected the post as
+  // invalid" (19.11.2026, d00-x-en: a retired upload protocol read as a broken post).
+  const upload = mediaUploadStage(s);
+  if (upload && MEDIA_UPLOAD_REFUSED.has(upload.status)) return mediaUploadKey(upload);
   if (code && CODE_KEYS[code]) return CODE_KEYS[code];
   if (haltCode && CODE_KEYS[haltCode]) return CODE_KEYS[haltCode];
   if (!s) return null;
@@ -122,8 +145,17 @@ export function humanizeFailure(failure, t) {
   const raw = typeof f.message === 'string' && f.message.trim() ? f.message.trim() : null;
   const lane = f.lane || laneFromMessage(raw);
   const name = laneLabel(lane) || t('failure.platform');
-  const key = failureKey({ message: raw, code: f.code, haltCode: f.haltCode });
-  return { text: t(key || 'failure.generic', { lane: name }), raw, known: Boolean(key) };
+  let key = failureKey({ message: raw, code: f.code, haltCode: f.haltCode });
+  const vars = { lane: name };
+  if (key && key.startsWith('failure.mediaUpload')) {
+    const stage = mediaUploadStage(raw);
+    vars.n = stage.n;
+    vars.m = stage.m;
+    // A Studio build whose locale pack predates these keys says the generic sentence
+    // rather than a raw key id.
+    if (t(key, vars) === key) key = 'failure.generic';
+  }
+  return { text: t(key || 'failure.generic', vars), raw, known: Boolean(key) };
 }
 
 // A live connection check (Setup's health probe) is not a post, so only the sentences that
@@ -251,6 +283,9 @@ function approveRefusal(err, t) {
       : t(base, { lanes: lanesText });
     return { text, recovery, lane: setupEntry?.platform || null };
   }
+  // P1: a post past its slot is asked about (send now / next free slot). Every approve surface
+  // shows that choice instead; this sentence only reads if one ever lets the refusal through.
+  if (code === 'late_choice') return { text: t('approve.error.lateChoice') };
   if (code === 'unknown_post') return { text: t('action.error.unknownPost') };
   if (code === 'unknown_campaign') return { text: t('action.error.unknownCampaign') };
   if (code === 'dev_readonly') return { text: t('action.error.devReadonly') };

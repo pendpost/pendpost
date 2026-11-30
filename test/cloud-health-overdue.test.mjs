@@ -34,7 +34,7 @@ const hasOverdueCode = (h, postId) => h.blockerCodes.some((c) => c.code === 'blo
 try {
   await createCampaign({ id: CAMP, note: 'blog', timezone: 'UTC', actor: 'owner' });
   await createPost({ campaign: CAMP, post: { id: POST, type: 'text', platforms: ['linkedin'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'a quiet blog post' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: POST, actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: POST, actor: 'owner' });
   // The guard is meaningful only when the scheduler is ON (an OFF scheduler is surfaced
   // separately); enable it directly (no real timer needed for the read).
   const s = loadState(); s.scheduler = { ...(s.scheduler || {}), enabled: true }; saveState();

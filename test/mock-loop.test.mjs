@@ -53,11 +53,11 @@ try {
   ok(!getPost().ids.igMediaId, 'draft did not publish (no platform id minted)');
 
   // 3. no self-approval: the creating actor cannot approve its own draft.
-  const self = await approvePost({ campaign: CAMP, postId: POST, actor: 'agent:claude' });
+  const self = await approvePost({ late: 'now', campaign: CAMP, postId: POST, actor: 'agent:claude' });
   ok(self.code === 'invalid_input', 'creator cannot self-approve (no-self-approval enforced)');
 
   // 4. the owner approves (a different actor).
-  const appr = await approvePost({ campaign: CAMP, postId: POST, actor: 'owner' });
+  const appr = await approvePost({ late: 'now', campaign: CAMP, postId: POST, actor: 'owner' });
   assert.ok(appr.ok, `approvePost: ${JSON.stringify(appr)}`);
   ok(getPost().approval === 'approved', 'owner approved the post');
 
@@ -132,9 +132,9 @@ try {
     });
     assert.ok(created.ok, `beta createPost: ${JSON.stringify(created)}`);
     // The approval gate still starts closed and self-approval is still refused.
-    const self = await approvePost({ campaign: BCAMP, postId: BPOST, actor: 'agent:claude' });
+    const self = await approvePost({ late: 'now', campaign: BCAMP, postId: BPOST, actor: 'agent:claude' });
     assert.strictEqual(self.code, 'invalid_input', `beta self-approve must be refused: ${JSON.stringify(self)}`);
-    const appr = await approvePost({ campaign: BCAMP, postId: BPOST, actor: 'owner' });
+    const appr = await approvePost({ late: 'now', campaign: BCAMP, postId: BPOST, actor: 'owner' });
     assert.ok(appr.ok, `beta approvePost: ${JSON.stringify(appr)}`);
     await runDueExclusive('owner', { campaign: BCAMP, postId: BPOST });
     const ins = await fetchInsights({ campaign: BCAMP });

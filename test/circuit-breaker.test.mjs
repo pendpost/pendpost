@@ -52,7 +52,7 @@ async function approvedIgPost(camp, id, caption = 'a quiet behind the scenes cli
     actor: 'agent:claude',
   });
   assert.ok(cp.ok, `createPost(${camp}/${id}): ${JSON.stringify(cp)}`);
-  const ap = await approvePost({ campaign: camp, postId: id, actor: 'owner' });
+  const ap = await approvePost({ late: 'now', campaign: camp, postId: id, actor: 'owner' });
   assert.ok(ap.ok, `approvePost(${camp}/${id}): ${JSON.stringify(ap)}`);
 }
 

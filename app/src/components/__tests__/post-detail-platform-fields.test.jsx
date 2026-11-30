@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, within, fireEvent, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect } from 'vitest';
 import { axeClean } from '../../test-utils/axe.js';
@@ -58,7 +58,11 @@ function renderDetail(post, locale = 'en') {
 
 // The content region is the dialog minus the Platforms status list, so a field
 // label assertion is not confused by a platform's own name in the status rows.
+// P7 (19.11.2026): the empty rare fields wait behind one "N more fields" control. These tests
+// are about which fields are RELEVANT per platform, so they open it first and read them all.
 function contentLabels() {
+  const more = screen.queryByRole('button', { name: /more fields?$/ });
+  if (more) act(() => { fireEvent.click(more); });
   return screen.queryAllByRole('textbox').map((el) => el.getAttribute('aria-label')).filter(Boolean);
 }
 

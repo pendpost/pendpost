@@ -410,3 +410,56 @@ describe('NeedsYouTray fold', () => {
     }
   });
 });
+
+// P9 (owner, 19.11.2026): with TILL active the badge said 7 while the tray showed three lines,
+// two of them another project's. The project in view leads and is what the count counts; each
+// other project folds into ONE line with its own count that opens its lines in place.
+describe('NeedsYouTray: the project in view first', () => {
+  const other = (post) => ({ ...post, clientId: 'pendpost', clientName: 'pendpost' });
+
+  it('counts the project in view only, and folds the other project into one line', async () => {
+    const user = userEvent.setup();
+    renderTray({ posts: [li('l1'), other(bsky('r1')), other(bsky('r2')), other(xEdit('x1'))], activeClientId: 'acme' });
+    const tray = screen.getByRole('region', { name: /Needs you/ });
+    expect(within(tray).getByRole('heading')).toHaveTextContent('1');
+    let rows = within(tray).getAllByRole('listitem');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent('LinkedIn needs a new sign-in');
+    expect(rows[1]).toHaveTextContent('pendpost · 3 posts');
+    expect(within(tray).queryByText(/Bluesky not connected/)).toBeNull();
+
+    const show = within(tray).getByRole('button', { name: 'Show pendpost' });
+    expect(show).toHaveAttribute('aria-expanded', 'false');
+    await user.click(show);
+    rows = within(tray).getAllByRole('listitem');
+    expect(rows).toHaveLength(4);
+    expect(rows[2]).toHaveTextContent('Bluesky not connected');
+    // Under its project's line the cause does not repeat the project chip.
+    expect(rows[2]).not.toHaveTextContent(/pendpost/);
+    await user.click(within(tray).getByRole('button', { name: 'Hide pendpost' }));
+    expect(within(tray).getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('All projects in view: no folding, every line keeps its project chip', () => {
+    renderTray({ posts: [li('l1'), other(bsky('r1'))], activeClientId: 'acme', allClients: true });
+    const tray = screen.getByRole('region', { name: /Needs you/ });
+    expect(within(tray).getByRole('heading')).toHaveTextContent('2');
+    expect(within(tray).queryByRole('button', { name: /Show pendpost/ })).toBeNull();
+    expect(within(tray).getByText(/Bluesky not connected/).closest('li')).toHaveTextContent('pendpost');
+  });
+
+  it('the folded header icon counts the project in view too', () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const posts = [li('l1'), other(bsky('r1')), other(bsky('r2'))];
+    render(
+      <QueryClientProvider client={qc}>
+        <I18nProvider locale="en">
+          <TooltipProvider>
+            <NeedsYouToggle groups={groupIssues(posts, setup)} system={[]} posts={posts} activeClientId="acme" onOpen={() => {}} />
+          </TooltipProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole('button', { name: 'Needs you, 1' })).toHaveTextContent('1');
+  });
+});

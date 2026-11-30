@@ -41,7 +41,13 @@ pendpost speaks MCP over stdio. Add this entry to the client's MCP settings file
 On Windows, if `npx` is not found, use `"command": "cmd"` with
 `"args": ["/c", "npx", "-y", "pendpost", "--stdio"]`.
 
-The first start downloads the package and can take up to a minute. The same process also
+The first start downloads the package and can take up to a minute. If a pendpost is already
+running on port 8090 (for example the dashboard), `--stdio` attaches to it instead of starting a
+second server; set `PENDPOST_STDIO_ATTACH=off` to disable that.
+
+The full server lists 138 tools. To keep an agent's context small, add
+`"PENDPOST_TOOLSET": "core"` to `env` (only the 17 core draft-and-schedule tools (approval stays with you, in the dashboard) are listed),
+or use `http://127.0.0.1:8090/mcp?toolset=core` over HTTP. The same process also
 serves the approval dashboard at http://127.0.0.1:8090 (loopback only).
 
 ## 3. Check that it works
@@ -58,11 +64,18 @@ campaign, and every publish goes to a fake driver.
 ## 4. Connecting a platform (optional, user-driven)
 
 Publishing to a real platform needs that platform's credential. Read `setup` from
-`pendpost_health` and follow `setup.<platform>.playbook` step by step. Rules:
+`pendpost_health`. `setup.platforms` is an array of `{ platform, status, playbook, connectAction, ... }`,
+one entry per platform; find the entry whose `platform` matches and follow its `playbook` step by
+step. Rules:
 
 - You may write non-secret identifiers (a page id, an organization URN) with `config_set`.
 - You never read, type, paste or store a token or secret. Give the user the exact
-  `connectAction` command from the playbook; they run it and it writes `.env` locally.
+  `connectAction` command from the playbook; they run it and it writes `.env` locally. In an
+  `npx` install that command is `npx -y pendpost connect <platform>` (add `--root <workspace>`
+  to target the workspace folder from step 1, and `--client <id>` on a multi-client workspace).
+  Other engine verbs use `npx -y pendpost run <platform> <subcommand>`. From a git clone the
+  `node scripts/<x>-social.mjs ...` form works too. `PENDPOST_CLI_STYLE` (`auto`, `npx`,
+  `node`) decides which form `pendpost_health` prints.
 - After the user connects a platform, call `health_recheck` with that platform to confirm.
 
 ## The approval gate

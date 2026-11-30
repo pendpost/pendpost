@@ -604,7 +604,7 @@ describe('Freigaben next-actor consolidation', () => {
     const user = (await import('@testing-library/user-event')).default;
     await user.click(screen.getByRole('button', { name: 'All' }));
     // The label carries the date AND the time, so the full stamp needs no hover title.
-    expect(screen.getByText(/goes out/i).textContent).toMatch(/\d{2}[./]\d{2}[./]26/);
+    expect(screen.getByText(/goes out/i).textContent).toMatch(/\d{2}[./]\d{2}[./]2026/);
     // Canon (phase 3 final tail): no hover-only reveal and never a third badge. The
     // auto-approve provenance lives in Activity (the approve row names the policy actor).
     const chip = screen.getByText(/goes out/i).closest('span.rounded-full');

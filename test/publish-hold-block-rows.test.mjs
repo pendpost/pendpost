@@ -92,7 +92,7 @@ const TICKS = MAX_PUBLISH_ATTEMPTS + 3;
 async function makeDue(id, post) {
   const cp = await createPost({ campaign: 'blk', post: { id, type: 'text', scheduledAt: '2020-01-01T00:00:00Z', caption: 'a short build note', ...post }, actor: 'agent:claude' });
   assert.ok(cp.ok, `createPost(${id}): ${JSON.stringify(cp)}`);
-  const ap = await approvePost({ campaign: 'blk', postId: id, actor: 'owner' });
+  const ap = await approvePost({ late: 'now', campaign: 'blk', postId: id, actor: 'owner' });
   assert.ok(ap.ok, `approvePost(${id}): ${JSON.stringify(ap)}`);
 }
 

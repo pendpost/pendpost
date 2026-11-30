@@ -32,6 +32,8 @@ export function cloudRow(cloud) {
 // systemRows(health, { posts, groups, setupFor, activeClientId, cloud }) => [{ key, type, ... }]
 //   type: 'cloud' (health, reason, names) | 'scheduler' | 'resume' (lane) | 'manifest' (error)
 //       | 'config' (error) | 'actionBlock' (label) | 'post' (campaign, postId, post, reason)
+//       | 'atRisk' (lane, campaign, postId, post, count, reason)
+//       | 'preflight' (lane, campaign, postId, post, problem: { code, params }, reason, count)
 // `groups` dedupes a lane-wide halt the post groups already resume; `posts` + `setupFor` decide
 // whether a stuck post is already covered by its own fix (or still retrying on its own).
 // `cloud` (the delivery state's cloud side) adds the cloud row first: it holds up every
@@ -81,6 +83,32 @@ export function systemRows(health, { posts = [], groups = [], setupFor = null, a
         push({ key: `post:${campaign}/${postId}`, type: 'post', campaign, postId, post, reason: b.params?.reason || null });
         break;
       }
+      case 'blocker.preflight': {
+        // P10: the pre-flight run before the slot found a problem: ONE row per post, its first
+        // reason ({ code, params } for the Studio's sentence), and the post to open.
+        const campaign = b.params?.campaign;
+        const postId = b.params?.postId;
+        if (!campaign || !postId) break;
+        const post = posts.find((p) => p.campaign === campaign && p.id === postId
+          && (!p.clientId || !activeClientId || p.clientId === activeClientId)) || null;
+        // A post that already shows in its own group (its lane not connected or failing) is
+        // not asked about twice; that group's fix is the same step.
+        if (post && postIssue(post, setupOf(post))) break;
+        push({ key: `preflight:${campaign}/${postId}`, type: 'preflight', campaign, postId, post, lane: b.params?.platform || post?.platforms?.[0] || null, problem: b.params?.problem || null, reason: b.params?.reason || null, count: Number(b.params?.count) || 1 });
+        break;
+      }
+      case 'blocker.laneAtRisk': {
+        // P11: one row per lane whose last publish failed, with how many upcoming posts share
+        // it and the failed post to open (lib/lane-risk.mjs). Clears on the lane's next success.
+        const lane = b.params?.platform;
+        if (!lane) break;
+        const campaign = b.params?.campaign;
+        const postId = b.params?.postId;
+        const post = posts.find((p) => p.campaign === campaign && p.id === postId
+          && (!p.clientId || !activeClientId || p.clientId === activeClientId)) || null;
+        push({ key: `risk:${lane}`, type: 'atRisk', lane, campaign, postId, post, count: Number(b.params?.count) || 0, reason: b.params?.reason || null });
+        break;
+      }
       default:
         break;
     }
@@ -88,7 +116,32 @@ export function systemRows(health, { posts = [], groups = [], setupFor = null, a
   return rows;
 }
 
-// The one count: every post in a group plus every system row.
+// P9 (owner, 19.11.2026): with TILL active the badge said 7 while the tray showed three lines,
+// two of them the pendpost project's. The tray now leads with the project in view and folds
+// every other project into one line with its own count; the badge counts the project in view.
+//   own:    the causes of the active project (and any cause with no project);
+//   others: [{ clientId, clientName, accent, groups }], one per other project, in the order
+//           their first cause ranks (groupIssues order).
+// In All-projects mode every project is in view: everything is `own`, each line names its
+// project with a chip.
+export function splitByProject(groups = [], { activeClientId = null, allClients = false } = {}) {
+  if (allClients || !activeClientId) return { own: groups, others: [] };
+  const own = [];
+  const others = new Map();
+  for (const g of groups) {
+    const id = g?.clientId;
+    if (!id || id === activeClientId) { own.push(g); continue; }
+    if (!others.has(id)) {
+      const first = g.posts?.[0] || {};
+      others.set(id, { clientId: id, clientName: first.clientName || id, accent: first.accent || null, groups: [] });
+    }
+    others.get(id).groups.push(g);
+  }
+  return { own, others: [...others.values()] };
+}
+
+// The one count: every post in a group plus every system row. The badge passes the active
+// project's groups only (splitByProject `own`), so it counts what the tray lists first.
 export function needsYouCount(groups = [], rows = []) {
   return groups.reduce((n, g) => n + (g?.posts?.length || 0), 0) + rows.length;
 }

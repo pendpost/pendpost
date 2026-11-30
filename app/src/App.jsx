@@ -7,7 +7,7 @@ import { useT, useLocale, useSetLocale, useAdoptLocale, hasStoredLocale } from '
 import { applyAccent, clientAccent, DEFAULT_ACCENT } from './lib/theme.js';
 import { useReschedule } from './lib/useReschedule.js';
 import { useDeliveryState, useInvalidateCloud } from './lib/cloud.js';
-import { startOfWeek, addDays, fmtRange, fmtRangeShort, fmtMonthYear, prettyCampaign, presentPlatforms, matchesFilters, statusCounts, isLate, moveToDayTarget, activeCampaigns, setupIdOf, applySidebarWidth, getSidebarWidth, isActionable, getPlannerDensity, setPlannerDensity } from './lib/format.js';
+import { startOfWeek, addDays, fmtRange, fmtRangeShort, fmtMonthYear, prettyCampaign, presentPlatforms, matchesFilters, statusCounts, isLate, moveToDayTarget, activeCampaigns, setupIdOf, applySidebarWidth, getSidebarWidth, isActionable, getPlannerDensity, setPlannerDensity, setProjectDateFormat, setOverdueGraceSeconds } from './lib/format.js';
 import { mergeInboxAll } from './lib/replies.js';
 import { AuroraBackground, NoiseOverlay, FilterChip } from './components/ui.jsx';
 import { TooltipProvider, Tip } from './components/ui/Tooltip.jsx';
@@ -166,6 +166,11 @@ export default function App() {
   // (no extra fetch).
   const { data: configData } = useConfig(true);
   const posting = configData?.posting;
+  // P6: every date and time follows the active project's locale and time zone (lib/format.js
+  // dateLocale). Set during render, before the children format anything.
+  setProjectDateFormat(posting?.locale, posting?.defaultTimezone);
+  // P4: the grace a published post's "late" mark measures against (lib/format.js minutesLate).
+  setOverdueGraceSeconds(posting?.overdueGraceSeconds);
   // Evergreen recycling (dim-3 M1): the stored-insights read carries the shortlist
   // of aged winners worth re-sharing. Enabled only on Published so the archive
   // knows which rows to flag; React Query dedupes with the Insights page's own read.
@@ -1230,6 +1235,7 @@ export default function App() {
                     system={traySystem}
                     posts={trayPostsInView}
                     allClients={allClients}
+                    activeClientId={activeClientId}
                     seen={trayFold.seen}
                     onOpen={trayFold.open}
                   />

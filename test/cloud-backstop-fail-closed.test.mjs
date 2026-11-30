@@ -112,7 +112,7 @@ function seedOldAcceptance(postId, map = 'cloudAccepted') {
 }
 async function addApprovedReel(postId) {
   await createPost({ campaign: CAMP, post: { id: postId, type: 'reel', platforms: ['instagram'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: `a quiet clip ${postId}` }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId, actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId, actor: 'owner' });
   if (!planAbs) planAbs = path.resolve(WS, loadPlanStore().campaigns.find((cc) => cc.id === CAMP).path);
 }
 

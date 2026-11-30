@@ -51,7 +51,7 @@ async function approvedIgPost(camp, id, caption) {
     actor: 'agent:claude',
   });
   assert.ok(cp.ok, `createPost(${camp}/${id}): ${JSON.stringify(cp)}`);
-  const ap = await approvePost({ campaign: camp, postId: id, actor: 'owner' });
+  const ap = await approvePost({ late: 'now', campaign: camp, postId: id, actor: 'owner' });
   // Issue #40: approval now refuses a brand-lint ERROR up front (lint_blocked). The publish
   // fence below is the BACKSTOP for a post that is approved anyway (approved before the
   // approval gate existed, or a hand-edited plan), so stamp that approval on disk the way

@@ -52,18 +52,18 @@ try {
 
     // clean: approved + future + text -> waiting-due, no per-post blockers
     assert.ok((await createPost({ campaign: 'camp', post: { id: 'clean', type: 'text', platforms: ['linkedin'], caption: 'x', scheduledAt: FUTURE }, actor: 'agent:claude' })).ok);
-    assert.ok((await approvePost({ campaign: 'camp', postId: 'clean', actor: 'owner' })).ok);
+    assert.ok((await approvePost({ late: 'now', campaign: 'camp', postId: 'clean', actor: 'owner' })).ok);
 
     // approval: draft + future + text -> waiting-due, approval blocker
     assert.ok((await createPost({ campaign: 'camp', post: { id: 'draftp', type: 'text', platforms: ['linkedin'], caption: 'x', scheduledAt: FUTURE2 }, actor: 'agent:claude' })).ok);
 
     // media: approved + future + reel + no media file -> waiting-due, media missing
     assert.ok((await createPost({ campaign: 'camp', post: { id: 'reelp', type: 'reel', platforms: ['instagram'], caption: 'x', scheduledAt: FUTURE3 }, actor: 'agent:claude' })).ok);
-    assert.ok((await approvePost({ campaign: 'camp', postId: 'reelp', actor: 'owner' })).ok);
+    assert.ok((await approvePost({ late: 'now', campaign: 'camp', postId: 'reelp', actor: 'owner' })).ok);
 
     // overdue: approved + past + text -> overdue blocker
     assert.ok((await createPost({ campaign: 'camp', post: { id: 'duep', type: 'text', platforms: ['linkedin'], caption: 'x', scheduledAt: PAST }, actor: 'agent:claude' })).ok);
-    assert.ok((await approvePost({ campaign: 'camp', postId: 'duep', actor: 'owner' })).ok);
+    assert.ok((await approvePost({ late: 'now', campaign: 'camp', postId: 'duep', actor: 'owner' })).ok);
 
     // late AND unapproved: draft + past + text. Late is a fact independent of the
     // approval axis, so this reports BOTH blockers - "overdue" (what went wrong) and

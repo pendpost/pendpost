@@ -30,7 +30,7 @@ import { useT } from '../lib/i18n.js';
 import { useSetupByClient } from '../lib/setupByClient.js';
 import { humanizeAction, laneLabel } from '../lib/failureCopy.js';
 import ActionError from './ui/ActionError.jsx';
-import { useSelection, selectionKey } from '../lib/useSelection.js';
+import { useSelection, selectionKey, SKIP } from '../lib/useSelection.js';
 import { hardBlockersOf, approveSplit, skipCauses, skipLine, agentCanTry } from '../lib/approvalBlockers.js';
 import { runAgentFixQueued } from '../lib/bulkPlan.js';
 import { fixFor } from '../lib/agentFix.js';
@@ -41,6 +41,8 @@ import UnconnectedProjectsLine, { unconnectedGroups } from './UnconnectedProject
 import { problemCodeText } from '../lib/blockerText.js';
 import { contentSignature, refusalKey, readRefusal, rememberRefusal } from '../lib/refusalMemo.js';
 import { showApproveNotice } from '../lib/approveNotice.js';
+import { isLateChoice } from '../lib/lateChoice.js';
+import LateApproveChoice, { askLateInToast } from './LateApproveChoice.jsx';
 
 // A failed action's lasting alert: ui/ActionError (the plain sentence, the raw line behind the
 // "?", and the one recovery action inline). `guardAction` wraps a button's action so the alert
@@ -178,13 +180,28 @@ function ApprovalCard({ post, posts = [], onOpen, onEdit = null, selected, onTog
   // keyboard and bulk paths all approve immediately - no note). Routes through the
   // EXISTING approvePost helper (no new approve path); on success it invalidates
   // the plans query exactly like the reject path.
-  const doApprove = async () => {
+  // P1: a post whose slot has passed asks first (late_choice): the button gives way to the
+  // inline choice (send now / next free slot), and nothing is approved until one is picked.
+  const [lateAsk, setLateAsk] = useState(null);
+  const doApprove = async (late) => {
     setError(null);
     // Issue 6: a card in all-clients mode carries clientId (stamped by App.jsx's
     // merge) - thread it so the write lands on ITS client, not whatever the
     // active client happens to be. Single-client mode never sets it, so the call
     // stays exactly the 2-arg shape it always was.
-    showApproveNotice(await (post.clientId ? approvePost(post.campaign, post.id, undefined, post.clientId) : approvePost(post.campaign, post.id)), t, { posts: [post] });
+    let res;
+    try {
+      res = await (late ? approvePost(post.campaign, post.id, undefined, post.clientId, late)
+        : post.clientId ? approvePost(post.campaign, post.id, undefined, post.clientId) : approvePost(post.campaign, post.id));
+    } catch (err) {
+      if (!late && isLateChoice(err)) {
+        setLateAsk({ nextSlot: err.nextSlot || null });
+        throw { canceled: true };
+      }
+      throw err;
+    }
+    setLateAsk(null);
+    showApproveNotice(res, t, { posts: [post] });
     queryClient.invalidateQueries({ queryKey: ['plans'] });
   };
   // The reject write always opens the multiline note prompt; cancel (null) is a
@@ -495,7 +512,22 @@ function ApprovalCard({ post, posts = [], onOpen, onEdit = null, selected, onTog
   // Approve before connect (owner decision 2, 2026-11-12): a lane that is not connected
   // (connectOnly) never takes Approve away. The quiet glyph beside it says the post will wait
   // for that connection; only a fix that has to run first (showFix) replaces the action.
-  const primary = showFix ? null : handOffLeads ? handOffButton : actionable ? approveButton : liveLinks;
+  const lateChoice = lateAsk ? (
+    <LateApproveChoice
+      nextSlot={lateAsk.nextSlot}
+      onCancel={() => setLateAsk(null)}
+      onChoose={async (choice) => {
+        try {
+          await doApprove(choice);
+          playClear();
+          onActed?.(post);
+        } catch (err) {
+          if (err?.canceled !== true) setError(actionAlert(err, t));
+        }
+      }}
+    />
+  ) : null;
+  const primary = showFix ? null : handOffLeads ? handOffButton : actionable ? (lateChoice || approveButton) : liveLinks;
 
   // The ⋯: everything that is not the row's one action. Reject leads it (one click away, and
   // still on the keyboard as r); the hand-off sits here when a fix leads the row; Approve sits
@@ -1329,12 +1361,32 @@ export default function Freigaben({ campaigns, onOpen, onEdit, clientName = '', 
     const split = approveSplit(list, { blockersOf, offlineLanesOf });
     const results = [];
     const approved = [];
+    // P1: posts past their slot are not failures: the engine asks (late_choice). They are
+    // collected and asked about once, in the toast, after the run.
+    const late = [];
     let settled = { done: [], fails: [] };
     if (split.send.length) {
       try {
-        await runBulk(async (p) => { results.push(await (p.clientId ? approvePost(p.campaign, p.id, undefined, p.clientId) : approvePost(p.campaign, p.id))); approved.push(p); }, t('approvals.bulk.labelApproved'), split.send, { onSettled: (r) => { settled = r; } });
+        await runBulk(async (p) => {
+          try {
+            results.push(await (p.clientId ? approvePost(p.campaign, p.id, undefined, p.clientId) : approvePost(p.campaign, p.id)));
+            approved.push(p);
+          } catch (err) {
+            if (isLateChoice(err)) { late.push({ post: p, nextSlot: err.nextSlot || null }); return SKIP; }
+            throw err;
+          }
+        }, t('approvals.bulk.labelApproved'), split.send, { onSettled: (r) => { settled = r; } });
       } catch { /* the refusals are in `settled`; the summary line names their causes */ } finally {
         showApproveNotice(results, t, { posts: approved });
+        askLateInToast({
+          late,
+          t,
+          approve: (p, choice) => approvePost(p.campaign, p.id, undefined, p.clientId, choice),
+          onDone: ({ results: answered, posts }) => {
+            showApproveNotice(answered, t, { posts });
+            queryClient.invalidateQueries({ queryKey: ['plans'] });
+          },
+        });
       }
     }
     const entries = [

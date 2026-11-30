@@ -31,7 +31,7 @@ const ok = (cond, msg) => { assert.ok(cond, msg); console.log(`  ok - ${msg}`); 
 try {
   await createCampaign({ id: CAMP, note: 'archived', timezone: 'UTC', actor: 'owner' });
   await createPost({ campaign: CAMP, post: { id: POST, type: 'reel', platforms: ['instagram'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'an archived but approved clip' }, actor: 'agent:claude' });
-  await approvePost({ campaign: CAMP, postId: POST, actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: POST, actor: 'owner' });
 
   // Archive the campaign by flipping its manifest flag (dependency-free).
   const manPath = path.join(WS, 'data', 'plans', 'active-plans.json');

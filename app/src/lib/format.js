@@ -6,39 +6,104 @@ import { postIssue } from './postIssue.js';
 
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-// A3: resolve the DISPLAY locale for date/time formatting. English keeps 'en-US'
-// (the established app format) so existing output is byte-stable; any other active
-// locale (e.g. de-CH) drives Intl directly, which yields Swiss 24-hour time and
-// dd.MM dates with no per-formatter flags. dayKey/localDayKey deliberately stay
-// 'sv-SE' (stable ISO day-keys for internal logic), never localized.
-export function dateLocale() {
+// P6 (owner, 19.11.2026): dates and times follow the PROJECT's locale, not the UI language.
+// A Swiss project read "Thu, 11/19/26 · 08:47 PM" because its UI language was plain English.
+// Three layers, first match wins:
+//   1. the Settings override (localStorage, one of DATE_FORMATS);
+//   2. the active project's format: posting.locale when it names a region (de-CH), else its
+//      language plus the region of the project's time zone (en + Europe/Zurich = en-CH);
+//   3. the UI language (English stays en-US), until the project config has loaded.
+// dayKey/localDayKey deliberately stay 'sv-SE' (stable ISO day-keys for internal logic).
+const DATE_FORMAT_KEY = 'pendpost-date-format';
+export const DATE_FORMATS = ['de-CH', 'en-CH', 'en-GB', 'en-US'];
+let _dateFormat = 'auto';
+let _projectFormat = null;
+try {
+  const stored = typeof localStorage !== 'undefined' ? localStorage.getItem(DATE_FORMAT_KEY) : null;
+  if (DATE_FORMATS.includes(stored)) _dateFormat = stored;
+  // The old 12h/24h preference is folded into the format choice (en-US is the 12-hour one).
+  if (typeof localStorage !== 'undefined') localStorage.removeItem('pendpost-time-format');
+} catch { /* localStorage unavailable (private mode) */ }
+
+export function getDateFormat() { return _dateFormat; }
+export function setDateFormat(value) {
+  _dateFormat = DATE_FORMATS.includes(value) ? value : 'auto';
+  try {
+    if (_dateFormat === 'auto') localStorage.removeItem(DATE_FORMAT_KEY);
+    else localStorage.setItem(DATE_FORMAT_KEY, _dateFormat);
+  } catch { /* ignore */ }
+}
+
+// The region a project's time zone sits in, for the zones pendpost's projects use. A zone
+// that is not listed gives no region, and the language alone decides.
+const ZONE_REGION = {
+  'Europe/Zurich': 'CH', 'Europe/Busingen': 'CH', 'Europe/Vaduz': 'LI', 'Europe/Berlin': 'DE',
+  'Europe/Vienna': 'AT', 'Europe/London': 'GB', 'Europe/Dublin': 'IE', 'Europe/Paris': 'FR',
+  'Europe/Rome': 'IT', 'Europe/Madrid': 'ES', 'Europe/Amsterdam': 'NL', 'Europe/Brussels': 'BE',
+  'Europe/Luxembourg': 'LU', 'America/New_York': 'US', 'America/Chicago': 'US',
+  'America/Denver': 'US', 'America/Los_Angeles': 'US', 'America/Phoenix': 'US',
+  'America/Toronto': 'CA', 'Australia/Sydney': 'AU',
+};
+const supported = (tag) => {
+  try { return Intl.DateTimeFormat.supportedLocalesOf([tag]).length > 0; } catch { return false; }
+};
+
+// The format locale a project implies (layer 2 above). Pure, so Settings can show it.
+export function projectDateLocale(locale, timeZone) {
+  const tag = typeof locale === 'string' && locale.trim() ? locale.trim() : 'en';
+  if (tag.includes('-')) return supported(tag) ? tag : 'en-US';
+  const region = ZONE_REGION[timeZone];
+  if (region && supported(`${tag}-${region}`)) return `${tag}-${region}`;
+  return tag === 'en' || !supported(tag) ? 'en-US' : tag;
+}
+
+// Called by the app shell with the active project's posting config on every render, so the
+// plain formatters below read it without a hook. null before the config has loaded.
+export function setProjectDateFormat(locale, timeZone) {
+  _projectFormat = locale || timeZone ? projectDateLocale(locale, timeZone) : null;
+}
+
+// P4 (owner, 19.11.2026): a published post reads the time it actually WENT OUT (postedAt),
+// not its slot: the German post read "05:00 PM · Published" and went out at 20:47. The overdue
+// grace (posting.overdueGraceSeconds, default 90s, lib/plans.mjs) is the tolerance: a post
+// that went out later than that past its slot wears a small "late" mark. App sets the grace
+// from the project config, like the date format above.
+let _overdueGraceMs = 90 * 1000;
+export function setOverdueGraceSeconds(seconds) {
+  const n = Number(seconds);
+  _overdueGraceMs = Number.isFinite(n) && n >= 0 ? n * 1000 : 90 * 1000;
+}
+
+// When a published post went out: postedAt, else its slot (an older post with no stamp).
+export function sentAt(post) {
+  return post?.postedAt || post?.scheduledAt || null;
+}
+
+// Whole minutes a published post went out after its slot, or 0 when it was on time (within
+// the grace) or either stamp is missing.
+export function minutesLate(post) {
+  const posted = Date.parse(post?.postedAt || '');
+  const slot = Date.parse(post?.scheduledAt || '');
+  if (Number.isNaN(posted) || Number.isNaN(slot)) return 0;
+  const late = posted - slot;
+  if (!(late > _overdueGraceMs)) return 0;
+  return Math.max(1, Math.round(late / 60000));
+}
+
+// The UI language as an Intl tag: for words, not formats (relative times like "2 hours ago").
+export function uiLocale() {
   const l = getActiveLocale();
   return l && l !== 'en' ? l : 'en-US';
+}
+
+export function dateLocale() {
+  if (_dateFormat !== 'auto') return _dateFormat;
+  return _projectFormat || uiLocale();
 }
 
 // YYYY-MM-DD of an ISO timestamp, rendered in the configured time zone.
 export function dayKey(iso) {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: TZ }).format(new Date(iso));
-}
-
-// A5: time-format preference. `auto` keeps each locale's own default (en-US 12-hour,
-// de-CH 24-hour); `24h`/`12h` override it - but ONLY for en-US, because the owner
-// rule makes German (any non-en-US locale) ALWAYS 24-hour. Module-synced (read by
-// these plain formatters) and persisted, mirroring the active-locale pattern.
-const TIME_FORMAT_KEY = 'pendpost-time-format';
-let _timeFormat = 'auto';
-try {
-  const stored = typeof localStorage !== 'undefined' ? localStorage.getItem(TIME_FORMAT_KEY) : null;
-  if (stored === '24h' || stored === '12h') _timeFormat = stored;
-} catch { /* localStorage unavailable (private mode) */ }
-
-export function getTimeFormat() { return _timeFormat; }
-export function setTimeFormat(value) {
-  _timeFormat = value === '24h' || value === '12h' ? value : 'auto';
-  try {
-    if (_timeFormat === 'auto') localStorage.removeItem(TIME_FORMAT_KEY);
-    else localStorage.setItem(TIME_FORMAT_KEY, _timeFormat);
-  } catch { /* ignore */ }
 }
 
 // Planner card accent style: how a card that needs action is flagged - a thin
@@ -155,13 +220,10 @@ export function applySidebarWidth(value) {
   return px;
 }
 
-// The hour12 override for a resolved display locale: de-CH (any non-en-US) is always
-// 24-hour; en-US follows the preference (auto = no override, i.e. its 12-hour default).
+// The hour12 override for a resolved format locale: only en-US keeps its 12-hour clock,
+// every other format is 24-hour (owner rule: German is always 24-hour).
 function hour12For(loc) {
-  if (loc !== 'en-US') return { hour12: false };
-  if (_timeFormat === '24h') return { hour12: false };
-  if (_timeFormat === '12h') return { hour12: true };
-  return {};
+  return loc === 'en-US' ? {} : { hour12: false };
 }
 
 // The ONE post-date comparator. Four copies of
@@ -205,7 +267,7 @@ export function timeColumn() {
 
 // The FULL stamp - every component (weekday + date + time) - as opposed to
 // fmtStampShort (no weekday) and fmtTime (time only). "Full" names the component
-// set, not the verbosity: it reads "Mi, 22.07.26 · 09:00", not "Mittwoch, 22. Juli
+// set, not the verbosity: it reads "Mi, 22.07.2026 · 09:00", not "Mittwoch, 22. Juli
 // 2026 um 09:00", which was too long for the dense rows and pickers that use it.
 // Composed from the two helpers below rather than a third Intl.DateTimeFormat, so
 // the app can only ever have ONE date style and ONE time style.
@@ -219,6 +281,13 @@ export function fmtFull(iso) {
   return `${fmtDayShort(new Date(iso))}, ${fmtStampShort(iso)}`;
 }
 
+// Settings shows each date-format choice as it would read: the full stamp under `loc`.
+export function fmtFullAs(loc, iso) {
+  const saved = _dateFormat;
+  _dateFormat = loc;
+  try { return fmtFull(iso); } finally { _dateFormat = saved; }
+}
+
 // Relative schedule label for the triage/detail identity line ("in 2 days",
 // "tomorrow", "5 minutes ago") so an operator reads urgency at a glance instead
 // of parsing an absolute date. Localizes itself via Intl.RelativeTimeFormat (no
@@ -227,7 +296,7 @@ export function fmtFull(iso) {
 export function fmtRelative(iso) {
   const ms = Date.parse(iso) - Date.now();
   if (Number.isNaN(ms)) return '';
-  const rtf = new Intl.RelativeTimeFormat(dateLocale(), { numeric: 'auto' });
+  const rtf = new Intl.RelativeTimeFormat(uiLocale(), { numeric: 'auto' });
   const abs = Math.abs(ms);
   const MIN = 60000, HOUR = 3600000, DAY = 86400000;
   if (abs < HOUR) return rtf.format(Math.round(ms / MIN), 'minute');
@@ -256,11 +325,11 @@ export function approvalExpiresAt(post, hours, now = Date.now()) {
   return expires > now ? new Date(expires).toISOString() : null;
 }
 
-// Dense stamp for compact rows: 2-digit DD.MM.YY (locale-ordered, so de-CH reads
-// 29.06.26) joined to the time. KISS - no weekday, no "scheduled for" prefix.
+// Dense stamp for compact rows: DD.MM.YYYY (locale-ordered, so de-CH reads 29.06.2026,
+// the Swiss way, P6) joined to the time. KISS - no weekday, no "scheduled for" prefix.
 export function fmtStampShort(iso) {
   const loc = dateLocale();
-  const date = new Intl.DateTimeFormat(loc, { timeZone: TZ, day: '2-digit', month: '2-digit', year: '2-digit' }).format(new Date(iso));
+  const date = new Intl.DateTimeFormat(loc, { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(iso));
   return `${date} · ${fmtTime(iso)}`;
 }
 
@@ -2585,3 +2654,38 @@ export function publishRunOutcome(res, postId) {
 // The informational per-run markers the scheduler writes into `ran` for a lane it
 // deliberately did not dispatch. None of them is a failure.
 const RUN_MARKER_CODES = new Set(['cloud_held', 'lane_halted', 'cloud_claim_wait']);
+
+// P8 (owner, 19.11.2026): a full UTM link filled three lines of the post text. The editor shows
+// each link as a compact chip (domain and path) until the owner clicks in; the stored text, and
+// so what is published, never changes. splitLinks cuts a text into text and link runs; the
+// trailing sentence punctuation after a link stays text ("see https://x.ch/a." keeps its dot).
+const LINK_RE = /https?:\/\/[^\s<>"'`]+/g;
+export function splitLinks(text) {
+  const s = String(text || '');
+  const parts = [];
+  let last = 0;
+  for (const m of s.matchAll(LINK_RE)) {
+    let url = m[0];
+    const trail = url.match(/[.,;:!?)\]}]+$/);
+    if (trail) url = url.slice(0, -trail[0].length);
+    if (m.index > last) parts.push({ type: 'text', value: s.slice(last, m.index) });
+    parts.push({ type: 'link', url, label: linkChipLabel(url) });
+    last = m.index + url.length;
+  }
+  if (last < s.length) parts.push({ type: 'text', value: s.slice(last) });
+  return parts;
+}
+
+// "till.ch/launch" for https://www.till.ch/launch/?utm_source=x: the host without www, the
+// path without its trailing slash, no query and no fragment, at most 32 characters.
+export function linkChipLabel(url) {
+  let label;
+  try {
+    const u = new URL(url);
+    const path = u.pathname.replace(/\/+$/, '');
+    label = `${u.hostname.replace(/^www\./, '')}${path}`;
+  } catch {
+    label = String(url).replace(/^https?:\/\//, '');
+  }
+  return label.length > 32 ? `${label.slice(0, 31)}…` : label;
+}

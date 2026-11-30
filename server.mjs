@@ -173,7 +173,17 @@ const server = http.createServer(async (req, res) => {
 
 // Under launchd KeepAlive an unhandled EADDRINUSE would crash-loop the agent
 // (SCHED-2). Exit 0 = clean for launchd; ThrottleInterval paces any retries.
+// EXCEPT in stdio mode (bin/pendpost.mjs --stdio sets PENDPOST_STDIO=1): there an
+// exit would hand the MCP client a dead server, so the process keeps serving MCP
+// over stdio in-process with no dashboard. It runs only the idempotent client
+// migration, never the scheduler or the other boot jobs: whoever holds the port
+// (usually another pendpost) owns publishing, and two schedulers would double-fire.
 server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE' && process.env.PENDPOST_STDIO === '1') {
+    logLine('warn', `port ${PORT} already in use - stdio mode keeps serving MCP in-process WITHOUT the dashboard or the scheduler (set PENDPOST_PORT to a free port for a dashboard; when a pendpost holds the port, PENDPOST_STDIO_ATTACH=auto attaches to it instead)`);
+    try { initMultiClient(); } catch (e) { logLine('warn', `client registry init failed: ${e.message}`); }
+    return;
+  }
   if (err.code === 'EADDRINUSE') {
     logLine('err', `port ${PORT} already in use - another pendpost instance is running; exiting cleanly`);
     process.exit(0);

@@ -109,7 +109,7 @@ try {
   ok(p.newsletter === 'weekly' && p.emailSegment === 'paid', 'newsletter + emailSegment persist through createPost');
   ok(p.emailOnly === false, 'an unset emailOnly normalizes to false on read (getPost reads through normalizePost, mirrors ghostEmail)');
 
-  const appr = await approvePost({ campaign: CAMP, postId: 'gp1', actor: 'owner' });
+  const appr = await approvePost({ late: 'now', campaign: CAMP, postId: 'gp1', actor: 'owner' });
   ok(appr.ok, 'owner approves the agent-created post');
   p = getPost('gp1');
   ok(!p.editedSinceApproval, 'a freshly-approved post is NOT flagged edited-since-approval');

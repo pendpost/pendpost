@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Bot, CalendarClock, CalendarDays, Check, CheckCircle, CheckCircle2, ChevronUp, ChevronDown, Plus, CornerUpLeft, ExternalLink, PauseCircle, PlayCircle, RefreshCw, Send, Trash2, TriangleAlert } from 'lucide-react';
-import { dayKey, localDayKey, comparePostDate, fmtTime, fmtDayShort, fmtDayNum, fmtDayAria, fmtMonthYear, addDays, TIME_CHIP_META, timeChipTone, gridDisplayAspect, hasVisual, needsAttention, postIsDimmed, getCardAccent, STATUS_PILL_META, postDisplayStatusKey, postDisplayTitle, postPublishedTitle, postCaptionRun, deriveThread, collectThread, postStatusWord, approvalWord, ROW_STATUS_META, failedDisplayKey, liveFailure, blockedLanes as blockedLanesOf, resolveLivePermalink, STAIR, timeColumn, PLATFORMS, unconnectedLanes, rowTypeLabel } from '../lib/format.js';
+import { Bot, CalendarClock, ClockAlert, CalendarDays, Check, CheckCircle, CheckCircle2, ChevronUp, ChevronDown, Plus, CornerUpLeft, ExternalLink, PauseCircle, PlayCircle, RefreshCw, Send, Trash2, TriangleAlert } from 'lucide-react';
+import { dayKey, localDayKey, comparePostDate, fmtTime, fmtDayShort, fmtDayNum, fmtDayAria, fmtMonthYear, addDays, TIME_CHIP_META, timeChipTone, gridDisplayAspect, hasVisual, needsAttention, postIsDimmed, getCardAccent, STATUS_PILL_META, postDisplayStatusKey, postDisplayTitle, postPublishedTitle, postCaptionRun, deriveThread, collectThread, postStatusWord, approvalWord, ROW_STATUS_META, failedDisplayKey, liveFailure, blockedLanes as blockedLanesOf, resolveLivePermalink, STAIR, timeColumn, PLATFORMS, unconnectedLanes, rowTypeLabel, sentAt, minutesLate } from '../lib/format.js';
 import { useReschedule } from '../lib/useReschedule.js';
 import { usePostActions } from '../lib/usePostActions.js';
 import { useT } from '../lib/i18n.js';
 import { humanizeFailure, laneLabel } from '../lib/failureCopy.js';
-import { PlatformIcons, PostStatusPill, CoverThumb, LaneTile, Skeleton, useCachedSetup, PLATFORM_META } from './ui.jsx';
+import AtRiskMark, { atRiskText } from './AtRiskMark.jsx';
+import { PlatformIcons, PostStatusPill, CoverThumb, Skeleton, useCachedSetup, PLATFORM_META } from './ui.jsx';
 import { HdBadge } from './ui/HdBadge.jsx';
 import { RowMenu } from './ui/RowMenu.jsx';
 import { Tip } from './ui/Tooltip.jsx';
+import { PinTip } from './ui/PinTip.jsx';
 import { DateTimePicker } from './ui/DateTimePicker.jsx';
 import { ClientAvatar } from './ClientSwitcher.jsx';
 import { PROJECT_CHIP, SELECTED_TINT, TAP_TARGET_Y } from './ui/recipes.js';
@@ -27,7 +29,9 @@ import { useSetupByClient } from '../lib/setupByClient.js';
 import { bulkPlan, moveTarget, nameList, shortName, deleteToastText, doneToastText, willNotLine, notDoneLine, retimedOnApprove, restoreAll, restoreToast, runAgentFixQueued, localDateValue } from '../lib/bulkPlan.js';
 import { approvePost, deletePost, restorePost, reschedulePost, unschedulePost, updatePost, agentFixPost, getAgentFixes } from '../lib/api.js';
 import { fixFor } from '../lib/agentFix.js';
-import { approveNoticeText } from '../lib/approveNotice.js';
+import { approveNoticeText, showApproveNotice } from '../lib/approveNotice.js';
+import { isLateChoice } from '../lib/lateChoice.js';
+import { askLateInToast } from './LateApproveChoice.jsx';
 
 // Single source for the "no time set" placeholder, defined once so the three List
 // readouts (published readout, picker placeholder, picker trigger fallback) and
@@ -64,13 +68,18 @@ function RingGlyph({ Icon, size }) {
 // inline chip keeps its pill only for these.
 const ATTENTION_TONES = new Set(['needs-approval', 'halted']);
 
+// The clock a card or chip shows: when a published post went out (P4: its postedAt, not the
+// slot it missed), otherwise its slot.
+const isPublished = (post) => post.derivedState === 'posted' || post.derivedState === 'fired-assumed';
+const shownTime = (post) => fmtTime(isPublished(post) ? sentAt(post) : post.scheduledAt);
+
 export function TimeChip({ post, lane, variant = 'overlay', tip = true }) {
   const t = useT();
   if (!post.scheduledAt) return null;
   const tone = timeChipTone(post, lane);
   const meta = TIME_CHIP_META[tone];
   const { Icon } = meta;
-  const time = fmtTime(post.scheduledAt);
+  const time = shownTime(post);
   const accessibleName = `${t(`timeChip.${tone}`)}, ${time}`;
 
   if (variant === 'standalone') {
@@ -182,7 +191,7 @@ export function PostCard({ post, onSelect, onEdit, draggable, onDragStart, lane 
       // stuttering pile of fragments to a SR; carry ONE clean accessible name
       // (post + type + time, like the Month/List views - the column header already
       // reads the day) so the control announces itself once.
-      aria-label={`${postDisplayTitle(post, t('planner.list.untitled'))}, ${t(`type.${post.type}`)}, ${fmtTime(post.scheduledAt)}`}
+      aria-label={[`${postDisplayTitle(post, t('planner.list.untitled'))}, ${t(`type.${post.type}`)}, ${shownTime(post)}`, atRiskText(post, t)].filter(Boolean).join('. ')}
       className={`relative w-full overflow-hidden rounded-xl text-left bg-white/80 dark:bg-zinc-900/70 ring-1 ring-zinc-900/[0.06] dark:ring-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.05)] transition hover:-translate-y-1 motion-reduce:hover:translate-y-0 hover:shadow-xl hover:bg-white/90 dark:hover:bg-zinc-800/80 focus-visible:ring-2 focus-visible:ring-brand ${dim ? 'opacity-60 hover:opacity-100' : ''}`}
     >
       {showBar ? <span aria-hidden="true" className={`pointer-events-none absolute left-0 top-0 bottom-0 z-10 w-1 ${meta.bar}`} /> : null}
@@ -195,7 +204,10 @@ export function PostCard({ post, onSelect, onEdit, draggable, onDragStart, lane 
       <div className="space-y-1.5 p-2">
         <div className={showStrip ? `-mx-2 -mt-2 mb-1.5 px-2 pb-1.5 pt-2 ${meta.strip}` : ''}>
           {visual ? (
-            <PostStatusPill post={post} fit />
+            <div className="flex min-w-0 items-center gap-1">
+              <PostStatusPill post={post} fit />
+              <AtRiskMark post={post} inButton />
+            </div>
           ) : (
             // The text card: the time (inline chip) on the top line after the ⋯ in the card's
             // top-left corner (h-5 holds that line clear of the ⋯ when there is no time), then
@@ -205,7 +217,10 @@ export function PostCard({ post, onSelect, onEdit, draggable, onDragStart, lane 
               <div data-text-card-time="" className="flex h-5 min-w-0 items-center pl-7">
                 <TimeChip post={post} lane={lane} variant="inline" />
               </div>
-              <PostStatusPill post={post} fit />
+              <div className="flex min-w-0 items-center gap-1">
+                <PostStatusPill post={post} fit />
+                <AtRiskMark post={post} inButton />
+              </div>
             </div>
           )}
         </div>
@@ -357,7 +372,7 @@ export function CompactPostCard({ post, onSelect, lane, draggable, dayLabel, sho
   // ONE clean accessible name (day? + post + status + type + time), matching the Week/List
   // cards; the inner glyph/chip/type/platforms stay aria-hidden so a SR hears the
   // name once instead of a stuttering fragment pile.
-  const name = `${dayLabel ? `${dayLabel}, ` : ''}${title}, ${t(`status.${word}`)}, ${t(`type.${post.type}`)}, ${fmtTime(post.scheduledAt)}${post.clientName ? `, ${post.clientName}` : ''}`;
+  const name = `${dayLabel ? `${dayLabel}, ` : ''}${title}, ${t(`status.${word}`)}, ${t(`type.${post.type}`)}, ${shownTime(post)}${post.clientName ? `, ${post.clientName}` : ''}`;
   // D4: the chip shows only a glyph, so its status word appears on hover and keyboard
   // focus through the shared Tip. Not PinTip: that one preventDefaults the click to pin
   // its bubble, and a click here must open the post. Touch loses nothing: a tap opens the
@@ -704,7 +719,7 @@ function ListRow({ post, posts = [], onSelect, onEdit, onNavigate, selected = fa
     fix: hasFix ? { type: issue.fix.type, label: fixLabel(issue, t, { agent: agentAvailable(setup) }) } : null,
     setup,
   });
-  const published = post.derivedState === 'posted' || post.derivedState === 'fired-assumed';
+  const published = isPublished(post);
   // X thread folding: a reply whose parent is also visible is indented under it;
   // a parent shows how many replies thread beneath it. Same-campaign only.
   const { parent: threadParent, replies: threadReplies } = deriveThread(post, posts);
@@ -725,7 +740,12 @@ function ListRow({ post, posts = [], onSelect, onEdit, onNavigate, selected = fa
   // Every row wears a pill: its status word, or, beside a red reason line, its approval word
   // (the red line already says what blocks it).
   const pillWord = hasFix ? approvalWord(post) : word;
-  const timeText = post.scheduledAt ? fmtTime(post.scheduledAt) : EMPTY_TIME;
+  // P4: a published post reads the time it actually went out, and a small clock mark when that
+  // was later than the overdue grace past its slot (the minutes and the slot ride the mark's tip).
+  const shownAt = published ? sentAt(post) : post.scheduledAt;
+  const late = published ? minutesLate(post) : 0;
+  const lateLabel = late ? t('planner.list.late', { minutes: late, slot: fmtTime(post.scheduledAt) }) : null;
+  const timeText = shownAt ? fmtTime(shownAt) : EMPTY_TIME;
   // The NAME of the post (the checkbox label) stays postDisplayTitle; the VISIBLE words follow
   // the title rule: a bold title only when a lane publishes one, and the caption as one
   // paragraph that never loses its first line without a title (format.js).
@@ -747,9 +767,22 @@ function ListRow({ post, posts = [], onSelect, onEdit, onNavigate, selected = fa
       className={`group flex flex-wrap items-start gap-x-3 gap-y-1.5 rounded-xl px-2 py-2.5 ring-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ring-transparent ${selected ? SELECTED_TINT : 'hover:bg-zinc-500/[0.08] dark:hover:bg-white/[0.06]'} ${isReply ? 'ml-5 border-l-2 border-zinc-200 pl-3 dark:border-zinc-700' : ''}`}
     >
       <PickBox checked={selected} onPick={(opts) => onPick?.(post, opts)} label={t('listBulk.selectRow', { title })} shown={phone || picking || selected} />
-      {phone ? null : published ? (
+      {phone ? null : published && late ? (
+        <PinTip label={lateLabel}>
+          <button
+            type="button"
+            aria-label={`${timeText}, ${lateLabel}`}
+            data-sent-late={late}
+            className={`${TAP_TARGET_Y} -my-0.5 ${tc.col} shrink-0 whitespace-nowrap rounded-md py-1 text-center font-display text-sm font-bold tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`}
+          >
+            {timeText}
+            {/* Into the 12px gap beside the column, so every row's time keeps its x. */}
+            <ClockAlert size={10} aria-hidden="true" className="absolute -right-2.5 top-0.5 text-amber-700 dark:text-amber-400" />
+          </button>
+        </PinTip>
+      ) : published ? (
         <span className={`${tc.col} shrink-0 whitespace-nowrap py-0.5 text-center font-display text-sm font-bold tabular-nums`}>
-          {post.scheduledAt ? fmtTime(post.scheduledAt) : EMPTY_TIME}
+          {timeText}
         </span>
       ) : (
         <DateTimePicker
@@ -770,21 +803,20 @@ function ListRow({ post, posts = [], onSelect, onEdit, onNavigate, selected = fa
       )}
       {/* Preview + information share the open-detail button: clicking anywhere here opens
           the full post. Media first (mockup A, 2026-11-05): after the time, the post's real
-          picture at its real aspect, 40px wide, or a quiet 40px lane tile for a post with
-          nothing to look at, so every row's words start at the same x. The words fill the row
-          up to the pill and the ⋯ at its trailing edge. */}
+          picture at its real aspect, 40px wide. A post with nothing to look at has no media
+          column (UX round 10, the Approvals rule): a grey tile only repeated the platform glyph
+          the meta line already shows, so its words take the width. The words fill the row up
+          to the pill and the ⋯ at its trailing edge. */}
       <button
         type="button"
         onClick={() => onSelect(post)}
         className="flex min-w-0 flex-1 items-start gap-3 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
       >
-        <span data-row-media="" className="block w-10 shrink-0">
-          {visual ? (
+        {visual ? (
+          <span data-row-media="" className="block w-10 shrink-0">
             <CoverThumb media={post.media} image={post.image} className={`block w-full ${gridDisplayAspect(post)} rounded-md`} />
-          ) : (
-            <LaneTile platform={post.radarReplyTo?.source || post.platforms?.[0]} size={16} className="w-full" />
-          )}
-        </span>
+          </span>
+        ) : null}
         <div className="min-w-0 flex-1 space-y-0.5">
           {/* The meta line: what the post IS (reply glyph, platforms, type), then the badges
               (thread, HD, project). On a phone the badges wrap under it when it needs the room;
@@ -797,7 +829,9 @@ function ListRow({ post, posts = [], onSelect, onEdit, onNavigate, selected = fa
                   <span className="sr-only">{t('planner.list.replyChain', { id: post.xReplyTo })}</span>
                 </span>
               ) : null}
-              <PlatformIcons platforms={post.platforms || []} />
+              {/* With no media column this is the one place a row names its lane, so a Radar
+                  reply always shows the lane it answers on (the Approvals row's rule). */}
+              <PlatformIcons platforms={post.radarReplyTo?.source && !(post.platforms || []).includes(post.radarReplyTo.source) ? [...(post.platforms || []), post.radarReplyTo.source] : (post.platforms || [])} />
             </span>
             <span className="min-w-0 truncate text-xs text-zinc-600 dark:text-zinc-400">{rowTypeLabel(t, post.type)}</span>
             {/* Thread membership, shown ONCE on the opener only: a reply row carries the reply
@@ -828,8 +862,17 @@ function ListRow({ post, posts = [], onSelect, onEdit, onNavigate, selected = fa
               status in words with its glyph (the pill), so nobody ticks a published post blind. */}
           {phone ? (
             <span data-row-meta="" className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-0.5">
-              <span className="font-display text-xs font-bold tabular-nums text-zinc-700 dark:text-zinc-300">{timeText}</span>
+              <span className="inline-flex items-center gap-1 font-display text-xs font-bold tabular-nums text-zinc-700 dark:text-zinc-300">
+                {timeText}
+                {late ? (
+                  <>
+                    <ClockAlert size={11} aria-hidden="true" data-sent-late={late} className="text-amber-700 dark:text-amber-400" />
+                    <span className="sr-only">{lateLabel}</span>
+                  </>
+                ) : null}
+              </span>
               <PostStatusPill post={post} word={pillWord} />
+              <AtRiskMark post={post} inButton />
             </span>
           ) : null}
           {/* The caption as one paragraph, two lines: full text strength when it carries the post,
@@ -844,6 +887,7 @@ function ListRow({ post, posts = [], onSelect, onEdit, onNavigate, selected = fa
       {phone ? null : (
         <div data-row-pill="" className="contents">
           <PostStatusPill post={post} word={pillWord} />
+          <AtRiskMark post={post} />
         </div>
       )}
       <RowMenu items={items} label={t('postDetail.more')} />
@@ -1012,7 +1056,18 @@ function ListBulkBar({ sel, setupFor, barRef }) {
     const now = Date.now();
     const retimed = plan.approvable.filter((p) => retimedOnApprove(p, now));
     const results = [];
-    await run('approve', async (p) => { results.push(await approvePost(p.campaign, p.id, undefined, p.clientId)); }, plan.approvable, {
+    // P1: a post past its slot is asked about, not failed (late_choice): collected and asked
+    // once in the toast after the run, so nothing goes out late without the owner choosing.
+    const late = [];
+    await run('approve', async (p) => {
+      try {
+        results.push(await approvePost(p.campaign, p.id, undefined, p.clientId));
+      } catch (err) {
+        if (isLateChoice(err)) { late.push({ post: p, nextSlot: err.nextSlot || null }); return SKIP; }
+        throw err;
+      }
+      return undefined;
+    }, plan.approvable, {
       verb: label.approve,
       skips: approveSkips,
       head: (done) => {
@@ -1022,6 +1077,15 @@ function ListBulkBar({ sel, setupFor, barRef }) {
         if (!moved.length) return { text: base };
         const line = t('approve.notice.retimed', { names: nameList(moved, nameOf, t) });
         return { text: notice ? `${base} ${line}` : `${base}. ${line}` };
+      },
+    });
+    askLateInToast({
+      late,
+      t,
+      approve: (p, choice) => approvePost(p.campaign, p.id, undefined, p.clientId, choice),
+      onDone: ({ results: answered, posts }) => {
+        showApproveNotice(answered, t, { posts });
+        queryClient.invalidateQueries({ queryKey: ['plans'] });
       },
     });
   };

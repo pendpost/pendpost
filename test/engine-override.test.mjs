@@ -102,7 +102,7 @@ try {
     actor: 'owner',
   });
   assert.ok(p.ok, `createPost: ${JSON.stringify(p)}`);
-  const ap = await approvePost({ campaign: 'ov', postId: 'r1', actor: 'editor:reviewer' });
+  const ap = await approvePost({ late: 'now', campaign: 'ov', postId: 'r1', actor: 'editor:reviewer' });
   assert.ok(ap.ok, `approvePost: ${JSON.stringify(ap)}`);
 
   const run = await runDueExclusive('test');

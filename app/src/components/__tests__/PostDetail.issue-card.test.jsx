@@ -152,7 +152,7 @@ describe('the Bluesky dead end goes away', () => {
     const { onNavigate } = renderDetail(reply);
     const card = issueCard('Bluesky not connected');
     expect(screen.queryByText(/permission/i)).not.toBeInTheDocument();
-    expect(within(card).getByText('not_connected')).toBeInTheDocument();
+    expect(within(card).getAllByText('not_connected')[0]).toBeInTheDocument();
     expect(within(card).getByText('Failed attempts').nextSibling).toHaveTextContent('1');
     await user.click(within(card).getByRole('button', { name: 'Connect Bluesky' }));
     expect(onNavigate).not.toHaveBeenCalled();

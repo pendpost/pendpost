@@ -10,6 +10,8 @@ import { publishRunOutcome, unconnectedLanes } from './format.js';
 import { usePostSetup } from './setupByClient.js';
 import { humanizeAction, humanizeFailure } from './failureCopy.js';
 import { showApproveNotice } from './approveNotice.js';
+import { isLateChoice } from './lateChoice.js';
+import { askLateInToast } from '../components/LateApproveChoice.jsx';
 import { withMinBusy } from './useRecheck.js';
 
 // The overview's post-action set - the SAME actions PostDetail offers, made reachable
@@ -70,7 +72,21 @@ export function usePostActions(post, { onEdit, fix = null, setup } = {}) {
       // `posts`: a Radar reply past its time goes out 5 minutes after this approval; the notice says so.
       showApproveNotice(await approvePost(post.campaign, post.id, undefined, clientId), t, { posts: [post] });
     } catch (err) {
-      showToast({ kind: 'error', text: humanizeAction(err, t, { fallbackKey: 'error.action' }) });
+      // P1: a post past its slot asks first; the menu is gone, so the choice rides the toast.
+      if (isLateChoice(err)) {
+        askLateInToast({
+          late: [{ post, nextSlot: err.nextSlot || null }],
+          t,
+          approve: (p, choice) => approvePost(p.campaign, p.id, undefined, clientId, choice),
+          onDone: ({ results, failed, posts }) => {
+            if (failed.length) showToast({ kind: 'error', text: humanizeAction(failed[0].err, t, { fallbackKey: 'error.action' }) });
+            else showApproveNotice(results, t, { posts });
+            refresh();
+          },
+        });
+      } else {
+        showToast({ kind: 'error', text: humanizeAction(err, t, { fallbackKey: 'error.action' }) });
+      }
     } finally {
       refresh();
     }

@@ -5,7 +5,7 @@ import {
 import { fmtRelative, warmthStanding, WARMTH_MIN_KARMA } from '../../lib/format.js';
 import { INNER_SURFACE, EYEBROW } from '../ui.jsx';
 import { Tip } from '../ui/Tooltip.jsx';
-import { TAP_TARGET, PILL_TONES, STATUS_INK } from '../ui/recipes.js';
+import { PILL_TONES, STATUS_INK } from '../ui/recipes.js';
 import { BacklogRow } from './RadarFeed.jsx';
 import ActionError from '../ui/ActionError.jsx';
 

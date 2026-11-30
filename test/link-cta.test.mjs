@@ -138,7 +138,7 @@ try {
   let p = getPost('lc1');
   ok(JSON.stringify(p.tgCta) === JSON.stringify(goodCta) && JSON.stringify(p.dcEmbed) === JSON.stringify(goodEmbed), 'tgCta + dcEmbed persist through createPost');
 
-  const appr = await approvePost({ campaign: CAMP, postId: 'lc1', actor: 'owner' });
+  const appr = await approvePost({ late: 'now', campaign: CAMP, postId: 'lc1', actor: 'owner' });
   ok(appr.ok, 'owner approves the agent-created post');
   p = getPost('lc1');
   ok(!p.editedSinceApproval, 'a freshly-approved post is NOT flagged edited-since-approval');

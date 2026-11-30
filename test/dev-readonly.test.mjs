@@ -47,7 +47,7 @@ try {
   // ---- 3. setApproval refuses BOTH verdicts in read-only dev -------------
   // setApproval failures return errorBody => { code, message } (no ok:true), so a refusal is
   // identified by the code and the ABSENCE of ok:true.
-  const appr = await approvePost({ campaign: CAMP, postId: 'p1', actor: 'owner' });
+  const appr = await approvePost({ late: 'now', campaign: CAMP, postId: 'p1', actor: 'owner' });
   ok(appr && appr.ok !== true && appr.code === DEV_READONLY_CODE, 'approvePost is refused with dev_readonly in read-only dev');
   const rej = await rejectPost({ campaign: CAMP, postId: 'p1', actor: 'owner' });
   ok(rej && rej.ok !== true && rej.code === DEV_READONLY_CODE, 'rejectPost is refused with dev_readonly in read-only dev');
@@ -63,7 +63,7 @@ try {
 
   // ---- 6. flag OFF: the guards are byte-inert (approve works) ------------
   delete process.env.PENDPOST_DEV_READONLY;
-  const appr2 = await approvePost({ campaign: CAMP, postId: 'p1', actor: 'owner' });
+  const appr2 = await approvePost({ late: 'now', campaign: CAMP, postId: 'p1', actor: 'owner' });
   ok(appr2 && appr2.ok === true, 'with the flag OFF, approvePost works normally (guard is inert)');
 
   console.log(`\n${pass} checks passed (dev:live read/compose-only guard)`);

@@ -68,7 +68,7 @@ try {
   for (const id of ['moved', 'moved2', 'late']) {
     const cp = await createPost({ campaign: CAMP, post: { id, type: 'reel', platforms: ['instagram'], scheduledAt: '2026-08-16T10:00:00Z', path: 'data/media/clip.mp4', caption: `a quiet clip ${id}` }, actor: 'agent:a' });
     assert.ok(cp.ok, `createPost ${id}: ${JSON.stringify(cp)}`);
-    const ap = await approvePost({ campaign: CAMP, postId: id, actor: 'owner' });
+    const ap = await approvePost({ late: 'now', campaign: CAMP, postId: id, actor: 'owner' });
     assert.ok(ap.ok, `approvePost ${id}: ${JSON.stringify(ap)}`);
   }
   // The operator moves two posts into the future (the "retry later" verb).

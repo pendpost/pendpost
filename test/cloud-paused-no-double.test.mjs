@@ -77,7 +77,7 @@ const readPost = (id) => JSON.parse(fs.readFileSync(planAbs, 'utf8')).posts.find
 try {
   await createCampaign({ id: CAMP, note: 'rollout', timezone: 'UTC', actor: 'owner' });
   await createPost({ campaign: CAMP, post: { id: POST, type: 'story', platforms: ['instagram'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'a quiet clip' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: POST, actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: POST, actor: 'owner' });
   planAbs = path.resolve(WS, loadPlanStore().campaigns.find((c) => c.id === CAMP).path);
   installFetch();
   await cloud.connectWorkspace({ baseUrl: 'https://cloud.test', workspaceId: 'ws_test' });
@@ -106,7 +106,7 @@ try {
   // the local walk either, so it must not hold the read-back open either.
   const FUTURE = 's13';
   await createPost({ campaign: CAMP, post: { id: FUTURE, type: 'story', platforms: ['instagram'], scheduledAt: '2099-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'later' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: FUTURE, actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: FUTURE, actor: 'owner' });
   resultsPayload = [];
   let resultsCalls = 0;
   const inner = global.fetch;

@@ -89,23 +89,28 @@ beforeEach(() => {
 });
 
 describe('PostDetail action errors speak a plain sentence', () => {
-  it('a message-less approve failure still leaves the generic sentence as the alert', async () => {
+  // 19.11.2026 (owner, d00-x-en): "That did not work. Please try again." with the reason
+  // behind a "?" was a dead end. The sentence now names the click and the server's reason.
+  it('a message-less approve failure names the click and says no reason was given', async () => {
     approvePostMock.mockRejectedValue(new Error());
     const user = userEvent.setup();
     renderDetail(basePost);
     await user.click(screen.getByRole('button', { name: /^approve$/i }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('That did not work. Please try again.');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Approve did not work, and pendpost gave no reason.');
+    expect(alert).not.toHaveTextContent('Please try again');
   });
 
-  it('a server error is not shown inline; its raw line rides the "?" only', async () => {
+  it('a server error: plain words name the click, the exact answer sits one tap away under Details', async () => {
     approvePostMock.mockRejectedValue(new Error('HTTP 500 internal'));
     const user = userEvent.setup();
     renderDetail(basePost);
     await user.click(screen.getByRole('button', { name: /^approve$/i }));
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('That did not work. Please try again.');
+    expect(alert).toHaveTextContent("Approve did not work. The server's exact answer is under Details.");
     expect(alert).not.toHaveTextContent(/HTTP 500/);
-    expect(screen.getByRole('button', { name: /more about this/i })).toHaveAccessibleDescription('HTTP 500 internal');
+    const details = document.querySelector('[data-error-details]');
+    expect(details).toHaveTextContent('HTTP 500 internal');
   });
 
   it('the German surface says it in German', async () => {
@@ -114,7 +119,7 @@ describe('PostDetail action errors speak a plain sentence', () => {
     renderDetail(basePost, 'de-CH');
     await user.click(screen.getByRole('button', { name: /^freigeben$/i }));
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Das hat nicht geklappt. Bitte versuch es nochmals.');
+    expect(alert).toHaveTextContent('Freigeben hat nicht geklappt. Die genaue Antwort des Servers steht unter Details.');
     expect(alert).not.toHaveTextContent(/HTTP/);
   });
 

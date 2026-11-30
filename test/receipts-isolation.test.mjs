@@ -50,7 +50,7 @@ const writeAttestation = async (planAbs, id, statements) => {
 const approvedMetaReel = async (camp, id) => {
   const cp = await createPost({ campaign: camp, post: { id, type: 'reel', platforms: ['instagram', 'facebook'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'a quiet clip' }, actor: 'agent:claude' });
   assert.ok(cp.ok, `createPost(${camp}/${id}): ${JSON.stringify(cp)}`);
-  const ap = await approvePost({ campaign: camp, postId: id, actor: 'owner' });
+  const ap = await approvePost({ late: 'now', campaign: camp, postId: id, actor: 'owner' });
   assert.ok(ap.ok, `approvePost(${camp}/${id}): ${JSON.stringify(ap)}`);
 };
 const mintFor = async (camp, id) => {

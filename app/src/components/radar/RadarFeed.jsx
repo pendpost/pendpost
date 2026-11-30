@@ -731,7 +731,7 @@ function JobRow({ job, queries = [], onStop, stopping, t, onNavigate, onRetry, r
                       <span className="min-w-0 flex-1 break-words">{activityText(a, t)}</span>
                     )}
                     <span className="shrink-0 tabular-nums text-zinc-600 dark:text-zinc-400">
-                      {new Date(a.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      {fmtTime(a.ts)}
                     </span>
                   </li>
                 );

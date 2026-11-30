@@ -2,7 +2,7 @@ import { render, screen, within, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { ListView } from '../Planner.jsx';
-import { setTimeFormat } from '../../lib/format.js';
+import { setDateFormat, setOverdueGraceSeconds } from '../../lib/format.js';
 import { I18nProvider } from '../../lib/i18n.js';
 import { TooltipProvider } from '../ui/Tooltip.jsx';
 import { ConfirmProvider } from '../ui/confirm.jsx';
@@ -66,7 +66,7 @@ function renderList(posts, props = {}) {
 const rowOf = (name) => screen.getByRole('checkbox', { name: `Select ${name}` }).closest('li');
 
 describe('List row: text posts show their words, not a fake thumbnail', () => {
-  it('no title on a LinkedIn post: the whole caption is one paragraph on two lines, a lane tile leads', () => {
+  it('no title on a LinkedIn post: the whole caption is one paragraph on two lines, no media column', () => {
     renderList([textPost]);
     const li = rowOf('Three things we learned shipping the planner');
     expect(li.querySelector('[data-row-title]')).toBeNull();
@@ -77,10 +77,16 @@ describe('List row: text posts show their words, not a fake thumbnail', () => {
     expect(snippet.className).not.toContain('font-bold');
     expect(li.querySelector('[data-text-preview]')).toBeNull();
     expect(li.querySelector('img, video')).toBeNull();
-    const tile = li.querySelector('[data-row-media] [data-lane-tile]');
-    expect(tile).toHaveAttribute('data-lane-tile', 'linkedin');
-    expect(tile.className).toContain('w-full');
-    expect(li.querySelector('[data-row-media]').className).toContain('w-10');
+    // UX round 10: no placeholder tile; the meta line's glyph names the lane.
+    expect(li.querySelector('[data-row-media]')).toBeNull();
+    expect(li.querySelector('[data-row-lead] [aria-label="LinkedIn"]')).not.toBeNull();
+  });
+
+  it('a Radar reply names the lane it answers on in the meta line', () => {
+    renderList([{ ...textPost, id: 'rr1', platforms: [], radarReplyTo: { source: 'bluesky', url: 'https://bsky.app/x' } }]);
+    const li = rowOf('Three things we learned shipping the planner');
+    expect(li.querySelector('[data-row-media]')).toBeNull();
+    expect(li.querySelector('[data-row-lead] [aria-label="Bluesky"]')).not.toBeNull();
   });
 
   it('a one-line text post shows its line as the caption, with no title line', () => {
@@ -203,20 +209,18 @@ describe('List row: one status signal', () => {
     expect(line.closest('button')).toBeNull();
   });
 
-  it('the platform glyph leads the meta line, and every row opens with its media column', () => {
+  it('the platform glyph leads the meta line, and only a row with media opens with its media column', () => {
     renderList([blockedPost, mediaPost]);
     const lead = rowOf('Telegram teaser').querySelector('[data-row-lead]');
     expect(lead).not.toBeNull();
     expect(lead.querySelector('[aria-label="Telegram"]')).not.toBeNull();
     // The type follows the lead glyph on the meta line.
     expect(lead.nextElementSibling).toHaveTextContent('Text');
-    // Both rows open the button with the same 40px media column (a tile or the thumbnail), so
-    // the words start at one x with or without a picture.
-    for (const name of ['Telegram teaser', 'Reel of the week']) {
-      const btn = rowOf(name).querySelector('[data-row-media]').parentElement;
-      expect(btn.tagName).toBe('BUTTON');
-      expect(btn.firstElementChild.hasAttribute('data-row-media')).toBe(true);
-    }
+    // A text post has no media column (UX round 10); a media post opens its button with it.
+    expect(rowOf('Telegram teaser').querySelector('[data-row-media]')).toBeNull();
+    const btn = rowOf('Reel of the week').querySelector('[data-row-media]').parentElement;
+    expect(btn.tagName).toBe('BUTTON');
+    expect(btn.firstElementChild.hasAttribute('data-row-media')).toBe(true);
   });
 
   it('a calm post keeps its status pill and offers no fix', () => {
@@ -261,11 +265,11 @@ describe('List row ⋯ menu', () => {
 // Release polish 2026-11-01: "01:25 PM" wrapped to two lines in the 44px time column. The
 // column now fits the clock in use and never wraps; the lines under the title keep its edge.
 describe('List row: the time column', () => {
-  afterEach(() => setTimeFormat('auto'));
+  afterEach(() => setDateFormat('auto'));
   const timeOf = (li) => within(li).getAllByRole('button').find((b) => /\d{2}:\d{2}/.test(b.textContent) && b.className.includes('tabular-nums'));
 
   it('12-hour: one line, wide enough for "01:25 PM", lines under the title indent with it', () => {
-    setTimeFormat('12h');
+    setDateFormat('en-US');
     renderList([blockedPost]);
     const li = rowOf('Telegram teaser');
     const time = timeOf(li);
@@ -276,7 +280,7 @@ describe('List row: the time column', () => {
   });
 
   it('24-hour: the compact 44px column and its indent (checkbox slot + column)', () => {
-    setTimeFormat('24h');
+    setDateFormat('en-GB');
     renderList([blockedPost]);
     const li = rowOf('Telegram teaser');
     const time = timeOf(li);
@@ -304,7 +308,7 @@ describe('List row on a phone (< 768px)', () => {
   });
 
   it('the status (glyph + word) and the time sit under the title, inside the open-detail button', () => {
-    setTimeFormat('24h');
+    setDateFormat('en-GB');
     const published = { ...textPost, id: 'p1', caption: 'We are live', derivedState: 'posted', status: 'posted' };
     renderList([textPost, published]);
     const li = rowOf('We are live');
@@ -316,7 +320,7 @@ describe('List row on a phone (< 768px)', () => {
     // Directly under the title line, before the caption, inside the button that opens the post.
     expect(meta.closest('button')).not.toBeNull();
     expect(rowOf('Three things we learned shipping the planner').querySelector('[data-row-meta]')).toHaveTextContent('Approved');
-    setTimeFormat('auto');
+    setDateFormat('auto');
   });
 
   it('no time column beside the checkbox: the caption starts right after it', () => {
@@ -328,5 +332,40 @@ describe('List row on a phone (< 768px)', () => {
     expect(kids[1].tagName).toBe('BUTTON');
     expect(kids[1].textContent).toContain('Three things');
     expect(li.querySelector('[data-row-pill]')).toBeNull(); // the side pill is the desktop's
+  });
+});
+
+// P4 (owner, 19.11.2026): the German post read "05:00 PM · Published" and went out at 20:47.
+// A published row reads the time it actually went out (postedAt), with a small clock mark when
+// that was later than the overdue grace past its slot; the minutes and the slot ride its tip.
+describe('List row: a published post shows when it went out', () => {
+  afterEach(() => { setDateFormat('auto'); setOverdueGraceSeconds(90); });
+  const slot = new Date(2026, 10, 19, 17, 0).toISOString();
+  const posted = (postedAt) => ({ ...textPost, id: 'pub1', caption: 'Live now', scheduledAt: slot, postedAt, derivedState: 'posted', status: 'posted' });
+
+  it('late: the real time plus the late mark with minutes and slot in its name', () => {
+    setDateFormat('en-GB');
+    renderList([posted(new Date(2026, 10, 19, 20, 47).toISOString())]);
+    const li = rowOf('Live now');
+    const mark = li.querySelector('[data-sent-late]');
+    expect(mark).not.toBeNull();
+    expect(mark).toHaveTextContent('20:47');
+    expect(mark).toHaveAccessibleName('20:47, 227 min late · planned 17:00');
+    expect(li).not.toHaveTextContent('17:00');
+  });
+
+  it('within the grace: the real time, no mark', () => {
+    setDateFormat('en-GB');
+    renderList([posted(new Date(2026, 10, 19, 17, 1).toISOString())]);
+    const li = rowOf('Live now');
+    expect(li).toHaveTextContent('17:01');
+    expect(li.querySelector('[data-sent-late]')).toBeNull();
+  });
+
+  it('the grace comes from the project (posting.overdueGraceSeconds)', () => {
+    setDateFormat('en-GB');
+    setOverdueGraceSeconds(0);
+    renderList([posted(new Date(2026, 10, 19, 17, 1).toISOString())]);
+    expect(rowOf('Live now').querySelector('[data-sent-late]')).not.toBeNull();
   });
 });

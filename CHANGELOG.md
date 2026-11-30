@@ -6,6 +6,48 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.15.0] - 2026-11-30
+
+You no longer need a git clone to set up pendpost: `npx -y pendpost connect <platform>` connects any platform from any folder. `pendpost --stdio` now attaches to a pendpost that is already running, and `PENDPOST_TOOLSET=core` cuts the tool list to 17 tools. X image and video posts work again after X retired its old upload. If you approve a post after its slot has passed, pendpost asks whether to send it now or move it. Before each slot it checks that the post can actually go out.
+
+### Fixed
+
+- X image and video posts publish again. X now answers the old `command=INIT` / `APPEND` / `FINALIZE` upload on `/2/media/upload` with HTTP 400 "One or more parameters to your request was invalid". pendpost uploads through `/2/media/upload/initialize`, `/2/media/upload/{id}/append` and `/2/media/upload/{id}/finalize`, and a refused upload names the file instead of the post.
+- Escape closes one layer at a time: a menu, then the dialog under it, never both.
+- Scroll areas no longer clip borders and focus rings.
+
+### Publishing
+
+- Approving a post after its slot is a decision. pendpost asks: send it now, or move it to the next free slot. The project setting `posting.lateApproval` (default `ask`) controls it, and agents get the same choice through the `late` argument of `approve_post`.
+- Pre-flight check: two hours before each slot (`posting.preflightLeadMinutes`, 0 turns it off), pendpost checks every platform the post goes to. It confirms the token with a read-only probe, checks each media file against the platform's hard limits, and runs the same validation the approve step uses. A post that would fail shows in Needs you with the reason while there is still time to fix it. Nothing is posted or uploaded by the check; mock mode only reads the cached token check.
+- A post whose platform's last publish failed is marked at risk in the Planner.
+- A publish failure that pendpost cannot recover shows one recommended action for its kind of failure, a Copy prompt button that hands your agent a redacted description of the problem, and the raw platform message behind Details.
+- Action errors say why they failed in a plain sentence, an in-flight publish counts down, and the banner shows the latest retry.
+
+### Studio
+
+- Dates and times follow the project's locale and time zone, separate from the interface language.
+- Needs you leads with the project you are looking at.
+- A published post shows when it went out, and marks it when it went out late.
+- Post detail: links to the live post on each platform in the header, one timestamp, a campaign chip, links in the post text as chips, Copy text and Download media beside Mark as posted, and rarely used empty fields behind one More control.
+- No grey placeholder tile on posts without media in the Planner and Published views.
+
+### Setup and agents
+
+- `pendpost connect <platform>` now works for every platform (youtube, meta, linkedin, x, telegram, discord, reddit, pinterest, tiktok, mastodon, wordpress, ghost, nostr and gbp), from any folder, with `--client <id>` and `--root <dir>`. Every other engine command runs the same way with `pendpost run <platform> <subcommand>`, so setup no longer needs a git clone.
+- New setting `PENDPOST_CLI_STYLE` (`auto`, `npx` or `node`, default `auto`) chooses which command form pendpost shows for setup: `npx -y pendpost connect <platform>` or `node scripts/<x>-social.mjs ...`. `auto` uses the `node` form in a git clone and the `npx` form everywhere else.
+- `pendpost --stdio` now attaches to a pendpost that is already running instead of exiting, so the dashboard and several MCP clients can run side by side. An attached session keeps its own `PENDPOST_TOOLSET`. If the port is taken by something else, stdio still serves MCP without the dashboard. Set `PENDPOST_STDIO_ATTACH=off` to turn attaching off.
+- New setting `PENDPOST_TOOLSET` (`full` by default, `core`, or a comma list of groups and tools) trims what `tools/list` returns, and `http://127.0.0.1:8090/mcp?toolset=core` does the same over HTTP. `core` lists 17 draft-and-schedule tools (about 49k characters instead of about 271k); approval stays with you, and every tool stays callable. `pendpost_health` reports the active toolset, and the Claude Desktop bundle has a Toolset option.
+- The MCP instructions and `pendpost --help` describe the real platform list and no longer claim that pendpost runs in mock mode without credentials.
+
+### Docs and packaging
+
+- The README, `llms-install.md` and the credential pages lead with `npx -y pendpost connect <platform>` and keep the `node scripts/...` form as the git-clone alternative. `llms-install.md` now points at `setup.platforms[]`, the real shape of the setup data in `pendpost_health`.
+- `PENDPOST_ROOT` is in every stdio config snippet and in `server.json`, next to `PENDPOST_TOOLSET`, so registry-driven installers can prompt for a workspace folder.
+- The README has a one-line `docker run` with the public image, and states plainly that there is no telemetry by default (the anonymous install ping is opt-in and off by default).
+- The npm description now starts with "MCP server" and fits the registry's length limit, and the package has more search keywords.
+- Links to pendpost.com from listings carry `utm_source`, `utm_medium` and `utm_campaign` so referrals can be told apart.
+
 ## [2.14.0] - 2026-11-18
 
 You can approve a post before you connect its platform: it waits and goes out once you connect. An install from before 2.13.1 that still holds the pre-approved Acme example can no longer publish it. The Studio's Planner, Approvals and Radar pages show less at once: one state and one text button where there were several, and icons with tooltips for the rest. This release includes the 2.13.2 changes, which were never published on their own.

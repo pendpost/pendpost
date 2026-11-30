@@ -58,7 +58,7 @@ const newPost = async (id, { approve = true } = {}) => {
   });
   assert.ok(cp.ok, `createPost(${id}): ${JSON.stringify(cp)}`);
   if (approve) {
-    const ap = await approvePost({ campaign: CAMP, postId: id, actor: 'owner' });
+    const ap = await approvePost({ late: 'now', campaign: CAMP, postId: id, actor: 'owner' });
     assert.ok(ap.ok, `approvePost(${id}): ${JSON.stringify(ap)}`);
   }
   await tick();
@@ -94,7 +94,7 @@ try {
   fail('a1', 'X POST /2/tweets: HTTP 400 once'); // non-transient: a 5xx now backs off, and a backoff keeps its failure visible
   await tick();
   const before = rawPost('a1').failureResetAt;
-  const ra = await approvePost({ campaign: CAMP, postId: 'a1', actor: 'owner' });
+  const ra = await approvePost({ late: 'now', campaign: CAMP, postId: 'a1', actor: 'owner' });
   assert.ok(ra.ok, `re-approve: ${JSON.stringify(ra)}`);
   const stamped = rawPost('a1').failureResetAt;
   ok(Number.isFinite(Date.parse(stamped || '')) && stamped !== before, 'an approve stamps post.failureResetAt');
@@ -121,7 +121,7 @@ try {
   for (let i = 0; i < MAX_PUBLISH_ATTEMPTS; i++) fail('h1', 'X POST /2/tweets: HTTP 403 forbidden');
   ok(Boolean(rawPost('h1').publishHold), 'setup: the cap stamped publishHold');
   await tick();
-  const rh = await approvePost({ campaign: CAMP, postId: 'h1', actor: 'owner' });
+  const rh = await approvePost({ late: 'now', campaign: CAMP, postId: 'h1', actor: 'owner' });
   assert.ok(rh.ok, `re-approve held: ${JSON.stringify(rh)}`);
   ok(Boolean(rawPost('h1').failureResetAt), 'the re-approve stamped the held post');
   truncateFeed();

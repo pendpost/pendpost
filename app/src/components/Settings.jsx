@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, HelpCircle, RotateCcw } from 'lucide-react';
 import { useConfig, saveConfig, useInstallPing, setInstallPing } from '../lib/api.js';
 import { useT, LOCALES } from '../lib/i18n.js';
-import { getTimeFormat, setTimeFormat, getCardAccent, setCardAccent } from '../lib/format.js';
+import { getDateFormat, setDateFormat, DATE_FORMATS, projectDateLocale, fmtFullAs, getCardAccent, setCardAccent } from '../lib/format.js';
 import { FIELD, FIELD_ERR, SectionHeading } from './ui.jsx';
 import { resetDialogSkips, dialogSkipCount } from './ui/confirm.jsx';
 import { Tip } from './ui/Tooltip.jsx';
@@ -107,8 +107,10 @@ export default function Settings({ focus = null, onNavigate }) {
   const [timezone, setTimezone] = useState('');
   // Client-side display preferences (localStorage, not server config) - they apply
   // immediately, so they need no save round-trip.
-  const [timeFmt, setTimeFmt] = useState(getTimeFormat());
+  const [dateFmt, setDateFmt] = useState(getDateFormat());
   const [cardAccent, setCardAccentState] = useState(getCardAccent());
+  // The moment the date-format samples show (fixed per mount, so the options never tick).
+  const [sampleIso] = useState(() => new Date().toISOString());
   const [error, setError] = useState(null); // generic banner (non-field errors)
   const [tzError, setTzError] = useState(null); // inline error under the time-zone field
   // Spec 39 §4.0: the public media mirror base (posting.publicMediaBaseUrl). Free
@@ -131,6 +133,11 @@ export default function Settings({ focus = null, onNavigate }) {
   // flip + revert as autoFix; the grace stays a config value (agent or config.json), not a field.
   const [mediaCleanup, setMediaCleanup] = useState(false);
   const [mediaCleanupBusy, setMediaCleanupBusy] = useState(false);
+  // Approving a late post (posting.lateApproval, P1): ask (default) | now | next-slot. Owner-only
+  // on the server; the Studio writes as the owner. Saves on change like the language select.
+  const [lateApproval, setLateApproval] = useState('ask');
+  // Pre-flight before each slot (posting.preflightLeadMinutes, P10): minutes ahead, 0 = off.
+  const [preflightLead, setPreflightLead] = useState(120);
   // The opt-in anonymous weekly install ping (lib/install-ping.mjs). Install-global, off by
   // default, its own route (not config.json, which is per project). Same optimistic flip +
   // revert as the switches above.
@@ -148,6 +155,8 @@ export default function Settings({ focus = null, onNavigate }) {
     setMediaBase(data.posting.publicMediaBaseUrl || '');
     setAutoFix(data.posting.radar?.agent?.autoFix === true);
     setMediaCleanup(data.posting.mediaCleanup?.enabled === true);
+    setLateApproval(data.posting.lateApproval || 'ask');
+    setPreflightLead(Number.isInteger(data.posting.preflightLeadMinutes) ? data.posting.preflightLeadMinutes : 120);
   }, [data?.rev]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Saved on flip (a nested partial write: the server merges it into the agent subtree, so the
@@ -211,6 +220,34 @@ export default function Settings({ focus = null, onNavigate }) {
     } finally {
       setInstallPingBusy(false);
     }
+  };
+
+  const onLateApproval = (next) => {
+    if (!data) return;
+    const prior = lateApproval;
+    setLateApproval(next);
+    setError(null);
+    setStaleWrite(false);
+    saveConfig(data.rev, { posting: { lateApproval: next } })
+      .then(() => queryClient.invalidateQueries({ queryKey: ['config'] }))
+      .catch((err) => {
+        setLateApproval(prior);
+        if (err.code === 'stale_write') { setStaleWrite(true); queryClient.invalidateQueries({ queryKey: ['config'] }); } else setError(saveAlert(err, t));
+      });
+  };
+
+  const onPreflightLead = (next) => {
+    if (!data) return;
+    const prior = preflightLead;
+    setPreflightLead(next);
+    setError(null);
+    setStaleWrite(false);
+    saveConfig(data.rev, { posting: { preflightLeadMinutes: next } })
+      .then(() => queryClient.invalidateQueries({ queryKey: ['config'] }))
+      .catch((err) => {
+        setPreflightLead(prior);
+        if (err.code === 'stale_write') { setStaleWrite(true); queryClient.invalidateQueries({ queryKey: ['config'] }); } else setError(saveAlert(err, t));
+      });
   };
 
   // Optimistic language switch: flip the select immediately, then persist. On a write
@@ -394,16 +431,45 @@ export default function Settings({ focus = null, onNavigate }) {
               <div className="space-y-6">
                 <section className="space-y-4">
                   <div className="space-y-1">
-                    <LabelWithTip htmlFor="set-timefmt" label={t('settings.time.label')} tip={t('settings.time.tip')} />
+                    {/* P6: date and time follow the project (its language plus its time zone's
+                        region), with a per-device override. Each option reads as its own sample. */}
+                    <LabelWithTip htmlFor="set-datefmt" label={t('settings.dateFormat.label')} tip={t('settings.dateFormat.tip')} />
                     <Select
-                      id="set-timefmt"
-                      value={timeFmt}
-                      onChange={(e) => { setTimeFormat(e.target.value); setTimeFmt(getTimeFormat()); }}
+                      id="set-datefmt"
+                      value={dateFmt}
+                      onChange={(e) => { setDateFormat(e.target.value); setDateFmt(getDateFormat()); }}
                       className={`${FIELD} w-full`}
                     >
-                      <option value="auto">{t('settings.time.auto')}</option>
-                      <option value="24h">{t('settings.time.24h')}</option>
-                      <option value="12h">{t('settings.time.12h')}</option>
+                      <option value="auto">{t('settings.dateFormat.auto', { example: fmtFullAs(projectDateLocale(language, timezone), sampleIso) })}</option>
+                      {DATE_FORMATS.map((loc) => <option key={loc} value={loc}>{fmtFullAs(loc, sampleIso)}</option>)}
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <LabelWithTip htmlFor="set-late-approval" label={t('settings.lateApproval.label')} tip={t('settings.lateApproval.tip')} />
+                    <Select
+                      id="set-late-approval"
+                      value={lateApproval}
+                      onChange={(e) => onLateApproval(e.target.value)}
+                      className={`${FIELD} w-full`}
+                    >
+                      <option value="ask">{t('settings.lateApproval.ask')}</option>
+                      <option value="now">{t('settings.lateApproval.now')}</option>
+                      <option value="next-slot">{t('settings.lateApproval.nextSlot')}</option>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <LabelWithTip htmlFor="set-preflight" label={t('settings.preflight.label')} tip={t('settings.preflight.tip')} />
+                    <Select
+                      id="set-preflight"
+                      value={String(preflightLead)}
+                      onChange={(e) => onPreflightLead(Number(e.target.value))}
+                      className={`${FIELD} w-full`}
+                    >
+                      {[...new Set([0, 30, 60, 120, 360, preflightLead])].sort((a, b) => a - b).map((m) => (
+                        <option key={m} value={String(m)}>{m === 0 ? t('settings.preflight.off') : m % 60 === 0 ? t('settings.preflight.hours', { n: m / 60 }) : t('settings.preflight.minutes', { n: m })}</option>
+                      ))}
                     </Select>
                   </div>
 

@@ -76,7 +76,7 @@ const readPost = (id) => JSON.parse(fs.readFileSync(planAbs, 'utf8')).posts.find
 try {
   await createCampaign({ id: CAMP, note: 'rollout', timezone: 'UTC', actor: 'owner' });
   await createPost({ campaign: CAMP, post: { id: POST, type: 'reel', platforms: ['instagram'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'a quiet clip' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: POST, actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: POST, actor: 'owner' });
   planAbs = path.resolve(WS, loadPlanStore().campaigns.find((c) => c.id === CAMP).path);
   installFetch();
   await cloud.connectWorkspace({ baseUrl: 'https://cloud.test', workspaceId: 'ws_test' });
@@ -108,7 +108,7 @@ try {
   const POST2 = 'r11';
   const JOB2 = `${CLIENT}:${CAMP}:${POST2}:meta`;
   await createPost({ campaign: CAMP, post: { id: POST2, type: 'reel', platforms: ['instagram'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'another quiet clip' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: POST2, actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: POST2, actor: 'owner' });
   resultsPayload = [];
   subStopped = true;
   pushedJobIds.length = 0;

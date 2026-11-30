@@ -12,7 +12,7 @@
 // Takes one approve response or several (a bulk approve), so the bulk bar says it once.
 import { showToast } from '../components/AppToast.jsx';
 import { retimedOnApprove, nameList, shortName } from './bulkPlan.js';
-import { postDisplayTitle } from './format.js';
+import { postDisplayTitle, fmtRowWhen } from './format.js';
 
 const nonEmpty = (v) => Array.isArray(v) && v.length > 0;
 
@@ -32,6 +32,12 @@ export function approveNoticeText(results, t, { retimed = null } = {}) {
   if (pending && hints) text = `${t('approve.notice.mediaPending')} ${t('approve.notice.lintWarningsToo')}`;
   else if (pending) text = t('approve.notice.mediaPending');
   else if (hints) text = t('approve.notice.lintWarnings');
+  // P1: a late post the owner sent to its next free slot moved; a time never moves silently.
+  const moved = list.filter((r) => r.late?.choice === 'next-slot' && r.late.scheduledAt);
+  if (moved.length) {
+    const line = moved.length === 1 ? t('late.notice.moved', { when: fmtRowWhen(moved[0].late.scheduledAt) }) : t('late.notice.movedMany', { count: moved.length });
+    text = text ? `${text} ${line}` : `${t('approve.notice.done')} ${line}`;
+  }
   if (!retimed) return text;
   const line = t('approve.notice.retimed', { names: retimed });
   return text ? `${text} ${line}` : `${t('approve.notice.done')} ${line}`;

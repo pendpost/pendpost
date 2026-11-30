@@ -104,8 +104,8 @@ through the agent or the chat.
 
 For each platform that is not validated-live or skipped:
 
-1. Call \`pendpost_health\` and read \`setup.<platform>\` -
-   \`{ status, validation, missing[], connectAction, playbook }\`.
+1. Call \`pendpost_health\` and read \`setup.platforms[]\` - an array with one
+   \`{ platform, status, validation, missing[], connectAction, playbook }\` entry per platform.
 2. Open \`playbook.portalUrl\`, create the app, add the products, request the
    scopes, and work \`playbook.steps\` in order. For each step, name the exact env
    var / identifier it sets (\`step.env\` / \`step.field\`).
@@ -115,7 +115,11 @@ For each platform that is not validated-live or skipped:
    runs it and the localhost callback writes \`.env\`. On a multi-client workspace the
    command must carry \`--client <client-id>\` so the ceremony targets the right client
    - \`connectAction\` from \`pendpost_health\` already fills it in; the playbook prose
-   shows it as a \`<client-id>\` placeholder (single-client installs omit the flag).
+   shows it as a \`<client-id>\` placeholder (single-client installs omit the flag). The
+   ceremony command is \`npx -y pendpost connect <platform>\` (other verbs:
+   \`npx -y pendpost run <platform> <subcommand>\`; add \`--root <dir>\` to target a workspace
+   folder). \`node scripts/<x>-social.mjs ...\` is the same command from a git clone, and
+   \`PENDPOST_CLI_STYLE\` (\`auto\`, \`npx\`, \`node\`) picks which form is printed.
 4. Call \`health_recheck{platform}\` to VALIDATE - a read-only liveness probe that
    surfaces the REAL pass/fail (\`validation.ok\` + \`.detail\`). On failure, relay
    \`validation.fix\` and re-probe.
@@ -129,7 +133,7 @@ Setup page reads the same \`setup\` field.
 The sections below are generated from lib/playbooks.mjs (the single prose source).
 They are what a cold agent needs to drive each developer portal; at runtime the
 same data arrives live (with per-lane status) via \`pendpost_health\`'s
-\`setup.<platform>.playbook\`.`;
+\`setup.platforms[].playbook\`.`;
 
 function renderSteps(steps = []) {
   return steps
