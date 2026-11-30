@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // bin/pendpost.mjs - the `pendpost` / `npx pendpost` entry point. Builds the
-// dashboard on first run if it is not present, then boots the server. With no
-// credentials the server runs in MOCK mode, so a fresh install drives the full
-// draft -> approve -> schedule -> publish -> insights loop with zero setup.
+// dashboard on first run if it is not present, then boots the server. The runtime
+// is live by default (lanes publish for real once a credential is connected; a lane
+// without one fails honestly at use); mock is an explicit opt-in via
+// PENDPOST_MODE=mock (lib/mode.mjs). `--stdio` speaks MCP over stdio and, when a
+// pendpost already runs on the port, attaches to it (PENDPOST_STDIO_ATTACH).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,25 +19,44 @@ if (arg === '--help' || arg === '-h') {
   console.log(`pendpost - agent-operated social ops with a human approval gate
 
 Usage: pendpost [--help] [--version] [--stdio]
-       pendpost connect <platform>      connect a platform from any folder
+       pendpost connect <platform> [--client <id>] [--root <dir>] [flags...]
+       pendpost run <platform> <subcommand> [args...]
 
 Starts the local pendpost server (dashboard + REST /api + MCP /mcp) on
-http://127.0.0.1:8090. With no credentials it runs in MOCK mode: drive the full
-draft -> approve -> schedule -> publish -> insights loop with zero setup.
+http://127.0.0.1:8090. The runtime is live: a lane publishes for real once its
+credential is connected (mock is opt-in with PENDPOST_MODE=mock).
 
-  connect <platform>   one-command connect for youtube | meta | linkedin | x;
-                       writes the credential to your active client's .env (run
-                       'pendpost connect' with no platform for details).
-  --stdio   also speak MCP over stdio (for one-click Claude Desktop / .mcpb use);
-            the local dashboard still runs so you can approve posts in the browser.
+  connect <platform>   run a platform's credential ceremony from any folder:
+                       youtube|yt, meta|facebook|fb|instagram|ig, linkedin|li,
+                       x|twitter, telegram, discord, reddit, pinterest, tiktok,
+                       mastodon, wordpress|wp, ghost, nostr, gbp|google-business.
+                       The credential lands in the workspace .env (--root <dir>
+                       picks the workspace, --client <id> the client). Run
+                       'pendpost connect' with no platform for details.
+  run <platform> <sub> run any other engine verb, e.g.
+                       'pendpost run nostr keygen --save' or
+                       'pendpost run reddit radar --query "..."'
+                       (also the radar lanes bluesky, hacker-news|hn, github, feed).
+  --stdio              speak MCP over stdio (Claude Desktop, Cursor, .mcpb). If a
+                       pendpost already answers on the port, stdio attaches to it
+                       (one engine, one dashboard) instead of starting a second
+                       server; if the port is taken by something else, MCP is
+                       still served in-process, without the dashboard.
 
 Environment:
-  PENDPOST_PORT        port to bind (default 8090)
-  PENDPOST_ROOT        workspace dir for .env + config.json + data/ (default: install dir)
-  PENDPOST_MODE        force "mock" or "live" (default: auto - live only where creds exist)
-  PENDPOST_HOST        bind host (default 127.0.0.1; the docker image sets 0.0.0.0)
+  PENDPOST_PORT          port to bind and to attach to (default 8090)
+  PENDPOST_ROOT          workspace dir for .env + config.json + data/. Set it:
+                         otherwise drafts live in the npm cache under npx
+  PENDPOST_MODE          "live" (default) or "mock" (every lane simulated)
+  PENDPOST_HOST          bind host (default 127.0.0.1; the docker image sets 0.0.0.0)
+  PENDPOST_CLI_STYLE     form of the connect commands pendpost shows: auto
+                         (default) | npx | node
+  PENDPOST_STDIO_ATTACH  --stdio attaches to a running pendpost: auto (default) | off
+  PENDPOST_TOOLSET       which MCP tools tools/list returns: full (default) | core |
+                         a comma list of groups and/or tool names
 
-Add credentials in a .env at the workspace root to publish for real (see .env.example).`);
+Connect platforms with 'pendpost connect <platform>' or the dashboard Setup tab.
+Docs: https://docs.pendpost.com`);
   process.exit(0);
 }
 
@@ -45,42 +66,81 @@ if (arg === '--version' || arg === '-v') {
   process.exit(0);
 }
 
-// `connect <platform>`: one command, runnable from ANY folder, to connect a
-// platform without booting the server. It just shells out to the matching engine's
-// existing connect ceremony (the SAME one the GUI Setup page runs). The engine
-// self-roots on the active client (envPath() -> activeRoot()), so the credential
-// lands in the active client's .env regardless of where this is run from. Extra
-// flags (--client-id, --client-secret, --system-user-token, ...) pass straight through.
-if (arg === 'connect') {
-  // alias -> [engine script, connect subcommand]. youtube/linkedin/x mint via an
-  // interactive browser OAuth (auth); meta exchanges a long-lived token (setup-system-user).
-  const LANES = {
-    youtube: ['yt-social.mjs', 'auth'], yt: ['yt-social.mjs', 'auth'],
-    linkedin: ['linkedin-social.mjs', 'auth'], li: ['linkedin-social.mjs', 'auth'],
-    x: ['x-social.mjs', 'auth'], twitter: ['x-social.mjs', 'auth'],
-    meta: ['meta-social.mjs', 'setup-system-user'], facebook: ['meta-social.mjs', 'setup-system-user'],
-    fb: ['meta-social.mjs', 'setup-system-user'], instagram: ['meta-social.mjs', 'setup-system-user'],
-    ig: ['meta-social.mjs', 'setup-system-user'],
-  };
-  const platform = String(process.argv[3] || '').toLowerCase();
-  const lane = LANES[platform];
-  if (!lane) {
-    console.log(`pendpost connect <platform> - connect a platform from any folder.
+// `connect <platform>` / `run <platform> <subcommand>`: one command, runnable from ANY
+// folder (an npx install has no scripts/ in the operator's folder), that runs an engine
+// verb without booting the server. `connect` shells out to the platform's existing
+// connect ceremony (the SAME one the GUI Setup page runs); `run` reaches any other engine
+// verb (nostr keygen, reddit radar, ...). The lane table is lib/cli-command.mjs CLI_LANES,
+// the same one that renders surfaced ceremony commands, so the two cannot drift. The
+// engine self-roots on the active client (envPath() -> activeRoot()), so the credential
+// lands in the active client's .env regardless of where this is run from; `--root <dir>`
+// points it at another workspace (sets PENDPOST_ROOT for the child). Every other flag
+// (--client, --client-id, --system-user-token, ...) passes straight through.
+if (arg === 'connect' || arg === 'run') {
+  const { resolveLane, laneList, CLI_LANES } = await import(pathToFileURL(path.join(INSTALL_ROOT, 'lib', 'cli-command.mjs')).href);
+  const isRun = arg === 'run';
+  const name = String(process.argv[3] || '');
+  const lane = name.startsWith('-') ? null : resolveLane(name);
+  const connectHelp = `pendpost connect <platform> [--client <id>] [--root <dir>] [flags...]
+  run the platform's credential ceremony from any folder.
 
-Platforms: youtube | meta | linkedin | x
+Platforms (aliases after |):
+  ${laneList({ connectOnly: true }).join('\n  ')}
 
-  pendpost connect youtube     mint a YouTube credential (opens your browser)
-  pendpost connect meta        connect Facebook + Instagram (paste a System User token)
-  pendpost connect linkedin    mint a LinkedIn credential (opens your browser)
-  pendpost connect x           mint an X credential (opens your browser)
+  --client <id>   the client whose .env receives the credential (multi-client workspaces)
+  --root <dir>    the pendpost workspace (sets PENDPOST_ROOT; default: the install's own)
 
-Credentials are written to your ACTIVE client's .env on this machine - never sent anywhere.
-Pass portal values directly, e.g. pendpost connect youtube --client-id ... --client-secret ...`);
-    process.exit(platform ? 1 : 0);
+Examples:
+  pendpost connect youtube                 mint a YouTube credential (opens your browser)
+  pendpost connect meta --system-user-token <TOKEN> --page-id <ID>
+  pendpost connect telegram --client acme  validate a bot token + channel for client acme
+
+Credentials are written to the target client's .env on this machine, never sent anywhere.
+Portal values pass straight through, e.g. pendpost connect youtube --client-id ... --client-secret ...
+Any other engine verb: pendpost run <platform> <subcommand> [args...] (pendpost run for the list).`;
+  const runHelp = `pendpost run <platform> <subcommand> [--root <dir>] [args...]
+  run any engine verb from any folder (the npx-safe form of node scripts/<x>-social.mjs <subcommand>).
+
+Platforms (aliases after |):
+  ${laneList().join('\n  ')}
+
+Examples:
+  pendpost run nostr keygen --save
+  pendpost run reddit radar --query '{"keywords":["buffer alternative"]}'
+  pendpost run telegram owner-chat --client acme
+
+Run 'pendpost run <platform>' with no subcommand to see that engine's own usage.`;
+  if (!name || name === '--help' || name === '-h' || name === 'help') {
+    console.log(isRun ? runHelp : connectHelp);
+    process.exit(0);
   }
-  const [script, subcommand] = lane;
-  const passthrough = process.argv.slice(4); // anything after the platform name
-  const res = spawnSync(process.execPath, [path.join(INSTALL_ROOT, 'scripts', script), subcommand, ...passthrough], { stdio: 'inherit' });
+  if (!lane || (!isRun && !lane.connect)) {
+    const why = lane ? `'${name}' has no connect ceremony (use: pendpost run ${lane.platform} <subcommand>)` : `unknown platform '${name}'`;
+    console.error(`pendpost ${arg}: ${why}.\n`);
+    console.error(isRun ? runHelp : connectHelp);
+    process.exit(1);
+  }
+  // Strip --root <dir> / --root=<dir> from the passthrough; it becomes PENDPOST_ROOT.
+  const rest = process.argv.slice(4);
+  const passthrough = [];
+  const env = { ...process.env };
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    let dir;
+    if (a === '--root') { dir = rest[i + 1]; i += 1; }
+    else if (a.startsWith('--root=')) dir = a.slice('--root='.length);
+    else { passthrough.push(a); continue; }
+    if (!dir || dir.startsWith('--')) {
+      console.error(`pendpost ${arg}: --root needs a directory.`);
+      process.exit(1);
+    }
+    env.PENDPOST_ROOT = path.resolve(dir);
+  }
+  const script = path.join(INSTALL_ROOT, 'scripts', CLI_LANES[lane.platform].script);
+  // connect -> the lane's ceremony subcommand; run -> the caller's subcommand verbatim
+  // (none prints the engine's own usage).
+  const argv = isRun ? passthrough : [lane.connect, ...passthrough];
+  const res = spawnSync(process.execPath, [script, ...argv], { stdio: 'inherit', env });
   process.exit(res.status == null ? 1 : res.status);
 }
 
@@ -96,10 +156,52 @@ if (STDIO) {
 }
 const childStdio = STDIO ? ['ignore', 2, 2] : 'inherit';
 
+// Attach-or-boot (PENDPOST_STDIO_ATTACH = auto (default) | off). A second stdio
+// client, or a client started while `npx pendpost` already serves the dashboard,
+// used to hit EADDRINUSE and exit 0, leaving the MCP client a dead server. Now:
+//   - auto + a pendpost answers GET /api/health on loopback: proxy every JSON-RPC
+//     line to its POST /mcp (lib/stdio.mjs runStdioProxy). One engine, one
+//     scheduler, one dashboard; no second server is booted.
+//   - the port is taken by something else (or attach is off): boot in-process
+//     anyway. PENDPOST_STDIO=1 tells server.mjs to keep serving MCP over stdio on
+//     EADDRINUSE (no dashboard) instead of its launchd-friendly exit 0, and the
+//     dashboard build is skipped since nothing could serve it.
+//   - the port is free: boot in-process exactly as before (dashboard + stdio).
+// The probe always dials 127.0.0.1: PENDPOST_HOST may be 0.0.0.0, which still
+// answers on loopback.
+let ATTACHED = false;
+let PORT_TAKEN = false;
+if (STDIO) {
+  process.env.PENDPOST_STDIO = '1';
+  const rawAttach = String(process.env.PENDPOST_STDIO_ATTACH || 'auto').trim().toLowerCase();
+  const attachOff = ['off', '0', 'false', 'no'].includes(rawAttach);
+  if (!attachOff && !['auto', 'on', '1', 'true', 'yes', ''].includes(rawAttach)) {
+    console.error(`[pendpost] PENDPOST_STDIO_ATTACH="${rawAttach}" is not auto or off; using auto`);
+  }
+  const stdioPort = Number(process.env.PENDPOST_PORT || 8090);
+  const loopback = `http://127.0.0.1:${stdioPort}`;
+  const stdioLib = await import(pathToFileURL(path.join(INSTALL_ROOT, 'lib', 'stdio.mjs')).href);
+  const probe = await stdioLib.probePendpost(loopback, { timeoutMs: 1000 });
+  if (probe.pendpost && !attachOff) {
+    console.error(`[pendpost] stdio attached to the running pendpost ${probe.version} (pid ${probe.pid}): MCP calls go to ${loopback}/mcp, dashboard at ${loopback}/`);
+    // transformReply is the hook for a reply rewrite on this face (e.g. a
+    // tools/list filter); none is applied here, the instance answers as it is.
+    stdioLib.runStdioProxy(loopback);
+    ATTACHED = true;
+  } else if (probe.busy) {
+    PORT_TAKEN = true;
+    const who = probe.pendpost
+      ? `a running pendpost ${probe.version} (attach is off: PENDPOST_STDIO_ATTACH=off)`
+      : `something that is not pendpost (${probe.reason})`;
+    console.error(`[pendpost] port ${stdioPort} is taken by ${who}; serving MCP over stdio in-process WITHOUT the dashboard or the scheduler`);
+  }
+}
+
 // Build the dashboard on first run if missing (a published package ships
-// app/dist; a fresh git checkout does not).
+// app/dist; a fresh git checkout does not). Not needed when stdio attached to a
+// running instance or the port is taken (nothing in this process could serve it).
 const distIndex = path.join(INSTALL_ROOT, 'app', 'dist', 'index.html');
-if (!fs.existsSync(distIndex)) {
+if (!ATTACHED && !PORT_TAKEN && !fs.existsSync(distIndex)) {
   const appDir = path.join(INSTALL_ROOT, 'app');
   console.error('[pendpost] building the dashboard (one time)...');
   if (!fs.existsSync(path.join(appDir, 'node_modules'))) {
@@ -111,12 +213,12 @@ if (!fs.existsSync(distIndex)) {
 }
 
 // Boot the server in THIS process (server.mjs runs server.listen() at module load).
-await import(pathToFileURL(path.join(INSTALL_ROOT, 'server.mjs')).href);
+if (!ATTACHED) await import(pathToFileURL(path.join(INSTALL_ROOT, 'server.mjs')).href);
 
 // In --stdio mode, attach the stdio MCP transport once the in-process state is up.
 // It dispatches through the SAME handler as POST /mcp (lib/mcp.mjs handleRpc), so
 // the .mcpb stdio face and the HTTP face stay in lockstep. Non-blocking.
-if (STDIO) {
+if (STDIO && !ATTACHED) {
   const { runStdio } = await import(pathToFileURL(path.join(INSTALL_ROOT, 'lib', 'stdio.mjs')).href);
   runStdio();
 }
@@ -151,7 +253,9 @@ async function waitListening() {
   return false;
 }
 
-if (await waitListening()) {
+// No banner when stdio attached or the port was taken: this process serves no
+// dashboard, and the health poll would answer from the OTHER listener.
+if (!ATTACHED && !PORT_TAKEN && await waitListening()) {
   console.log(`\npendpost is ready at ${URL_BASE}`);
   console.log('Open the Setup tab to connect platforms (or skip the ones you do not use).');
   console.log(modeNote);

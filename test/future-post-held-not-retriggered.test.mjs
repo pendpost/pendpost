@@ -65,7 +65,7 @@ try {
   for (const id of ['moved', 'late']) {
     const cp = await createPost({ campaign: CAMP, post: { id, type: 'text', platforms: ['linkedin'], scheduledAt: PAST, caption: `a quiet note ${id}` }, actor: 'agent:a' });
     assert.ok(cp.ok, `createPost ${id}: ${JSON.stringify(cp)}`);
-    const ap = await approvePost({ campaign: CAMP, postId: id, actor: 'owner' });
+    const ap = await approvePost({ late: 'now', campaign: CAMP, postId: id, actor: 'owner' });
     assert.ok(ap.ok, `approvePost ${id}: ${JSON.stringify(ap)}`);
   }
   // The operator moves 'moved' into the future; its old-time job is still parked in the cloud.

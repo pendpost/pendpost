@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { CheckCircle2, AlertTriangle, Loader2, X } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, ClockAlert, Loader2, X } from 'lucide-react';
 import { useT } from '../lib/i18n.js';
 import { TAP_TARGET } from './ui/recipes.js';
 import InfoTip from './ui/InfoTip.jsx';
@@ -28,12 +28,20 @@ import InfoTip from './ui/InfoTip.jsx';
 // is the shared InfoTip "?" rendered OUTSIDE the role=alert/status region, so its sr-only
 // description is never read out as part of the alert. A toast carrying a raw line does
 // not leave on its own: it stays until closed, so the "?" stays reachable.
+//
+// `choice` (a React node) is the one question a notice may carry: P1's late-approve choice for
+// a bulk or row-menu approve, whose button is gone by the time the engine asks. kind 'ask'
+// gives it the calendar glyph. A toast with a choice stays until it is answered or closed;
+// hideToast() lets the choice close it once answered.
 let emit = null;
-export function showToast({ kind = 'success', text, raw = null, action = null, duration = null }) {
+export function showToast({ kind = 'success', text, raw = null, action = null, duration = null, choice = null }) {
   const shaped = text && typeof text === 'object' && 'text' in text;
   const sentence = shaped ? text.text : text;
   const detail = (shaped ? text.raw : raw) || null;
-  if (emit) emit({ kind, text: sentence, raw: detail, action, duration, key: Date.now() });
+  if (emit) emit({ kind, text: sentence, raw: detail, action, duration, choice, key: Date.now() });
+}
+export function hideToast() {
+  if (emit) emit(null);
 }
 
 export default function AppToast() {
@@ -49,7 +57,7 @@ export default function AppToast() {
   // its notice until the OUTCOME toast replaces it, so the click never reads as
   // dead air. It carries a spinner and never auto-dismisses.
   useEffect(() => {
-    if (!toast || toast.kind === 'progress' || toast.raw) return undefined;
+    if (!toast || toast.kind === 'progress' || toast.raw || toast.choice) return undefined;
     const id = setTimeout(() => setToast(null), toast.duration || (toast.kind === 'error' ? 8000 : 4000));
     return () => clearTimeout(id);
   }, [toast]);
@@ -74,10 +82,13 @@ export default function AppToast() {
       >
         {isProgress
           ? <Loader2 size={15} className="shrink-0 animate-spin text-brand motion-reduce:animate-none dark:text-brand-light" aria-hidden="true" />
+          : toast.kind === 'ask'
+            ? <ClockAlert size={15} className="shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
           : isError
             ? <AlertTriangle size={15} className="shrink-0 text-red-600 dark:text-red-300" aria-hidden="true" />
             : <CheckCircle2 size={15} className="shrink-0 text-brand dark:text-brand-light" aria-hidden="true" />}
         <span className="min-w-0 flex-1 text-xs font-bold">{toast.text}</span>
+        {toast.choice ? <span className="shrink-0">{toast.choice}</span> : null}
         {toast.action ? (
           <button
             type="button"

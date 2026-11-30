@@ -91,7 +91,7 @@ try {
   let p = getPost('p1');
   ok(p.metaTitle === 'SEO title' && p.metaDescription === 'SEO description' && p.wpCategories === 'News' && p.featureImageAlt === 'a hero shot', 'all four fields persist through createPost');
 
-  const appr = await approvePost({ campaign: CAMP, postId: 'p1', actor: 'owner' });
+  const appr = await approvePost({ late: 'now', campaign: CAMP, postId: 'p1', actor: 'owner' });
   ok(appr.ok, 'owner approves the agent-created post');
   p = getPost('p1');
   ok(!p.editedSinceApproval, 'a freshly-approved post is NOT flagged edited-since-approval');

@@ -8,6 +8,7 @@ import { splitTweetThread } from '../lib/thread.js';
 import { xWeightedLength } from '../lib/x-text.js';
 import { mastodonStatusLength } from '../lib/mastodon-text.js';
 import { PLATFORMS, TYPES, prettyCampaign, suggestPostId, visiblePlatforms, fieldRelevance, collapsedOverrideKey, formatsForPlatform, typeOptionLabel, platformsForField, POLL_DURATIONS, POLL_DEFAULT_DURATION, pollDurationKey, postNeedsMedia, storyLanes, storyPosted } from '../lib/format.js';
+import { RING_SAFE_SCROLL } from './ui/recipes.js';
 import { PLATFORM_META, INNER_SURFACE, FIELD_SURFACE, FIELD, FIELD_MULTILINE, PostPreview, PlatformBlockers, CoverThumb, EYEBROW, DISABLED_PRIMARY, showsLinkedinCard, Skeleton } from './ui.jsx';
 import ClientBand from './ClientBand.jsx';
 import { DateTimePicker } from './ui/DateTimePicker.jsx';
@@ -320,7 +321,7 @@ export function VideoPicker({ assets, assetsDir, value, onChange, placeholderKey
             </button>
           ))}
         </div>
-        <div className="grid max-h-72 grid-cols-3 gap-2 overflow-y-auto">
+        <div className={`grid max-h-72 grid-cols-3 gap-2 overflow-y-auto ${RING_SAFE_SCROLL}`}>
           {shown.length ? shown.map((a) => {
             const isSel = `${assetsDir}/${a.file}` === value;
             // H4, canon "prevent at the control": an option the target lane cannot

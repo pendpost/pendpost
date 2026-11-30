@@ -76,7 +76,7 @@ const fired = (postId, res) => readPost(postId).status === 'posted' || res.ran.s
 async function addAckedReel(postId) {
   cloudDown = false;
   await createPost({ campaign: CAMP, post: { id: postId, type: 'reel', platforms: ['instagram'], scheduledAt: SLOT, path: 'data/media/clip.mp4', caption: `a quiet clip ${postId}` }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId, actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId, actor: 'owner' });
   if (!planAbs) planAbs = path.resolve(WS, loadPlanStore().campaigns.find((cc) => cc.id === CAMP).path);
   await cloud.pushApprovedJobs();
   const { saveState } = await import('../lib/state.mjs');

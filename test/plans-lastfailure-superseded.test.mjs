@@ -51,7 +51,7 @@ const newPost = async (id) => {
     actor: 'agent:claude',
   });
   assert.ok(cp.ok, `createPost(${id}): ${JSON.stringify(cp)}`);
-  const ap = await approvePost({ campaign: CAMP, postId: id, actor: 'owner' });
+  const ap = await approvePost({ late: 'now', campaign: CAMP, postId: id, actor: 'owner' });
   assert.ok(ap.ok, `approvePost(${id}): ${JSON.stringify(ap)}`);
   await tick();
 };
@@ -84,7 +84,7 @@ try {
   fail('a1', 'X POST /2/tweets: HTTP 400 once'); // non-transient: a 5xx now backs off, and a backoff keeps its failure visible
   ok(getPost('a1').lastFailure, 'setup: a single failure (below the cap, no hold) surfaces');
   await tick();
-  const ra = await approvePost({ campaign: CAMP, postId: 'a1', actor: 'owner' });
+  const ra = await approvePost({ late: 'now', campaign: CAMP, postId: 'a1', actor: 'owner' });
   assert.ok(ra.ok, `re-approve: ${JSON.stringify(ra)}`);
   ok(getPost('a1').lastFailure === null, 're-approving supersedes the older failure');
 
@@ -104,7 +104,7 @@ try {
   for (let i = 0; i < MAX_PUBLISH_ATTEMPTS; i++) fail('h1', 'X POST /2/tweets: HTTP 403 forbidden');
   ok(Boolean(getPost('h1').publishHold), 'setup: the cap stamped publishHold');
   await tick();
-  const rh = await approvePost({ campaign: CAMP, postId: 'h1', actor: 'owner' });
+  const rh = await approvePost({ late: 'now', campaign: CAMP, postId: 'h1', actor: 'owner' });
   assert.ok(rh.ok, `re-approve held: ${JSON.stringify(rh)}`);
   p = getPost('h1');
   ok(p.lastFailure?.terminal === true, 'a still-held post keeps its failure (terminal) through a re-approve');

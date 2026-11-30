@@ -6,7 +6,7 @@ import Settings from '../Settings.jsx';
 import { TooltipProvider } from '../ui/Tooltip.jsx';
 import { ConfirmProvider } from '../ui/confirm.jsx';
 
-// Settings is preferences-only: language, time zone, time format, and planner card
+// Settings is preferences-only: language, time zone, date and time format, and planner card
 // accent - each with an explanatory help tooltip. Everything connection-related
 // (platform identifiers, public profile handles, credentials, the Meta lane) lives
 // in Setup.
@@ -58,7 +58,7 @@ describe('Settings preferences', () => {
     expect(screen.getByRole('combobox', { name: 'Time zone' })).toHaveValue('Europe/Zurich');
     expect(screen.queryByRole('textbox', { name: 'Time zone' })).not.toBeInTheDocument();
     expect(screen.getByRole('option', { name: /device zone/i })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Time format' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Date and time' })).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Planner card accent' })).toBeInTheDocument();
   });
 
@@ -66,7 +66,7 @@ describe('Settings preferences', () => {
     renderSettings();
     expect(screen.getByRole('button', { name: /help: language/i })).toHaveAttribute('type', 'button');
     expect(screen.getByRole('button', { name: /help: time zone/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /help: time format/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /help: date and time/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /help: planner card accent/i })).toBeInTheDocument();
   });
 

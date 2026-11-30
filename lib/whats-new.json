@@ -2,6 +2,44 @@
   "$comment": "What's new, shown once in the Studio after an update. One entry per released version, newest first. Each entry holds 2 to 4 items: kind (new, improved or fixed), icon (a lucide name from ICONS in lib/whats-new.mjs), a title of 2 to 5 words (max 32 characters, no period) and a body of ONE plain sentence (max 90 characters), both in en and de-CH (real umlauts, never the sharp s, du-form), run through the humanizer, no em dashes. Optional go: a spot key the Studio maps to the page where the feature lives. Write the entry before `node ops/release.mjs bump`; test/whats-new.test.mjs fails when the running VERSION has none. The full notes link is https://pendpost.com/changelog#v<version>.",
   "releases": [
     {
+      "version": "2.15.0",
+      "date": "2026-11-30",
+      "items": [
+        {
+          "kind": "new", "icon": "key-round",
+          "title": { "en": "Connect from any folder", "de-CH": "Verbinden aus jedem Ordner" },
+          "body": {
+            "en": "Set up any platform from any folder with npx -y pendpost connect, without a git clone.",
+            "de-CH": "Mit npx -y pendpost connect und dem Plattformnamen richtest du sie ohne Git-Klon ein."
+          }
+        },
+        {
+          "kind": "fixed", "icon": "image",
+          "title": { "en": "X media posts work again", "de-CH": "X-Medien gehen wieder" },
+          "body": {
+            "en": "Images and videos upload through X's new endpoints after X retired the old ones.",
+            "de-CH": "Bilder und Videos laden über die neuen X-Endpunkte hoch, die alten gibt es nicht mehr."
+          }
+        },
+        {
+          "kind": "new", "icon": "calendar", "go": "approvals",
+          "title": { "en": "Late approvals ask first", "de-CH": "Späte Freigaben fragen nach" },
+          "body": {
+            "en": "Approve a post after its slot and choose: send it now or move it to the next slot.",
+            "de-CH": "Gibst du einen Beitrag nach seinem Termin frei, wählst du: jetzt senden oder verschieben."
+          }
+        },
+        {
+          "kind": "new", "icon": "list-checks", "go": "fix-tray",
+          "title": { "en": "Pre-flight before each slot", "de-CH": "Vorabcheck vor jedem Termin" },
+          "body": {
+            "en": "Two hours ahead, pendpost checks each post can go out and tells you if it cannot.",
+            "de-CH": "Zwei Stunden vorher prüft pendpost jeden Beitrag und meldet, wenn er nicht rausgeht."
+          }
+        }
+      ]
+    },
+    {
       "version": "2.14.0",
       "date": "2026-11-18",
       "items": [

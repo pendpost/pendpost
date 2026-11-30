@@ -166,7 +166,8 @@ describe('a failure only the operator can recover: no retry, the real way out', 
     expect(within(banner).getByText(/until then, this post does not go out/i)).toBeInTheDocument();
     // The plain sentence names the cause (the engine's needs_scope code), never the raw dump.
     expect(within(banner).getByText(/linkedin needs a permission the connection does not have/i)).toBeInTheDocument();
-    expect(within(banner).queryByText(/HTTP 403|ACCESS_DENIED/)).not.toBeInTheDocument();
+    // The raw dump sits only behind the Details disclosure, never as the visible sentence.
+    for (const el of within(banner).queryAllByText(/HTTP 403|ACCESS_DENIED/)) expect(el.closest('[data-failure-details]')).not.toBeNull();
     expect(screen.getAllByText('Waiting on you').length).toBeGreaterThan(0);
     const fix = within(banner).getByRole('button', { name: /^reconnect linkedin$/i });
     expect(fix).toHaveTextContent(/^Reconnect$/);

@@ -67,7 +67,7 @@ async function seedDuePost(id) {
       actor: 'agent:claude',
     });
     assert.ok(p.ok, `${id} createPost: ${JSON.stringify(p)}`);
-    const a = await approvePost({ campaign: `${id}-camp`, postId: `${id}-post`, actor: 'owner' });
+    const a = await approvePost({ late: 'now', campaign: `${id}-camp`, postId: `${id}-post`, actor: 'owner' });
     assert.ok(a.ok, `${id} approvePost: ${JSON.stringify(a)}`);
   });
 }

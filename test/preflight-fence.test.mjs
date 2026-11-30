@@ -57,9 +57,9 @@ const throwsWith = (fn, code) => { try { fn(); } catch (e) { return e instanceof
 
 try {
   // ---- approve refuses the desynced reel; force gets it approved-but-blocked ---------
-  const refused = await approvePost({ campaign: 'acme', postId: 'p1', actor: 'owner' });
+  const refused = await approvePost({ late: 'now', campaign: 'acme', postId: 'p1', actor: 'owner' });
   ok(refused.ok !== true && refused.code === 'not_ready', 'approve refuses the A/V-desynced reel (not_ready)');
-  const forced = await approvePost({ campaign: 'acme', postId: 'p1', actor: 'owner', force: true });
+  const forced = await approvePost({ late: 'now', campaign: 'acme', postId: 'p1', actor: 'owner', force: true });
   ok(forced.ok === true && getPost('p1').approval === 'approved', 'force:true approves it - now it reaches the scheduler with a live blocker');
 
   // ---- the scheduler drops the lane and records ONE preflight-blocked row -----------

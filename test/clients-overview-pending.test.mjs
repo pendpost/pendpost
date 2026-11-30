@@ -41,7 +41,7 @@ try {
       const p = await createPost({ campaign: 'many', post: { id, type: 'text', platforms: ['linkedin'], caption: `note ${id}`, scheduledAt: new Date(whenMs).toISOString() }, actor: 'agent:claude' });
       assert.ok(p.ok, `createPost ${id}: ${JSON.stringify(p)}`);
       const a = verdict === 'approve'
-        ? await approvePost({ campaign: 'many', postId: id, actor: 'owner' })
+        ? await approvePost({ late: 'now', campaign: 'many', postId: id, actor: 'owner' })
         : await rejectPost({ campaign: 'many', postId: id, actor: 'owner' });
       assert.ok(a.ok, `${verdict} ${id}: ${JSON.stringify(a)}`);
     };

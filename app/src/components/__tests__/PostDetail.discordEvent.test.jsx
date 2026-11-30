@@ -163,7 +163,7 @@ describe('PostDetail "Create Discord event" action (spec 26)', () => {
     await openMenu(user);
     await user.click(screen.getByText('Create Discord event'));
     await user.click(screen.getByRole('button', { name: 'Create event' }));
-    await waitFor(() => expect(screen.getByText('add a Discord bot token with MANAGE_EVENTS to create guild events')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('add a Discord bot token with MANAGE_EVENTS to create guild events').closest('[data-error-details]')).not.toBeNull());
   });
 
   it('is accessible with the confirm dialog open (axe clean)', async () => {

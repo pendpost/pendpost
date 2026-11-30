@@ -70,7 +70,7 @@ try {
   await createCampaign({ id: CAMP, note: 'rollout', timezone: 'UTC', actor: 'owner' });
   // good: created by an agent, approved by the owner -> legitimately pushable.
   await mkPost('good', 'agent:a');
-  await approvePost({ campaign: CAMP, postId: 'good', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'good', actor: 'owner' });
   // draft: never approved -> filtered out by the shared eligibility enumeration.
   await mkPost('draft', 'agent:a');
   // selfapp: created by an agent, then FORGED to approved+self-approved directly in

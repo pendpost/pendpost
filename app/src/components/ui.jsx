@@ -10,6 +10,7 @@ import { Checkbox } from './ui/Checkbox.jsx';
 import { INNER_SURFACE, FIELD_SURFACE, DISABLED_PRIMARY, EYEBROW, FIELD, FIELD_ERR, FIELD_MULTILINE } from './ui/tokens.js';
 import { TAP_TARGET, PILL_TONES, STATUS_INK } from './ui/recipes.js';
 import { Tip } from './ui/Tooltip.jsx';
+import { useEscapeLayer } from './ui/escapeLayer.js';
 import { useT } from '../lib/i18n.js';
 import { BrandMark } from './ui/BrandMark.jsx';
 import { validateRowText, recoveryFor } from '../lib/blockerText.js';
@@ -186,7 +187,7 @@ export function PostStatusPill({ post, setup, word = null, fit = false }) {
 // the opaque object-cover media covers it once loaded. A post with no media (or
 // a media LOAD ERROR) resolves to an honest document-glyph tile - so a thumb NEVER
 // shows the ambiguous bare grey square that read as broken/loading (US media fix).
-// A text post's row shows a LaneTile instead of calling this at all.
+// A text post's row has no media column and never calls this at all (UX round 10).
 export function CoverThumb({ media, image, className = '' }) {
   const [errored, setErrored] = useState(false);
   // One step above the card surface in both themes (INNER_SURFACE is zinc-100 / zinc-800), so
@@ -259,20 +260,6 @@ export function CoverThumb({ media, image, className = '' }) {
     <div className={`grid place-items-center ${PLACEHOLDER} text-zinc-500 dark:text-zinc-400 ${className}`} aria-hidden="true">
       <FileText size={18} aria-hidden="true" />
     </div>
-  );
-}
-
-// The media column's stand-in for a post with nothing to look at (a text post, a Radar
-// reply): a quiet square in the thumbnail's own placeholder fill with the lane's glyph,
-// muted. It keeps the media column, so every caption in a list starts on the same x.
-// Decorative: the row's meta line names the lane to a screen reader.
-export function LaneTile({ platform, size = 22, className = '' }) {
-  const meta = PLATFORM_META[platform];
-  const Icon = meta?.Icon || FileText;
-  return (
-    <span className={`grid aspect-square place-items-center rounded-lg bg-zinc-200/70 text-zinc-500 dark:bg-zinc-700/60 dark:text-zinc-400 ${className}`} aria-hidden="true" data-lane-tile={platform || ''}>
-      <Icon size={size} aria-hidden="true" />
-    </span>
   );
 }
 
@@ -998,28 +985,22 @@ export function useFocusTrap(containerRef, active = true) {
   }, [containerRef, active]);
 }
 
-// Shared slide-over behavior (UX-04): focus the panel on open, close on Escape,
+// Shared slide-over behavior (UX-04): focus the panel on open, close on Escape (one layer at a time),
 // restore focus to the trigger on close, and trap Tab within the panel (A1).
 // Spread the returned props onto the panel element.
 export function useSlideOver(onClose) {
   const panelRef = useRef(null);
   const restoreRef = useRef(null);
   useFocusTrap(panelRef, true);
+  // Escape closes this panel only when it is the topmost layer (a menu or a confirm
+  // opened inside it closes first): ui/escapeLayer.js.
+  useEscapeLayer(() => onClose());
   useEffect(() => {
     restoreRef.current = document.activeElement;
     panelRef.current?.focus();
-    const onKey = (e) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', onKey);
     return () => {
-      document.removeEventListener('keydown', onKey);
       restoreRef.current?.focus?.();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return { ref: panelRef, tabIndex: -1 };
 }

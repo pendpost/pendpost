@@ -91,8 +91,8 @@ describe('Freigaben card meta: campaign label, never the raw post slug', () => {
     const tips = await screen.findAllByText(/ · Campaign: Launch$/);
     expect(tips.length).toBeGreaterThan(0);
     // The stamp before the campaign carries the year the short row date leaves out
-    // (fmtFull writes it with two digits: "Thu, 07/02/99 · 12:00 PM").
-    expect(tips[0].textContent).toMatch(/\/99 · /);
+    // (fmtFull writes it with four digits since P6: "Thu, 07/02/2099 · 12:00 PM").
+    expect(tips[0].textContent).toMatch(/\/2099 · /);
     expect(container.textContent).not.toContain('tg-review');
   });
 });

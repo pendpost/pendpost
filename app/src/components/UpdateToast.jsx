@@ -7,6 +7,7 @@ import { Tip } from './ui/Tooltip.jsx';
 import { studioFetch } from '../lib/studioToken.js';
 import { useWhatsNew, useMarkWhatsNewSeen } from '../lib/whatsNew.js';
 import WhatsNewDialog from './WhatsNew.jsx';
+import { fmtTime } from '../lib/format.js';
 
 // Kick off the server-side update (lib/self-update.mjs): pull if upstream is
 // ahead, rebuild, then restart once publishing and agents are idle. Resolves to
@@ -39,7 +40,7 @@ const STEPS = ['downloading', 'installing', 'restarting'];
 // answer is instant.
 const RETRY_MIN_MS = 600;
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
-const clockTime = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const clockTime = (ms) => fmtTime(new Date(ms).toISOString());
 
 function readStored(key) {
   try { const raw = window.localStorage.getItem(key); return raw ? JSON.parse(raw) : null; } catch { return null; }

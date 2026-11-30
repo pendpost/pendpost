@@ -18,18 +18,18 @@
  *   and a portal-generated X_ACCESS_TOKEN + X_ACCESS_TOKEN_SECRET (X dev portal ->
  *   your app -> Keys and tokens -> Access Token and Secret). No redirect, no consent
  *   screen - which sidesteps the ERR_TOO_MANY_REDIRECTS some apps hit on X's OAuth-2
- *   authorize endpoint. Every request is signed HMAC-SHA1 (see lib/x-oauth1.mjs);
- *   media uploads via the legacy v1.1 chunked endpoint, which also takes OAuth 1.0a.
+ *   authorize endpoint. Every request is signed HMAC-SHA1 (see lib/x-oauth1.mjs),
+ *   media uploads included (the v2 media endpoints accept OAuth 1.0a user context).
  *
  *   OAuth 2.0 with PKCE (fallback / for apps whose consent flow works): the access
  *   token is SHORT-LIVED (2h) and the refresh token ROTATES on every use, so
  *   `ensureFreshToken` refreshes before each run and persists BOTH the new access
  *   token AND the new refresh token atomically - dropping the rotated refresh token
- *   would brick the next run. Media uploads via X's v2 chunked media upload.
+ *   would brick the next run. Media uploads via the same v2 chunked media upload.
  *
  * ALL media uploads straight from the local render folder (post.path / plan.folder +
- * post.file), byte-for-byte in HD, via X's chunked media upload (INIT/APPEND/
- * FINALIZE/STATUS). No hosting layer, no Cloudinary.
+ * post.file), byte-for-byte in HD, via X's chunked media upload (initialize /
+ * append / finalize / status). No hosting layer, no Cloudinary.
  *
  * Tweet text comes from post.xCaption (capped at the account's post limit: 280, or 25,000 with long posts) and falls back to post.caption
  * when xCaption is unset - the additive per-platform override pattern LinkedIn uses
@@ -85,8 +85,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENV_PATH = envPath();
 
 const API = 'https://api.twitter.com/2';
-const UPLOAD = 'https://api.twitter.com/2/media/upload';
-const UPLOAD_V11 = 'https://upload.twitter.com/1.1/media/upload.json';
 // v1.1 account endpoints for profile editing (same OAuth 1.0a context as posting;
 // no v2 equivalent exists). update_profile takes signed query params;
 // update_profile_image/_banner take a multipart binary (field excluded from the signature).
@@ -223,7 +221,7 @@ function persistTokens(data) {
 // probe path can catch.
 async function ensureFreshToken({ force = false } = {}) {
   // OAuth 1.0a mode: portal tokens are long-lived (no expiry/refresh). Return a
-  // sentinel so callers stay uniform; api()/uploadCommand sign with oauth1Creds().
+  // sentinel so callers stay uniform; api()/mediaCall sign with oauth1Creds().
   if (oauth1Creds()) return OAUTH1_TOKEN;
   const token = readEnv('X_ACCESS_TOKEN');
   const expiresAt = Number(readEnv('X_TOKEN_EXPIRES_AT') || 0);
@@ -290,101 +288,143 @@ async function api(method, pathname, { query, body, token } = {}) {
 
 // ---------- chunked media upload (straight from local disk, HD byte-for-byte) ----------
 //
-// OAuth 2.0 routes to the v2 endpoint (api.twitter.com/2/media/upload); OAuth 1.0a
-// routes to the legacy v1.1 endpoint (upload.twitter.com/1.1/media/upload.json),
-// which accepts OAuth 1.0a. The id field is read defensively (data.id ||
-// media_id_string || id) and the FINALIZE/STATUS processing_info contract is handled below.
+// X's current upload protocol (docs.x.com/x-api/media/quickstart/media-upload-chunked):
+//   POST /2/media/upload/initialize      JSON { media_type, total_bytes, media_category }
+//   POST /2/media/upload/{id}/append     multipart { segment_index, media } per chunk
+//   POST /2/media/upload/{id}/finalize   no body
+//   GET  /2/media/upload?command=STATUS&media_id={id}   while processing_info is pending
+// The old command-style protocol (command=INIT|APPEND|FINALIZE posted to
+// /2/media/upload) is retired: X answers it with "HTTP 400 - One or more parameters
+// to your request was invalid." (seen 19.11.2026; last successful media post was
+// 23.08.2026). The v1.1 upload.twitter.com endpoint is retired too, so BOTH auth
+// modes use the v2 endpoints: OAuth 2.0 sends the Bearer token (scope media.write),
+// OAuth 1.0a signs the request (X's OpenAPI lists the UserToken scheme on every media
+// endpoint). A JSON or multipart body never enters the OAuth 1.0a signature; the
+// status GET's query params do.
+
+const MEDIA_API = 'https://api.x.com/2/media';
+
+// Test seam: the status poll waits check_after_secs between polls; tests shrink it.
+let pollWaitMs = (secs) => Math.max(1, secs) * 1000;
+export function setPollWaitForTests(fn) { pollWaitMs = fn; }
 
 function mediaCategoryFor(localPath) {
-  if (/\.(mp4|mov|m4v)$/i.test(localPath)) return { category: 'tweet_video', mime: 'video/mp4' };
-  if (/\.gif$/i.test(localPath)) return { category: 'tweet_gif', mime: 'image/gif' };
-  if (/\.png$/i.test(localPath)) return { category: 'tweet_image', mime: 'image/png' };
-  return { category: 'tweet_image', mime: 'image/jpeg' };
+  if (/\.webm$/i.test(localPath)) return { category: 'tweet_video', mime: 'video/webm', kind: 'video' };
+  if (/\.(mp4|mov|m4v)$/i.test(localPath)) return { category: 'tweet_video', mime: /\.mov$/i.test(localPath) ? 'video/quicktime' : 'video/mp4', kind: 'video' };
+  if (/\.gif$/i.test(localPath)) return { category: 'tweet_gif', mime: 'image/gif', kind: 'GIF' };
+  if (/\.png$/i.test(localPath)) return { category: 'tweet_image', mime: 'image/png', kind: 'image' };
+  if (/\.webp$/i.test(localPath)) return { category: 'tweet_image', mime: 'image/webp', kind: 'image' };
+  return { category: 'tweet_image', mime: 'image/jpeg', kind: 'image' };
 }
 
 function readMediaId(data) {
   return data?.data?.id || data?.media_id_string || data?.id || null;
 }
 
-async function uploadCommand(form, token, endpointOverride = null) {
+// The detail X sends with a refusal: v2 problem JSON (detail/title/errors[]) or text.
+function xErrorDetail(data, text) {
+  return data?.detail || data?.title || (data?.errors && (data.errors[0]?.message || data.errors[0]?.detail)) || text || '';
+}
+
+// One media API call. `json` sends a JSON body, `form` a multipart body, neither sends
+// none. Throws an Error carrying .status and .detail (X's own words) on a non-2xx.
+async function mediaCall(method, url, { query = null, json, form, token } = {}) {
+  const u = new URL(url);
+  if (query) for (const [k, v] of Object.entries(query)) u.searchParams.set(k, String(v));
   const o1 = oauth1Creds();
-  // OAuth 1.0a routes media to the v1.1 chunked endpoint (which accepts it); the
-  // multipart body is NOT part of the OAuth 1.0a signature, so no params are signed.
-  // endpointOverride points at another multipart v1.1 endpoint (profile image/banner),
-  // which sign identically (only the oauth_* set enters the signature base string).
-  const endpoint = endpointOverride || (o1 ? UPLOAD_V11 : UPLOAD);
-  const headers = { Authorization: o1 ? oauth1Header('POST', endpoint, {}, o1) : `Bearer ${token}` };
-  const res = await fetch(endpoint, { method: 'POST', headers, body: form });
+  const headers = { Authorization: o1 ? oauth1Header(method, `${u.origin}${u.pathname}`, query || {}, o1) : `Bearer ${token}` };
+  let body;
+  if (json !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(json); }
+  else if (form !== undefined) body = form;
+  const res = await fetch(u, { method, headers, body });
   const text = await res.text();
   let data;
   try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
   if (!res.ok) {
-    const detail = data.detail || data.title || (data.errors && data.errors[0]?.message) || text || '';
-    throw new Error(`X media upload: HTTP ${res.status} - ${detail}`);
+    const detail = String(xErrorDetail(data, text)).slice(0, 500);
+    const err = new Error(`HTTP ${res.status} - ${detail}`);
+    err.status = res.status;
+    err.detail = detail;
+    throw err;
   }
   return data;
 }
 
+// The statuses where X refused the media itself (or our request for it), as opposed to
+// the credential (401/403), the plan's credits (402), a rate limit (429) or an outage
+// (5xx): those keep their own codes and wording downstream.
+const UPLOAD_REFUSAL_STATUS = new Set([400, 413, 415, 422]);
+
+// Wrap a failed upload step so the attempt says WHICH upload broke and at which step,
+// e.g. "X media upload failed at initialize for image 2 of 4: HTTP 400 - One or more
+// parameters to your request was invalid." The HTTP status stays in the message (the
+// scheduler's transient / credential / credits checks read it) and on err.status.
+function uploadStageError(err, step, label) {
+  const what = `${label.kind} ${label.index} of ${label.total}`;
+  const inner = err?.status ? err.message : String(err?.message || err);
+  const wrapped = new Error(`X media upload failed at ${step} for ${what}: ${inner}`);
+  wrapped.status = err?.status ?? null;
+  wrapped.detail = err?.detail ?? null;
+  wrapped.mediaUpload = { step, kind: label.kind, index: label.index, total: label.total };
+  wrapped.cause = err;
+  return wrapped;
+}
+
 // ---------- alt-text (spec 21) ----------
 //
-// Sets the accessibility/SEO alt-text on an already-FINALIZEd media object.
-// OAuth 1.0a routes to the legacy v1.1 metadata endpoint (JSON body, unsigned -
-// same shape as uploadCommand's multipart calls); OAuth 2.0 routes to the v2
-// endpoint, which nests the alt text under `metadata`. Fail-soft by design: the
+// Sets the accessibility/SEO alt-text on an already-finalized media object via
+// POST /2/media/metadata { id, metadata: { alt_text: { text } } } (both auth modes;
+// the v1.1 media/metadata/create.json endpoint is retired). Fail-soft by design: the
 // caller never lets a metadata failure block the tweet itself.
 async function setMediaAltText(mediaId, altText, token) {
   const truncated = String(altText).slice(0, 1000);
-  const o1 = oauth1Creds();
-  if (o1) {
-    const endpoint = 'https://upload.twitter.com/1.1/media/metadata/create.json';
-    const headers = { Authorization: oauth1Header('POST', endpoint, {}, o1), 'Content-Type': 'application/json' };
-    const res = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify({ media_id: String(mediaId), alt_text: { text: truncated } }) });
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`X media metadata: HTTP ${res.status} - ${text.slice(0, 200)}`);
-    }
-  } else {
-    await api('POST', '/media/metadata', { body: { media_id: String(mediaId), metadata: { alt_text: { text: truncated } } }, token });
+  try {
+    await mediaCall('POST', `${MEDIA_API}/metadata`, { json: { id: String(mediaId), metadata: { alt_text: { text: truncated } } }, token });
+  } catch (err) {
+    throw new Error(`X media metadata: ${err.message}`);
   }
 }
 
-async function uploadMedia(localPath, token, altText = null, postId = null) {
+// Upload one local file and return its media id. `label` names it in an error
+// ({ kind, index, total }, e.g. image 2 of 4); it defaults to the file's own kind, 1 of 1.
+async function uploadMedia(localPath, token, altText = null, postId = null, label = null) {
   const buf = fs.readFileSync(localPath);
   const totalBytes = buf.length;
-  const { category, mime } = mediaCategoryFor(localPath);
-  console.log(`[info]   media INIT (${category}, ${(totalBytes / 1e6).toFixed(1)} MB)...`);
+  const { category, mime, kind } = mediaCategoryFor(localPath);
+  const tag = { kind, index: 1, total: 1, ...(label || {}) };
+  console.log(`[info]   media initialize (${category}, ${(totalBytes / 1e6).toFixed(1)} MB)...`);
 
-  // INIT
-  const initForm = new FormData();
-  initForm.append('command', 'INIT');
-  initForm.append('total_bytes', String(totalBytes));
-  initForm.append('media_type', mime);
-  initForm.append('media_category', category);
-  const init = await uploadCommand(initForm, token);
-  const mediaId = readMediaId(init);
-  if (!mediaId) throw new Error(`media INIT returned no media id: ${JSON.stringify(init).slice(0, 200)}`);
+  let step = 'initialize';
+  let mediaId = null;
+  try {
+    const init = await mediaCall('POST', `${MEDIA_API}/upload/initialize`, {
+      json: { media_type: mime, total_bytes: totalBytes, media_category: category },
+      token,
+    });
+    mediaId = readMediaId(init);
+    if (!mediaId) throw new Error(`initialize returned no media id: ${JSON.stringify(init).slice(0, 200)}`);
 
-  // APPEND (chunked)
-  const parts = Math.ceil(totalBytes / CHUNK_BYTES) || 1;
-  for (let i = 0; i < parts; i++) {
-    const slice = buf.subarray(i * CHUNK_BYTES, Math.min((i + 1) * CHUNK_BYTES, totalBytes));
-    const form = new FormData();
-    form.append('command', 'APPEND');
-    form.append('media_id', String(mediaId));
-    form.append('segment_index', String(i));
-    form.append('media', new Blob([slice]));
-    await uploadCommand(form, token);
-    console.log(`[info]   part ${i + 1}/${parts} uploaded (${(slice.length / 1e6).toFixed(1)} MB).`);
-  }
+    // APPEND (chunked, multipart: raw bytes in `media`, 0-based segment_index)
+    step = 'append';
+    const parts = Math.ceil(totalBytes / CHUNK_BYTES) || 1;
+    for (let i = 0; i < parts; i++) {
+      const slice = buf.subarray(i * CHUNK_BYTES, Math.min((i + 1) * CHUNK_BYTES, totalBytes));
+      const form = new FormData();
+      form.append('segment_index', String(i));
+      form.append('media', new Blob([slice], { type: mime }), path.basename(localPath));
+      await mediaCall('POST', `${MEDIA_API}/upload/${encodeURIComponent(mediaId)}/append`, { form, token });
+      console.log(`[info]   part ${i + 1}/${parts} uploaded (${(slice.length / 1e6).toFixed(1)} MB).`);
+    }
 
-  // FINALIZE
-  const finForm = new FormData();
-  finForm.append('command', 'FINALIZE');
-  finForm.append('media_id', String(mediaId));
-  const fin = await uploadCommand(finForm, token);
-  const proc = fin?.data?.processing_info || fin?.processing_info;
-  if (proc && proc.state && proc.state !== 'succeeded') {
-    await pollMediaStatus(mediaId, token, proc.check_after_secs || 5);
+    step = 'finalize';
+    const fin = await mediaCall('POST', `${MEDIA_API}/upload/${encodeURIComponent(mediaId)}/finalize`, { token });
+    const proc = fin?.data?.processing_info || fin?.processing_info;
+    if (proc && proc.state && proc.state !== 'succeeded') {
+      step = 'processing';
+      await pollMediaStatus(mediaId, token, proc.check_after_secs || 5);
+    }
+  } catch (err) {
+    throw uploadStageError(err, step, tag);
   }
   console.log(`[ok]   media ready (${mediaId}).`);
   // Spec 21: alt-text is additive + fail-soft - a metadata failure never blocks
@@ -405,22 +445,18 @@ async function uploadMedia(localPath, token, altText = null, postId = null) {
 async function pollMediaStatus(mediaId, token, firstWaitSecs, timeoutMs = 5 * 60 * 1000) {
   const start = Date.now();
   let wait = firstWaitSecs;
-  const o1 = oauth1Creds();
-  const statusBase = o1 ? UPLOAD_V11 : UPLOAD;
   for (;;) {
-    await new Promise((r) => setTimeout(r, Math.max(1, wait) * 1000));
-    const statusUrl = `${statusBase}?command=STATUS&media_id=${encodeURIComponent(mediaId)}`;
-    // For OAuth 1.0a the GET query params (command, media_id) MUST enter the signature.
-    const headers = {
-      Authorization: o1
-        ? oauth1Header('GET', statusBase, { command: 'STATUS', media_id: String(mediaId) }, o1)
-        : `Bearer ${token}`,
-    };
-    const res = await fetch(statusUrl, { headers });
-    const data = await res.json().catch(() => ({}));
+    await new Promise((r) => setTimeout(r, pollWaitMs(wait)));
+    const data = await mediaCall('GET', `${MEDIA_API}/upload`, { query: { command: 'STATUS', media_id: String(mediaId) }, token });
     const proc = data?.data?.processing_info || data?.processing_info || {};
-    if (proc.state === 'succeeded') return;
-    if (proc.state === 'failed') throw new Error(`media processing failed: ${proc.error?.message || 'unknown'}`);
+    // X: "A result without processing_info is ready to use."
+    if (!proc.state || proc.state === 'succeeded') return;
+    if (proc.state === 'failed') {
+      const err = new Error(`HTTP 400 - media processing failed: ${proc.error?.message || 'unknown'}`);
+      err.status = 400;
+      err.detail = proc.error?.message || 'media processing failed';
+      throw err;
+    }
     if (Date.now() - start > timeoutMs) throw new Error(`media ${mediaId} not ready after ${timeoutMs / 1000}s (state: ${proc.state || '?'}).`);
     wait = proc.check_after_secs || 5;
   }
@@ -860,7 +896,10 @@ async function cmdPublishDue(args) {
         // Spec 05 review (#9): apply post.altText to each slide for symmetry with the
         // LinkedIn multiImage lane (which sets altText on every image URN) - one shared
         // alt string across the album (X has no per-slide alt authoring surface).
-        for (const slide of carouselPaths) mediaIds.push(await uploadMedia(slide, token, post.altText, post.id));
+        for (let i = 0; i < carouselPaths.length; i++) {
+          const kind = mediaCategoryFor(carouselPaths[i]).kind;
+          mediaIds.push(await uploadMedia(carouselPaths[i], token, post.altText, post.id, { kind, index: i + 1, total: carouselPaths.length }));
+        }
       }
       // Defense-in-depth: 'everyone' is X's implicit default, NOT a create value
       // (POST /2/tweets 400s on it) - drop it (and any empty/absent value) so the
@@ -883,7 +922,14 @@ async function cmdPublishDue(args) {
       // refusal, not a per-post fault. The distinct 'credits' code lets the
       // scheduler arm a lane-wide block (lib/state.mjs recordLaneBlock) so ONE
       // failure halts the lane instead of burning a retry per post.
-      const code = err.status === 402 || /HTTP 402/.test(String(err.message || '')) ? 'credits' : 'engine_failure';
+      // An upload step X refused (400/413/415/422, or processing failed) records
+      // media_upload_rejected, and the message names the step and the file ("at
+      // initialize for image 2 of 4"), so the Studio can say the UPLOAD failed instead of
+      // "rejected the post as invalid". Credential, rate-limit and outage statuses keep
+      // engine_failure: their message-based handling downstream is unchanged.
+      const code = err.status === 402 || /HTTP 402/.test(String(err.message || '')) ? 'credits'
+        : (err.mediaUpload && UPLOAD_REFUSAL_STATUS.has(err.status)) ? 'media_upload_rejected'
+        : 'engine_failure';
       appendAttempt(post, { ts: new Date().toISOString(), platform: 'x', action: 'publish', ok: false, errorCode: code, errorMessage: err.message.slice(0, 300), lateMin, actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
       RUN.results.push({ postId: post.id, platform: 'x', action: 'publish', ok: false, errorCode: code, errorMessage: err.message.slice(0, 300) });
@@ -1051,14 +1097,32 @@ async function updateProfileFields({ name, bio, url, location }) {
 async function updateProfileImage(localPath) {
   const form = new FormData();
   form.append('image', new Blob([fs.readFileSync(localPath)]));
-  return uploadCommand(form, null, `${ACCOUNT_V11}/update_profile_image.json`);
+  return accountMultipart(`${ACCOUNT_V11}/update_profile_image.json`, form);
 }
 
 async function updateProfileBanner(localPath) {
   const form = new FormData();
   form.append('banner', new Blob([fs.readFileSync(localPath)]));
-  // Banner returns an empty 200/201 body on success - uploadCommand's parse tolerates that.
-  return uploadCommand(form, null, `${ACCOUNT_V11}/update_profile_banner.json`);
+  // Banner returns an empty 200/201 body on success - accountMultipart's parse tolerates that.
+  return accountMultipart(`${ACCOUNT_V11}/update_profile_banner.json`, form);
+}
+
+// Multipart POST to a v1.1 account endpoint (profile image / banner). These have no v2
+// equivalent and stay on api.twitter.com/1.1/account; the binary field is not signed.
+async function accountMultipart(endpoint, form) {
+  const o1 = oauth1Creds();
+  if (!o1) throw new Error('X profile image/banner needs OAuth 1.0a credentials.');
+  const res = await fetch(endpoint, { method: 'POST', headers: { Authorization: oauth1Header('POST', endpoint, {}, o1) }, body: form });
+  const text = await res.text();
+  let data;
+  try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
+  if (!res.ok) {
+    const err = new Error(`X POST ${endpoint.replace(/^https:\/\/[^/]+/, '')}: HTTP ${res.status} - ${xErrorDetail(data, text)}`);
+    err.status = res.status;
+    err.xCode = (data.errors && data.errors[0]?.code) ?? null;
+    throw err;
+  }
+  return data;
 }
 
 function tierFor(status) {
@@ -1545,4 +1609,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 // without spawning the CLI or the real API - X's API host is a hardcoded literal
 // (not env-overridable), so a live-local-server proof (like the Mastodon lane) is
 // not feasible here.
-export { createTweet };
+export { createTweet, uploadMedia, setMediaAltText, mediaCategoryFor, MEDIA_API };

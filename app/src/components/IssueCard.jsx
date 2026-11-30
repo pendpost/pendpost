@@ -6,7 +6,10 @@
 // Three answers in one block: what happened (the title), why (the existing plain sentence from
 // lib/failureCopy.js; the platform's raw words stay a tooltip), and the one action that gets
 // out of it (IssueFixButton). The engine's own facts (code, lane, last attempt, attempts) sit
-// behind a "Details" disclosure for whoever wants them, never in the owner's way.
+// behind a "Details" disclosure for whoever wants them, never in the owner's way: the
+// platform's raw message and the attempts list included, selectable (FailureTools.jsx). A
+// card with a failure also carries "Copy prompt for your agent" (lib/failurePrompt.js), so a
+// cause the owner cannot fix alone goes to their coding agent with every fact attached.
 //
 // One red per card (D2): a needs-you card wears the red alert frame and title, its sentences
 // are neutral ink. A blocked card is amber, the blocked pill's tone: nothing has failed yet,
@@ -14,9 +17,17 @@
 import { ExternalLink, PlugZap, ShieldX } from 'lucide-react';
 import { usePendpostHealth } from '../lib/api.js';
 import { useT } from '../lib/i18n.js';
-import { fmtFull, fmtRelative, liveFailure, X_PORTAL_URL } from '../lib/format.js';
+import { fmtRelative, liveFailure, X_PORTAL_URL } from '../lib/format.js';
 import { humanizeFailure, laneLabel } from '../lib/failureCopy.js';
+import { agentPrompt, failedAttemptCount, failureAttempts, genericFailure, latestRetry, validatorFindings } from '../lib/failurePrompt.js';
 import IssueFixButton from './IssueFixButton.jsx';
+import { CopyPromptButton, FailureDetails, RetryLine } from './FailureTools.jsx';
+
+// The agent prompt's "what to investigate" sentence for each fix type.
+const PROMPT_CLASS = {
+  connect: 'reconnectRecovery', reconnect: 'reconnectRecovery', edit: 'editRecovery', manual: 'manualRecovery',
+  cloud: 'cloudRecovery', resume: 'resumeRecovery', discard: 'discardRecovery',
+};
 
 // The title for an issue: the gone thread, the cloud wait, a lane that is not connected, or
 // the lane that refused the post.
@@ -37,7 +48,8 @@ function needsFor(issue, failure, t) {
   return t(`postDetail.failure.needs.${type}`, { lane: laneLabel(failure?.lane || issue.lane) || t('postDetail.failure.laneUnknown') });
 }
 
-export default function IssueCard({ post, issue, onNavigate, onEdit, onDiscard, onHandOff, onMarkPosted, handedOff }) {
+// validate / clientName: optional, for the agent prompt (the post detail has both).
+export default function IssueCard({ post, issue, onNavigate, onEdit, onDiscard, onHandOff, onMarkPosted, handedOff, validate = null, clientName = null }) {
   const t = useT();
   const { data: health } = usePendpostHealth(true);
   if (!post || !issue) return null;
@@ -48,21 +60,32 @@ export default function IssueCard({ post, issue, onNavigate, onEdit, onDiscard, 
   // failure copy for it would only repeat the title. A failure nothing specific is known about
   // adds no line (it would repeat the headline).
   const copy = failure && type !== 'connect' ? humanizeFailure(failure, t) : null;
-  const why = type === 'connect' ? t('issue.connect.why') : copy?.known ? copy.text : null;
+  // A sentence that only restates the HTTP status ("lacks permission" for any 403) would
+  // guess a cause the platform never named (a duplicate-content 403 is not a permission
+  // problem), so the platform's own words lead there instead (lib/failurePrompt.js).
+  const rawWhy = type !== 'connect' && Boolean(copy?.raw) && genericFailure(failure);
+  const why = type === 'connect' ? t('issue.connect.why') : rawWhy ? copy.raw : copy?.known ? copy.text : null;
   const needs = needsFor(issue, failure, t);
   // A halted lane's top-up link, single-sourced from the setup payload the Setup page reads.
   const portalUrl = type === 'resume'
     ? (health?.setup?.platforms?.find((r) => r.platform === issue.lane)?.playbook?.portalUrl || (issue.lane === 'x' ? X_PORTAL_URL : null))
     : null;
-  const attempts = Array.isArray(post.attempts)
-    ? post.attempts.filter((a) => a && a.ok === false && (!failure?.lane || a.platform === failure.lane)).length
+  const attempts = failureAttempts(post, failure?.lane || null);
+  const failedCount = failedAttemptCount(post, failure?.lane || null);
+  const retry = failure ? latestRetry(post, failure.lane || null) : null;
+  const failureAt = [failure?.at, retry?.at].filter(Boolean).sort().pop() || null;
+  const prompt = failure
+    ? () => agentPrompt({
+      post,
+      failure,
+      cls: PROMPT_CLASS[type] || 'unknown',
+      findings: validatorFindings(validate, failure.lane),
+      attempts,
+      failedCount,
+      clientName,
+      laneName: laneLabel(failure.lane),
+    })
     : null;
-  const details = [
-    issue.code ? [t('issue.details.code'), issue.code] : null,
-    [t('issue.details.lane'), (issue.lanes || [issue.lane]).map(laneLabel).join(', ')],
-    failure?.at ? [t('issue.details.lastAttempt'), fmtFull(failure.at)] : null,
-    attempts ? [t('issue.details.attempts'), String(attempts)] : null,
-  ].filter(Boolean);
 
   return (
     <div
@@ -78,13 +101,14 @@ export default function IssueCard({ post, issue, onNavigate, onEdit, onDiscard, 
           : <ShieldX size={13} aria-hidden="true" className="mt-px shrink-0" />}
         {titleFor(issue, failure, t)}
         {/* WHEN it failed, or a day-old refusal reads as breaking news. */}
-        {failure?.at ? <span className="mt-px shrink-0 font-normal opacity-70">{fmtRelative(failure.at)}</span> : null}
+        {failureAt ? <span className="mt-px shrink-0 font-normal opacity-70">{fmtRelative(failureAt)}</span> : null}
       </p>
       {why ? (
-        <p className="text-[11px] text-zinc-600 dark:text-zinc-300" title={copy?.raw || undefined}>{why}</p>
+        <p data-failure-why="" className="select-text break-words text-[11px] text-zinc-600 dark:text-zinc-300" title={rawWhy ? undefined : copy?.raw || undefined}>{why}</p>
       ) : null}
+      <RetryLine retry={retry} />
       <div className="flex flex-wrap items-center gap-2">
-        {needs ? <p className="min-w-0 flex-1 text-[11px] text-zinc-600 dark:text-zinc-300">{needs}</p> : <span className="flex-1" />}
+        {needs ? <p className="min-w-0 flex-[1_1_14rem] text-[11px] text-zinc-600 dark:text-zinc-300">{needs}</p> : <span className="flex-1" />}
         {portalUrl ? (
           <a
             href={portalUrl}
@@ -106,20 +130,9 @@ export default function IssueCard({ post, issue, onNavigate, onEdit, onDiscard, 
           onMarkPosted={onMarkPosted}
           handedOff={handedOff}
         />
+        {prompt ? <CopyPromptButton prompt={prompt} /> : null}
       </div>
-      <details className="group text-[11px] text-zinc-600 dark:text-zinc-300">
-        <summary className="inline-flex min-h-11 cursor-pointer list-none items-center gap-1 rounded font-bold text-zinc-500 hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-200">
-          {t('issue.details')}
-        </summary>
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 pb-1">
-          {details.map(([k, v]) => (
-            <div key={k} className="contents">
-              <dt className="text-zinc-500 dark:text-zinc-400">{k}</dt>
-              <dd className="min-w-0 break-words font-mono">{v}</dd>
-            </div>
-          ))}
-        </dl>
-      </details>
+      <FailureDetails failure={rawWhy ? { ...failure, message: null } : failure} code={issue.code} lanes={issue.lanes || [issue.lane]} attempts={attempts} failedCount={failedCount} />
     </div>
   );
 }

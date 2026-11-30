@@ -107,7 +107,7 @@ function seedOldAck(postId) {
 
 async function addApprovedReel(postId) {
   await createPost({ campaign: CAMP, post: { id: postId, type: 'reel', platforms: ['instagram'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'a quiet clip' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId, actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId, actor: 'owner' });
   seedOldAck(postId);
 }
 
@@ -151,7 +151,7 @@ try {
   // --- (3b) claim NETWORK ERROR on a NEVER-acked job: FAIL-OPEN, the backstop fires ---
   await createPost({ campaign: CAMP, post: { id: 'p-unacked', type: 'reel', platforms: ['instagram'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'a quiet clip' }, actor: 'agent:a' });
   claimModes.set('p-unacked', 'error-unacked');
-  await approvePost({ campaign: CAMP, postId: 'p-unacked', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'p-unacked', actor: 'owner' });
   const t3b = await runDueExclusive('scheduler');
   ok(!((loadState().cloudAccepted || {})[`${CAMP}:p-unacked:meta`]), 'the cloud never acknowledged p-unacked (no push-ack recorded)');
   ok(readPost('p-unacked').status === 'posted', 'the backstop FIRED a never-acked job although the claim endpoint is unreachable (fail-open)');

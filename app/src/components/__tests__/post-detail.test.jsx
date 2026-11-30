@@ -126,33 +126,27 @@ describe('PostDetail i18n migration (en)', () => {
     expect(dialog).toHaveTextContent(/Acme Retail/);
   });
 
-  it('shows the campaign meta line with the schedule (placeholder interpolation)', () => {
+  // P5 (owner, 19.11.2026): the header said "12 hours ago · 08:30 AM", the banner said "12 hours
+  // ago" again, and "Campaign: Launch · <first sentence of the post>" echoed the text shown right
+  // below. Now: the campaign is a chip (ids on its tooltip), the post text is not echoed, and an
+  // editable post has no header timestamp (its Schedule field says when).
+  it('shows the campaign as a chip, never echoes the post text, no raw ids', () => {
     renderDetail();
-    // scheduledFor {when} + campaignMeta {campaign}{id} are interpolated, not shown
-    // as raw braces. The reused approvals.card.campaignMeta key renders
-    // "Campaign: Spring · Spring promo" - the TYPE is deliberately absent here, because
-    // the Format select below is the editable, authoritative one and repeating it in the
-    // header was duplication. The approval rows DO show the type (no select there).
-    expect(screen.queryByText(/\{when\}/)).not.toBeInTheDocument();
+    // The dialog is portaled to <body>, so read the document, not the render container.
+    const chip = document.querySelector('[data-campaign-chip]');
+    expect(chip).toHaveTextContent(/^Spring$/);
     expect(screen.queryByText(/\{campaign\}/)).not.toBeInTheDocument();
-    expect(screen.getByText(/Campaign: Spring · Spring promo/)).toBeInTheDocument();
-    expect(screen.queryByText(/Campaign: Spring · Spring promo · Reel/)).not.toBeInTheDocument();
-  });
-
-  it('names the post by its title, never its raw id; the ids stay on the tooltip', () => {
-    renderDetail();
-    const meta = screen.getByText(/Campaign: Spring · Spring promo/);
-    // The raw slugs are operator detail: reachable on hover, never the visible identity.
-    expect(meta).toHaveAttribute('title', 'spring / p1');
+    expect(screen.queryByText(/Campaign: Spring/)).not.toBeInTheDocument();
     expect(screen.queryByText(/· p1\b/)).not.toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Post Spring promo' })).toBeInTheDocument();
   });
 
-  it('falls back to the first caption line, and drops the campaign date suffix', () => {
+  it('drops the campaign date suffix in the chip and keeps the slug off screen', () => {
     renderDetail({ post: { ...basePost, id: 'x-refused', campaign: 'launch-2026-06', title: null, caption: 'Honestly nothing nails all of those.\nSecond line' } });
-    const meta = screen.getByText(/Campaign: Launch · Honestly nothing nails all of those\./);
-    expect(meta).toHaveAttribute('title', 'launch-2026-06 / x-refused');
+    expect(document.querySelector('[data-campaign-chip]')).toHaveTextContent(/^Launch$/);
     expect(screen.queryByText(/x-refused/)).not.toBeInTheDocument();
+    // The first sentence lives in the text field only, never a second time in the header.
+    expect(document.querySelector('[role="dialog"] header').textContent).not.toMatch(/Honestly nothing/);
   });
 
   it('leaks no raw key id anywhere in the rendered SlideOver', () => {

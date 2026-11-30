@@ -48,7 +48,7 @@ async function approvedReel(camp, id, platforms) {
     actor: 'agent:claude',
   });
   assert.ok(cp.ok, `createPost(${camp}/${id}): ${JSON.stringify(cp)}`);
-  const ap = await approvePost({ campaign: camp, postId: id, actor: 'owner' });
+  const ap = await approvePost({ late: 'now', campaign: camp, postId: id, actor: 'owner' });
   assert.ok(ap.ok, `approvePost(${camp}/${id}): ${JSON.stringify(ap)}`);
 }
 const setPolicy = (obj) => fs.writeFileSync(path.join(WS, 'config.json'), JSON.stringify(obj));

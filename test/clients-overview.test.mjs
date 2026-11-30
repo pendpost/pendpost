@@ -62,7 +62,7 @@ async function seedClient(id, { future = 0, past = 0 } = {}) {
         actor: 'agent:claude',
       });
       assert.ok(p.ok, `${id} createPost ${pid}: ${JSON.stringify(p)}`);
-      const a = await approvePost({ campaign: `${id}-camp`, postId: pid, actor: 'owner' });
+      const a = await approvePost({ late: 'now', campaign: `${id}-camp`, postId: pid, actor: 'owner' });
       assert.ok(a.ok, `${id} approvePost ${pid}: ${JSON.stringify(a)}`);
     };
     for (let i = 0; i < future; i += 1) await make(Date.now() + (i + 1) * 3_600_000, 'future');

@@ -86,7 +86,7 @@ const doneResult = (id) => ({
 try {
   await createCampaign({ id: CAMP, note: 'blog', timezone: 'UTC', actor: 'owner' });
   await createPost({ campaign: CAMP, post: { id: POST, type: 'text', platforms: ['linkedin'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'a quiet blog post' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: POST, actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: POST, actor: 'owner' });
   installFetch();
   await cloud.connectWorkspace({ baseUrl: 'https://cloud.test', workspaceId: 'ws_test' });
 
@@ -141,7 +141,7 @@ try {
     const JOB2 = `${CLIENT}:${CAMP}:${POST2}:linkedin`;
     const KEY2 = `${CAMP}:${POST2}`;
     await createPost({ campaign: CAMP, post: { id: POST2, type: 'text', platforms: ['linkedin'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'a post the platform refuses' }, actor: 'agent:a' });
-    await approvePost({ campaign: CAMP, postId: POST2, actor: 'owner' });
+    await approvePost({ late: 'now', campaign: CAMP, postId: POST2, actor: 'owner' });
     const doomed = { jobId: JOB2, clientId: CLIENT, campaign: CAMP, postId: POST2, lane: 'linkedin', state: 'failed', firedAt: OLD_FIRED, refusedCode: null, failureMessage: MSG, results: [] };
 
     let fires = 0;
@@ -171,7 +171,7 @@ try {
     const JOB3 = `${CLIENT}:${CAMP}:${POST3}:linkedin`;
     const KEY3 = `${CAMP}:${POST3}`;
     await createPost({ campaign: CAMP, post: { id: POST3, type: 'text', platforms: ['linkedin'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'the backstop got there first' }, actor: 'agent:a' });
-    await approvePost({ campaign: CAMP, postId: POST3, actor: 'owner' });
+    await approvePost({ late: 'now', campaign: CAMP, postId: POST3, actor: 'owner' });
     // The local backstop publishes it; the CLOUD row stays failed (that is the whole point).
     const { markPosted } = await import('../lib/writes.mjs');
     await markPosted({ campaign: CAMP, postId: POST3, actor: 'owner' });

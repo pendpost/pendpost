@@ -57,7 +57,7 @@ try {
   // An agent-created, owner-approved (not self-approval), long-aged post + a due
   // unapproved post. With both fields null the sweeps must touch NOTHING.
   await createPost({ campaign: CAMP, post: { id: 'aged', type: 'reel', platforms: ['instagram'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'aged approved' }, actor: 'agent:claude' });
-  await approvePost({ campaign: CAMP, postId: 'aged', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'aged', actor: 'owner' });
   patchPost('aged', { approvalAt: '2020-01-01T00:00:00Z' }); // approved 6 years ago
   await createPost({ campaign: CAMP, post: { id: 'duep', type: 'reel', platforms: ['instagram'], scheduledAt: isoIn(60 * 1000), path: 'data/media/clip.mp4', caption: 'due unapproved' }, actor: 'agent:claude' });
 
@@ -73,7 +73,7 @@ try {
   // A FRESH approval (well inside the window) must survive - the sweep only ages
   // OUT, it never reverts a still-current approval.
   await createPost({ campaign: CAMP, post: { id: 'fresh', type: 'reel', platforms: ['instagram'], scheduledAt: isoIn(3600 * 1000), path: 'data/media/clip.mp4', caption: 'fresh approved' }, actor: 'agent:claude' });
-  await approvePost({ campaign: CAMP, postId: 'fresh', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'fresh', actor: 'owner' });
 
   const exp = await sweepApprovalExpiry({ actor: 'pendpost' });
   ok(exp.enabled === true && exp.reverted === 1, 'expiry sweep reverts exactly the one aged approval');
@@ -93,7 +93,7 @@ try {
   // the sweep must skip it. The sweep walks the READ MODEL, where the minted ids live
   // under post.ids, so this pins the handoff check against that shape (round-2 critic).
   await createPost({ campaign: CAMP, post: { id: 'native', type: 'youtube-short', platforms: ['youtube'], scheduledAt: isoIn(48 * 3600 * 1000), path: 'data/media/clip.mp4', title: 'T', description: 'D' }, actor: 'agent:claude' });
-  await approvePost({ campaign: CAMP, postId: 'native', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'native', actor: 'owner' });
   patchPost('native', { approvalAt: '2020-01-01T00:00:00Z', status: 'scheduled', ytVideoId: 'VIDNATIVE1' });
   ok(getPost('native').ids?.ytVideoId === 'VIDNATIVE1' && getPost('native').ytVideoId === undefined, 'fixture: the read model carries the id under post.ids only');
   await sweepApprovalExpiry({ actor: 'pendpost' });
@@ -103,7 +103,7 @@ try {
   // (scheduledAt = now) is NOT aged out by the sweep - it publishes normally.
   await createPost({ campaign: CAMP, post: { id: 'reply', type: 'text', platforms: ['mastodon'], scheduledAt: isoIn(-1000), caption: 'radar reply' }, actor: 'agent:claude' });
   patchPost('reply', { radarReplyTo: { platform: 'mastodon', id: 'x1' } });
-  await approvePost({ campaign: CAMP, postId: 'reply', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'reply', actor: 'owner' });
   await sweepApprovalExpiry({ actor: 'pendpost' });
   ok(getPost('reply').approval === 'approved', 'a freshly-approved radar reply is unaffected by approval expiry');
 
@@ -141,7 +141,7 @@ try {
 
   // An APPROVED, unedited near-slot post is not slipped (it will fire on time).
   await createPost({ campaign: CAMP, post: { id: 'okpost', type: 'reel', platforms: ['instagram'], scheduledAt: isoIn(5 * 60 * 1000), path: 'data/media/clip.mp4', caption: 'approved near slot' }, actor: 'agent:claude' });
-  await approvePost({ campaign: CAMP, postId: 'okpost', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'okpost', actor: 'owner' });
   const okBefore = getPost('okpost').scheduledAt;
   await sweepSlotSlip({ actor: 'pendpost' });
   ok(getPost('okpost').scheduledAt === okBefore, 'an approved unedited post is not slipped (nothing to move)');

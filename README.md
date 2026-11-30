@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="https://pendpost.com">Website</a> · <a href="https://docs.pendpost.com">Docs</a> · <a href="#quickstart">Quickstart</a> · <a href="https://pendpost.com/services">Cloud</a> · <a href="https://github.com/pendpost/pendpost/releases">Releases</a>
+  <a href="https://pendpost.com/?utm_source=github&utm_medium=referral&utm_campaign=listing">Website</a> · <a href="https://docs.pendpost.com">Docs</a> · <a href="#quickstart">Quickstart</a> · <a href="https://pendpost.com/services?utm_source=github&utm_medium=referral&utm_campaign=listing">Cloud</a> · <a href="https://github.com/pendpost/pendpost/releases">Releases</a>
 </p>
 
 ```bash
@@ -68,10 +68,21 @@ npm start            # or: node bin/pendpost.mjs (builds the dashboard on first 
 ```
 
 ```bash
-# docker
-docker compose up
+# docker: the public multi-arch image (amd64 + arm64), workspace kept in a named volume
+docker run -d --name pendpost -p 127.0.0.1:8090:8090 \
+  -e PENDPOST_ROOT=/workspace -e PENDPOST_ALLOW_UNAUTHENTICATED=1 \
+  -v pendpost-workspace:/workspace ghcr.io/pendpost/pendpost:latest
 # then open http://127.0.0.1:8090
 ```
+
+Or build it yourself with compose:
+
+```bash
+git clone https://github.com/pendpost/pendpost && cd pendpost && docker compose up
+# then open http://127.0.0.1:8090
+```
+
+`PENDPOST_ALLOW_UNAUTHENTICATED=1` is safe here only because the port is published on host loopback (`127.0.0.1:8090`). `PENDPOST_ROOT=/workspace` puts your drafts, config and `.env` in the `pendpost-workspace` volume so they survive container recreation.
 
 ## The dashboard
 
@@ -89,15 +100,23 @@ Claude Desktop (one-click): install the pendpost `.mcpb` bundle attached to each
 
 Claude Code and Cursor plugins: the Claude plugin bundle lives in [`packaging/claude-plugin/`](packaging/claude-plugin/) and the Cursor plugin manifest in [`.cursor-plugin/`](.cursor-plugin/). The Cursor plugin launches the pinned `npx pendpost@<version> --stdio` server; the Claude plugin connects to a running pendpost at `http://127.0.0.1:8090/mcp`, so start `npx pendpost` first. Agents that install servers for you (for example Cline) can follow [`llms-install.md`](llms-install.md).
 
-Any stdio MCP client:
+Any stdio MCP client (set `PENDPOST_ROOT` to an absolute folder, otherwise an `npx` run keeps your drafts in the npm cache, where a cache clean deletes them):
 
 ```json
 {
   "mcpServers": {
-    "pendpost": { "command": "npx", "args": ["-y", "pendpost", "--stdio"] }
+    "pendpost": {
+      "command": "npx",
+      "args": ["-y", "pendpost", "--stdio"],
+      "env": { "PENDPOST_ROOT": "/absolute/path/to/pendpost-workspace" }
+    }
   }
 }
 ```
+
+`--stdio` attaches to a running pendpost: if the dashboard (or another client) already answers on `127.0.0.1:8090`, the stdio process proxies to that instance instead of starting a second server, so the dashboard and several MCP clients can run side by side. Set `PENDPOST_STDIO_ATTACH=off` to disable this.
+
+Low on context? The full server lists 138 tools. Set `PENDPOST_TOOLSET=core` in the stdio `env` block (or use `http://127.0.0.1:8090/mcp?toolset=core` over HTTP) to expose only the 17 core draft-and-schedule tools (approval stays with you, in the dashboard).
 
 Advanced / dev (HTTP transport): pendpost also serves MCP over streamable-HTTP at `/mcp`. This needs the server already running via `npx pendpost`:
 
@@ -127,44 +146,67 @@ The authoritative count and the read/write split are derived from `lib/mcp.mjs` 
 
 When you are ready to publish, connect each platform in **Setup** (or copy `.env.example` to `.env` and fill in only the platforms you use). A platform publishes once its credential is present; until then it is live-but-unauthenticated and publishing waits for the connection. (`PENDPOST_MODE=mock` exists only as a test/demo fixture that routes every lane through the credential-free mock driver.)
 
-Each platform has an interactive setup ceremony that writes to `.env`:
+Each platform has an interactive setup ceremony that writes to `.env`. `npx -y pendpost connect <platform>` runs it from any folder, with no clone needed:
 
 ```bash
 # Meta (Facebook + Instagram). A System User token is preferred for automation.
-node scripts/meta-social.mjs setup-system-user \
+npx -y pendpost connect meta \
   --system-user-token <T> --page-id <ID> --app-id <ID> --app-secret <S>
-# (or `node scripts/meta-social.mjs setup` for a long-lived Page token)
+# (or `npx -y pendpost run meta setup` for a long-lived Page token)
 
 # LinkedIn (after creating an OAuth app)
-node scripts/linkedin-social.mjs auth
+npx -y pendpost connect linkedin
 
 # YouTube (after creating an OAuth client)
-node scripts/yt-social.mjs auth
+npx -y pendpost connect youtube
 
 # X (Twitter), OAuth 2.0 PKCE (browser). OAuth 1.0a needs no command - see below.
-node scripts/x-social.mjs auth
+npx -y pendpost connect x
 
 # Static-credential lanes (no browser): paste the credential into .env (or use
-# the dashboard Setup form), then validate with the engine's auth command.
-node scripts/telegram-social.mjs auth   # TELEGRAM_BOT_TOKEN + TELEGRAM_CHANNEL_ID
-node scripts/discord-social.mjs auth    # DISCORD_WEBHOOK_URL
-node scripts/mastodon-social.mjs auth   # MASTODON_INSTANCE_URL + MASTODON_ACCESS_TOKEN
-node scripts/wordpress-social.mjs auth  # WORDPRESS_SITE_URL + _USERNAME + _APP_PASSWORD
-node scripts/ghost-social.mjs auth      # GHOST_SITE_URL + GHOST_ADMIN_API_KEY
-node scripts/nostr-social.mjs keygen --save && node scripts/nostr-social.mjs auth  # + NOSTR_RELAYS
+# the dashboard Setup form), then validate with the connect command.
+npx -y pendpost connect telegram   # TELEGRAM_BOT_TOKEN + TELEGRAM_CHANNEL_ID
+npx -y pendpost connect discord    # DISCORD_WEBHOOK_URL
+npx -y pendpost connect mastodon   # MASTODON_INSTANCE_URL + MASTODON_ACCESS_TOKEN
+npx -y pendpost connect wordpress  # WORDPRESS_SITE_URL + _USERNAME + _APP_PASSWORD
+npx -y pendpost connect ghost      # GHOST_SITE_URL + GHOST_ADMIN_API_KEY
+npx -y pendpost run nostr keygen --save && npx -y pendpost connect nostr  # + NOSTR_RELAYS
+
+# Beta lanes
+npx -y pendpost connect reddit
+npx -y pendpost connect pinterest
+npx -y pendpost connect tiktok
+npx -y pendpost connect gbp        # Google Business Profile
 ```
 
-Running more than one client? Append `--client <client-id>` to any command above so the credential lands in that client's `.env` (single-client installs don't need it, and `pendpost_health`'s `connectAction` already fills the flag in for you).
+Platform names and aliases: `youtube|yt`, `meta|facebook|fb|instagram|ig`, `linkedin|li`, `x|twitter`, `telegram`, `discord`, `reddit`, `pinterest`, `tiktok`, `mastodon`, `wordpress|wp`, `ghost`, `nostr`, `gbp|google-business`. Every other engine command runs the same way: `npx -y pendpost run <platform> <subcommand>`, for example `npx -y pendpost run reddit radar --query '...'`. `run` also accepts the radar-only lanes `bluesky`, `hacker-news|hn`, `github` and `feed`.
+
+Two flags work on every command above. `--root <dir>` sets the workspace folder (the same as `PENDPOST_ROOT`), so the credential lands in that workspace's `.env`. `--client <client-id>` targets one client on a multi-client workspace (single-client installs don't need it, and `pendpost_health`'s `connectAction` already fills it in for you).
+
+From a git clone you can use the engine scripts directly instead, for example `node scripts/linkedin-social.mjs auth`, `node scripts/meta-social.mjs setup-system-user ...` or `node scripts/nostr-social.mjs keygen --save`. Which form `pendpost_health` prints is the `PENDPOST_CLI_STYLE` setting (see [Settings](#settings)).
 
 **X (Twitter)** supports two auth paths; **OAuth 1.0a is recommended** because it needs no browser and sidesteps the `ERR_TOO_MANY_REDIRECTS` that some apps hit on X's OAuth 2.0 consent screen.
 
-- **OAuth 1.0a (recommended, zero browser).** In the X developer portal: (1) set the app's **User authentication settings to Read and Write FIRST**; (2) then under **Keys and tokens**, generate/regenerate **both** the API Key/Secret **and** the Access Token/Secret; (3) paste all four into `.env` as `X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_TOKEN_SECRET`. The lane goes live the moment `X_ACCESS_TOKEN_SECRET` is set - no `auth` command. Verify with `node scripts/x-social.mjs probe` (prints `connected as @handle`). Gotchas, in order:
+- **OAuth 1.0a (recommended, zero browser).** In the X developer portal: (1) set the app's **User authentication settings to Read and Write FIRST**; (2) then under **Keys and tokens**, generate/regenerate **both** the API Key/Secret **and** the Access Token/Secret; (3) paste all four into `.env` as `X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_TOKEN_SECRET`. The lane goes live the moment `X_ACCESS_TOKEN_SECRET` is set - no `auth` command. Verify with `npx -y pendpost run x probe` (`node scripts/x-social.mjs probe` in a clone) (prints `connected as @handle`). Gotchas, in order:
   - All four values must come from the **same app** and the **same generation**.
   - Regenerating the API Key/Secret **invalidates the Access Token/Secret** - so always regenerate the Access Token/Secret **after** the API Key/Secret, never before.
   - One wrong character yields `401 "Could not authenticate you"` (code 32), which masquerades as an access-token problem. **Copy the values from the portal; do not hand-type them.**
-- **OAuth 2.0 PKCE (browser).** Create an OAuth 2.0 confidential client with callback `http://localhost:8087/callback` and scopes `tweet.read tweet.write users.read media.write offline.access`, then run `node scripts/x-social.mjs auth`. The access token lasts ~2h and the refresh token rotates; pendpost refreshes both automatically before each run.
+- **OAuth 2.0 PKCE (browser).** Create an OAuth 2.0 confidential client with callback `http://localhost:8087/callback` and scopes `tweet.read tweet.write users.read media.write offline.access`, then run `npx -y pendpost connect x` (`node scripts/x-social.mjs auth` in a clone). The access token lasts ~2h and the refresh token rotates; pendpost refreshes both automatically before each run.
 
 See `.env.example` for the full list of environment variables per platform.
+
+## Settings
+
+All optional. Set them in your shell, in the `env` block of an MCP client config, or in `.env`.
+
+| Variable | Values (default first) | Why |
+| --- | --- | --- |
+| `PENDPOST_ROOT` | absolute folder (default: the install dir) | Workspace for drafts, config and `.env`. Set it for `npx` and stdio installs, so data does not live in the npm cache. |
+| `PENDPOST_CLI_STYLE` | `auto`, `npx`, `node` | Which command form pendpost shows for setup ceremonies (`pendpost_health` `connectAction`, fixes, playbook steps, MCP instructions). `node` is `node scripts/<x>-social.mjs ...`, `npx` is `npx -y pendpost connect <platform>` / `run`. `auto` picks `node` in a git checkout and `npx` everywhere else. |
+| `PENDPOST_STDIO_ATTACH` | `auto`, `off` | With `auto`, `pendpost --stdio` attaches to a pendpost already running on `PENDPOST_PORT` (default 8090) instead of starting a second server. `off` always serves in-process. |
+| `PENDPOST_TOOLSET` | `full`, `core`, or a comma list of group and tool names (for example `core,comments,radar`) | Filters what `tools/list` returns. `full` is all 138 tools; `core` is 17 draft-and-schedule tools (about 49k characters instead of about 271k), for agents with a tight context budget. The env var applies to stdio; over HTTP use `/mcp?toolset=core` per connection. Every tool stays callable. |
+| `PENDPOST_PORT`, `PENDPOST_HOST` | `8090`, `127.0.0.1` | Where the dashboard, REST and `/mcp` bind. |
+| `PENDPOST_MODE` | `mock` | Demo fixture: every lane uses the credential-free mock driver. |
 
 ## Brand-lint + humanizer
 
@@ -180,16 +222,16 @@ Instagram, Facebook, LinkedIn, YouTube, X, Telegram, Discord, Mastodon, Nostr, W
 
 ## Security
 
-pendpost binds `127.0.0.1` (loopback) by default, sends nothing home unless you turn on the anonymous install ping below, and keeps secrets only in your own `.env` (which is gitignored). See [SECURITY.md](SECURITY.md) for the full posture and how to report a vulnerability.
+pendpost binds `127.0.0.1` (loopback) by default, has no telemetry by default (an anonymous install ping exists, but it is opt-in and off by default, see below), and keeps secrets only in your own `.env` (which is gitignored). See [SECURITY.md](SECURITY.md) for the full posture and how to report a vulnerability.
 
 ## Privacy Policy
 
-pendpost runs on your own machine and sends nothing to us (Nomadik GmbH) unless you turn on the anonymous install ping.
+pendpost runs on your own machine. There is no telemetry by default: it sends nothing to us (Nomadik GmbH) unless you opt in to the anonymous install ping, which is off by default.
 
 - **What it collects:** only what you give it. Plans, drafts, media and activity history live in its local `data/` folder, and your platform credentials live in your own `.env`.
 - **How it uses and stores data:** everything stays on your machine. Content goes out only to the social platforms you connect, to publish the posts you approve.
 - **Third parties:** the MCP client you connect (for example Claude Desktop or Cursor) and its AI model provider see whatever your agent reads through pendpost's tools, under your own account and their terms. Radar reads public posts from the sources you turn on.
-- **Anonymous install ping (off by default):** if you switch it on in Settings, pendpost sends, at most once a week, a random install id made on your machine, the pendpost version and your OS, and nothing else. The receiving service stores only a SHA-256 hash of the id, the week, the version and the OS, and never your IP address. Switching it off deletes the id.
+- **Anonymous install ping (opt-in, off by default):** if you switch it on in Settings, pendpost sends, at most once a week, a random install id made on your machine, the pendpost version and your OS, and nothing else. The receiving service stores only a SHA-256 hash of the id, the week, the version and the OS, and never your IP address. Switching it off deletes the id.
 - **Retention:** your data stays until you delete the folder; we hold no copy. The optional 24/7 cloud service keeps plans, encrypted tokens and audit records while you subscribe, and deletes any managed copy after a short safety window once you leave.
 - **Contact:** hello@pendpost.com
 
@@ -203,7 +245,7 @@ pendpost is built in the open and we want your feedback. There are three ways in
 - **A bug or a feature request:** open an issue and pick the matching form.
 - **A deeper proposal** (a new integration seam, a change to how the core works): open an RFC. See [`docs/rfcs/README.md`](docs/rfcs/README.md).
 
-No account? A short feedback form on [pendpost.com](https://pendpost.com) forwards into GitHub for you. See [SUPPORT.md](SUPPORT.md) for where to get help and [CONTRIBUTING.md](CONTRIBUTING.md) for how feedback turns into issues and pull requests.
+No account? A short feedback form on [pendpost.com](https://pendpost.com/?utm_source=github&utm_medium=referral&utm_campaign=listing) forwards into GitHub for you. See [SUPPORT.md](SUPPORT.md) for where to get help and [CONTRIBUTING.md](CONTRIBUTING.md) for how feedback turns into issues and pull requests.
 
 ## Status
 
@@ -211,7 +253,7 @@ pendpost is maintained part-time by a small team and is early. Expect rough edge
 
 ## Docs
 
-The full reference lives at **[docs.pendpost.com](https://docs.pendpost.com)**. Marketing, pricing, and every [download option](https://pendpost.com/download) live at **[pendpost.com](https://pendpost.com)**.
+The full reference lives at **[docs.pendpost.com](https://docs.pendpost.com)**. Marketing, pricing, and every [download option](https://pendpost.com/download?utm_source=github&utm_medium=referral&utm_campaign=listing) live at **[pendpost.com](https://pendpost.com/?utm_source=github&utm_medium=referral&utm_campaign=listing)**.
 
 ## License
 

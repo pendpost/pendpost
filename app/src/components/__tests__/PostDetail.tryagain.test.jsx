@@ -49,6 +49,8 @@ vi.mock('../../lib/api.js', () => ({
   mastodonPin: vi.fn(),
 }));
 
+const DEAD_MEDIA = 'the public image URL returned HTTP 404 - re-mirror the render or set imageUrl';
+
 const heldPost = {
   id: 'p1',
   campaign: 'launch',
@@ -68,8 +70,11 @@ const heldPost = {
   externalUrl: null,
   verify: null,
   media: { file: null, exists: true, bytes: 10, url: null, cover: null, path: 'data/media/a.png' },
-  publishHold: { at: '2026-06-01T10:03:00Z', lane: 'instagram', code: 9004, message: 'Only photo or video can be accepted as media type.' },
-  lastFailure: { lane: 'instagram', at: '2026-06-01T10:03:00Z', message: 'Only photo or video can be accepted as media type.', terminal: true },
+  // A failure a retry can land (lib/failurePrompt.js retryPlausible): the probe-confirmed dead
+  // media link, fixed by a re-mirror, after which Try again is the right verb. A failure a
+  // retry repeats keeps Try again in the menu instead (PostDetail.failure-banner.test.jsx).
+  publishHold: { at: '2026-06-01T10:03:00Z', lane: 'instagram', code: 9004, message: DEAD_MEDIA },
+  lastFailure: { lane: 'instagram', at: '2026-06-01T10:03:00Z', message: DEAD_MEDIA, terminal: true },
 };
 
 // Cloud terminal without a local hold: retry budget spent CLOUD-side, no local

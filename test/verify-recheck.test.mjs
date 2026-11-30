@@ -67,7 +67,7 @@ try {
       actor: 'agent:claude',
     });
     assert.ok(cp.ok, `createPost ${id}: ${JSON.stringify(cp)}`);
-    const ap = await approvePost({ campaign: 'vr', postId: id, actor: 'owner' });
+    const ap = await approvePost({ late: 'now', campaign: 'vr', postId: id, actor: 'owner' });
     assert.ok(ap.ok, `approvePost ${id}: ${JSON.stringify(ap)}`);
   }
   // Hand the posts off: a minted platform id + past due = fired-assumed.

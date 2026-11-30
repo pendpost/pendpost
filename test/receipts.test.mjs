@@ -61,7 +61,7 @@ const setField = async (planAbs, id, field, value) => {
 const approvedXPost = async (camp, id, caption = 'a calm little update') => {
   const cp = await createPost({ campaign: camp, post: { id, type: 'text', platforms: ['x'], scheduledAt: '2020-01-01T00:00:00Z', caption }, actor: 'agent:claude' });
   assert.ok(cp.ok, `createPost(${camp}/${id}): ${JSON.stringify(cp)}`);
-  const ap = await approvePost({ campaign: camp, postId: id, actor: 'owner' });
+  const ap = await approvePost({ late: 'now', campaign: camp, postId: id, actor: 'owner' });
   assert.ok(ap.ok, `approvePost(${camp}/${id}): ${JSON.stringify(ap)}`);
 };
 
@@ -71,7 +71,7 @@ try {
   assert.ok(cc.ok, JSON.stringify(cc));
   const cp = await createPost({ campaign: 'u', post: { id: 'p1', type: 'text', platforms: ['x'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'hello world' }, actor: 'agent:claude' });
   assert.ok(cp.ok, JSON.stringify(cp));
-  await approvePost({ campaign: 'u', postId: 'p1', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: 'u', postId: 'p1', actor: 'owner' });
 
   const { post, planAbs } = getRawPost('u', 'p1');
 

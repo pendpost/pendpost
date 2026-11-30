@@ -94,12 +94,10 @@ describe('Published media-first row', () => {
     expect(meta).not.toHaveTextContent('YouTube Short');
   });
 
-  it('a text-only post shows its lane tile in the media column', () => {
+  it('a text-only post has no media column; the meta line names its lane', () => {
     const { container } = renderRow(textPost);
-    const tile = container.querySelector('[data-row-media] [data-lane-tile]');
-    expect(tile).not.toBeNull();
-    expect(tile.getAttribute('data-lane-tile')).toBe('linkedin');
-    expect(container.querySelector('[data-row-media] img')).toBeNull();
+    expect(container.querySelector('[data-row-media]')).toBeNull();
+    expect(container.querySelector('[data-row-meta] [aria-label="LinkedIn"]')).not.toBeNull();
   });
 
   it('the caption clamps to three lines without a title and never carries a standalone block', () => {

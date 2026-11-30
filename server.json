@@ -3,21 +3,35 @@
   "name": "io.github.pendpost/pendpost",
   "title": "pendpost",
   "description": "Local-first social MCP: an agent drafts and schedules posts; you approve before anything publishes.",
-  "version": "2.14.0",
+  "version": "2.15.0",
   "repository": {
     "url": "https://github.com/pendpost/pendpost",
     "source": "github"
   },
-  "websiteUrl": "https://pendpost.com",
+  "websiteUrl": "https://pendpost.com?utm_source=registry&utm_medium=referral&utm_campaign=listing",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "pendpost",
-      "version": "2.14.0",
+      "version": "2.15.0",
       "runtimeHint": "npx",
       "transport": { "type": "stdio" },
       "packageArguments": [
         { "type": "named", "name": "--stdio" }
+      ],
+      "environmentVariables": [
+        {
+          "name": "PENDPOST_ROOT",
+          "description": "Workspace folder for drafts, config and .env. Use an absolute path.",
+          "isRequired": false
+        },
+        {
+          "name": "PENDPOST_TOOLSET",
+          "description": "Which MCP tools to expose: full (all) or core (a small approve-and-publish set).",
+          "default": "full",
+          "choices": ["full", "core"],
+          "isRequired": false
+        }
       ]
     }
   ]

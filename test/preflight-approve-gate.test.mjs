@@ -47,7 +47,7 @@ try {
     post: { id: 'over', type: 'text', platforms: ['x'], scheduledAt: '2020-01-01T00:00:00Z', caption: OVER_X },
     actor: 'agent:claude',
   });
-  const refused = await approvePost({ campaign: CAMP, postId: 'over', actor: 'owner' });
+  const refused = await approvePost({ late: 'now', campaign: CAMP, postId: 'over', actor: 'owner' });
   ok(refused.ok !== true, 'approve is REFUSED for an over-cap X caption (not the old silent pass)');
   ok(refused.code === 'not_ready', 'the refusal code is not_ready');
   ok(Array.isArray(refused.blocked) && refused.blocked.some((b) => b.platform === 'x'),
@@ -65,16 +65,16 @@ try {
   // overrides brand-lint (owner decision 2026-10-28) - the publish fence would drop that
   // lane anyway. So the override is proven on a Mastodon body over its 500 cap, which is a
   // pre-flight blocker but only a lint warning.
-  const forcedX = await approvePost({ campaign: CAMP, postId: 'over', actor: 'owner', force: true });
+  const forcedX = await approvePost({ late: 'now', campaign: CAMP, postId: 'over', actor: 'owner', force: true });
   ok(forcedX.code === 'lint_blocked', 'force:true does NOT push an over-280 X caption through (brand-lint error, issue #40)');
   await createPost({
     campaign: CAMP,
     post: { id: 'overm', type: 'text', platforms: ['mastodon'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'b'.repeat(600) },
     actor: 'agent:claude',
   });
-  const refusedM = await approvePost({ campaign: CAMP, postId: 'overm', actor: 'owner' });
+  const refusedM = await approvePost({ late: 'now', campaign: CAMP, postId: 'overm', actor: 'owner' });
   ok(refusedM.code === 'not_ready' && refusedM.blocked.some((b) => b.platform === 'mastodon'), 'an over-cap Mastodon body is refused as not_ready');
-  const forced = await approvePost({ campaign: CAMP, postId: 'overm', actor: 'owner', force: true });
+  const forced = await approvePost({ late: 'now', campaign: CAMP, postId: 'overm', actor: 'owner', force: true });
   ok(forced.ok === true, 'force:true approves the over-cap post (owner override)');
   ok(getPost('overm').approval === 'approved', 'the forced post is now approved');
 
@@ -84,7 +84,7 @@ try {
     post: { id: 'setup', type: 'text', platforms: ['telegram'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'a short, valid message' },
     actor: 'agent:claude',
   });
-  const setupAppr = await approvePost({ campaign: CAMP, postId: 'setup', actor: 'owner' });
+  const setupAppr = await approvePost({ late: 'now', campaign: CAMP, postId: 'setup', actor: 'owner' });
   ok(setupAppr.ok === true, 'a post on an unconnected (needsSetup) lane approves cleanly - setup is not a content fault');
   ok(getPost('setup').approval === 'approved', 'the setup-only post is approved');
 
@@ -94,7 +94,7 @@ try {
     post: { id: 'clean', type: 'text', platforms: ['x'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'short and within cap' },
     actor: 'agent:claude',
   });
-  const cleanAppr = await approvePost({ campaign: CAMP, postId: 'clean', actor: 'owner' });
+  const cleanAppr = await approvePost({ late: 'now', campaign: CAMP, postId: 'clean', actor: 'owner' });
   ok(cleanAppr.ok === true, 'a within-cap X post approves without force');
 
   console.log(`\n${pass} checks passed`);

@@ -22,6 +22,9 @@ const ok = (c, m) => { assert.ok(c, m); console.log(`  ok - ${m}`); pass += 1; }
 const WS = fs.mkdtempSync(path.join(os.tmpdir(), 'pendpost-connect-scope-'));
 process.env.PENDPOST_ROOT = WS;
 process.env.PENDPOST_MODE = 'mock';
+// Pin the historical node form: these assertions are about --client scoping, not about
+// the npx rendering (test/cli-command.test.mjs covers PENDPOST_CLI_STYLE).
+process.env.PENDPOST_CLI_STYLE = 'node';
 delete process.env.PENDPOST_DISABLED_PLATFORMS;
 
 const writeRegistry = (reg) => fs.writeFileSync(path.join(WS, 'data', 'clients.json'), JSON.stringify(reg));
@@ -77,6 +80,12 @@ try {
     // The accounts.mjs hint surface carries the same scoped command.
     const liHint = accountStatus().linkedin.hint;
     ok(/--client 60s-news$/.test(liHint), 'bound: accountStatus linkedin hint ends with the scoped --client');
+    // npx style keeps the scoping and carries the workspace as --root.
+    process.env.PENDPOST_CLI_STYLE = 'npx';
+    try {
+      ok(connectFor(BASE) === `npx -y pendpost connect youtube --client 60s-news --root ${WS}`,
+        'bound, npx style: connectFor keeps --client 60s-news and carries --root <workspace>');
+    } finally { process.env.PENDPOST_CLI_STYLE = 'node'; }
   });
 
   // An ARCHIVED second client does not count as a second active client -> back to bare.

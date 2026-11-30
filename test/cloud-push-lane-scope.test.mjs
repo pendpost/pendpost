@@ -59,12 +59,12 @@ try {
   // local-only lane (reddit) - proves the cloud lanes are pushed, the local one is not.
   await createCampaign({ id: 'both', note: 'mixed lanes', timezone: 'UTC', actor: 'owner' });
   await createPost({ campaign: 'both', post: { id: 'mixed', type: 'reel', platforms: ['instagram', 'telegram', 'reddit'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'mixed-lane clip' }, actor: 'agent:a' });
-  await approvePost({ campaign: 'both', postId: 'mixed', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: 'both', postId: 'mixed', actor: 'owner' });
   // "rdonly": a post owing ONLY a local-only lane, with its OWN media file - if the
   // push were to touch it, its plan/media presigns would show up in `calls`.
   await createCampaign({ id: 'rdonly', note: 'local-only', timezone: 'UTC', actor: 'owner' });
   await createPost({ campaign: 'rdonly', post: { id: 'rd', type: 'reel', platforms: ['reddit'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/rd-clip.mp4', caption: 'reddit-only clip' }, actor: 'agent:a' });
-  await approvePost({ campaign: 'rdonly', postId: 'rd', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: 'rdonly', postId: 'rd', actor: 'owner' });
 
   await cloud.connectWorkspace({ baseUrl: 'https://cloud.test', workspaceId: 'ws_lane_scope' });
   setCloudEnabled(true);

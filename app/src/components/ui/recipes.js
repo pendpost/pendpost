@@ -16,6 +16,18 @@ import { DISABLED_PRIMARY } from './tokens.js';
 // CHIP stay non-interactive by contract, so they carry no ring of their own).
 const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand';
 
+// RING-SAFE SCROLL (2026-11-19, owner report on post d00-x-en): any element with
+// overflow-auto/hidden clips a child's OUTSET paint (ring-1 borders, 2px focus rings,
+// shadows) at the scroller's padding box, so the first row's top edge, the last row's
+// bottom edge and a selected thumbnail's ring were cut off at scroll position 0 / max.
+// `p-1` gives 4px of in-box slack on every side (a 2px focus ring plus 1px border fits
+// with room to spare) and `-m-1` cancels it, so the layout does not move by a pixel.
+// Every scroll column that holds bordered or focusable children uses this one string;
+// per-component padding patches are the thing it replaces. Pair with `min-h-0 flex-1`
+// when the scroller is a flex child (a Modal body); pass the extra axis classes as needed.
+export const RING_SAFE_SCROLL = '-m-1 p-1';
+export const MODAL_SCROLL = `min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-soft ${RING_SAFE_SCROLL}`;
+
 // a. STATUS - non-interactive, icon + word, tone from the semantic palette.
 // Colour is spent only on attention (canon Tier 2): `ok` names an ALL-CLEAR or done state
 // ("Aktiv", "Gepostet") and renders exactly as `neutral`, so green never becomes the

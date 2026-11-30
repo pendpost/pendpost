@@ -6,12 +6,26 @@ name: Blog release
 #   1. rebuilds production via a Vercel deploy hook when a post is due today,
 #   2. waits until each due URL is live, then pings IndexNow for them,
 #   3. cross-posts posts published two days ago to dev.to (canonical back to us).
-# 05:00 UTC is 06:00/07:00 in Zurich, the same calendar day the gate uses.
+#
+# Timing: GitHub delays scheduled runs, often by hours at busy times (the old
+# single 05:00 UTC cron really fired around 12:00-14:00 UTC, after the morning
+# social slots had already linked the article). So the first run is just past
+# midnight Zurich (23:17 UTC = 00:17 CET / 01:17 CEST, already the right day for
+# the gate) on an off-peak minute, and two later runs back it up. Every run is
+# idempotent: it only rebuilds when a post due today is not live yet.
+# The blog social slots (scripts/reconcile-blog-social.mjs) start at 15:30 Zurich.
 
 on:
   schedule:
-    - cron: "0 5 * * *"
+    - cron: "17 23 * * *"
+    - cron: "17 4 * * *"
+    - cron: "47 9 * * *"
   workflow_dispatch:
+    inputs:
+      syndicate:
+        description: "Backfill: space-separated blog slugs to cross-post to dev.to now (skips the release steps)"
+        required: false
+        default: ""
 
 concurrency:
   group: blog-release
@@ -37,12 +51,27 @@ jobs:
       - name: Find due posts
         id: due
         working-directory: web
+        env:
+          BACKFILL: ${{ github.event.inputs.syndicate }}
         run: |
-          today=$(node scripts/blog-due.mjs --urls | paste -sd, -)
+          backfill="$BACKFILL"
+          if [ -n "$backfill" ]; then
+            echo "today=" >> "$GITHUB_OUTPUT"
+            echo "synd=$backfill" >> "$GITHUB_OUTPUT"
+            echo "Backfill only, syndicating: $backfill"
+            exit 0
+          fi
+          # Only posts due today that are not live yet: a later run of the same
+          # day finds them live and does nothing.
+          pending=""
+          for url in $(node scripts/blog-due.mjs --urls); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "$url")
+            if [ "$code" = "200" ]; then echo "already live: $url"; else pending="${pending:+$pending,}$url"; fi
+          done
           synd=$(node scripts/blog-due.mjs --offset -2 | paste -sd' ' -)
-          echo "today=$today" >> "$GITHUB_OUTPUT"
+          echo "today=$pending" >> "$GITHUB_OUTPUT"
           echo "synd=$synd" >> "$GITHUB_OUTPUT"
-          echo "Due today: ${today:-none}"
+          echo "Due today and not live yet: ${pending:-none}"
           echo "Due for syndication: ${synd:-none}"
 
       - name: Rebuild production
@@ -85,5 +114,10 @@ jobs:
         env:
           DEVTO_API_KEY: ${{ secrets.DEVTO_API_KEY }}
           SYND_SLUGS: ${{ steps.due.outputs.synd }}
-        # Word-splitting on purpose: one argument per slug.
-        run: node scripts/syndicate-blog.mjs $SYND_SLUGS
+        # Word-splitting on purpose: one argument per slug. The script is
+        # idempotent, so the later runs of the same day create nothing new.
+        run: |
+          if [ -z "$DEVTO_API_KEY" ]; then
+            echo "::warning::DEVTO_API_KEY is not set, so these posts were not cross-posted to dev.to: $SYND_SLUGS"
+          fi
+          node scripts/syndicate-blog.mjs $SYND_SLUGS

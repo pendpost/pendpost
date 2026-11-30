@@ -24,6 +24,7 @@ import { AlertTriangle, ImageOff, Maximize2 } from 'lucide-react';
 import { useT } from '../../lib/i18n.js';
 import { isImageMedia } from '../../lib/format.js';
 import { INNER_SURFACE, EYEBROW } from './tokens.js';
+import { RING_SAFE_SCROLL } from './recipes.js';
 import { MediaLightbox } from './MediaLightbox.jsx';
 import { Button } from './Button.jsx';
 
@@ -145,7 +146,7 @@ export function CarouselPreview({ items = [], aspect, ratio, mixed, onEdit }) {
               dialog edge and slides 19 and 20 could not be reached at all. Caught by a
               fresh-eyes pass on the screenshot, not by the browser gate, which asserted
               only that nothing scrolled SIDEWAYS - the wrong axis. */}
-          <ul className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
+          <ul className={`flex max-h-36 flex-wrap gap-1.5 overflow-y-auto ${RING_SAFE_SCROLL}`}>
             {list.map((item, n) => (
               <li key={`thumb-${item.path || item.file || 'slide'}-${n}`}>
                 <button

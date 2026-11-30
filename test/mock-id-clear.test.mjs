@@ -59,7 +59,7 @@ try {
     actor: 'agent:claude',
   });
   assert.ok(cp.ok, `createPost: ${JSON.stringify(cp)}`);
-  const ap = await approvePost({ campaign: 'mc', postId: 'p1', actor: 'owner' });
+  const ap = await approvePost({ late: 'now', campaign: 'mc', postId: 'p1', actor: 'owner' });
   assert.ok(ap.ok, `approvePost: ${JSON.stringify(ap)}`);
 
   // Poison the plan the way a stray mock run does: a fake yt id + a stale verify.

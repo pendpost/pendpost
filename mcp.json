@@ -2,7 +2,8 @@
   "mcpServers": {
     "pendpost": {
       "command": "npx",
-      "args": ["-y", "pendpost@2.14.0", "--stdio"]
+      "args": ["-y", "pendpost@2.15.0", "--stdio"],
+      "env": { "PENDPOST_ROOT": "/absolute/path/to/pendpost-workspace" }
     }
   }
 }

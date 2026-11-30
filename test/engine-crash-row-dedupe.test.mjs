@@ -49,7 +49,7 @@ try {
   assert.ok(cc.ok, `createCampaign: ${JSON.stringify(cc)}`);
   const cx = await createPost({ campaign: 'dd', post: { id: 'x1', type: 'text', platforms: ['x'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'a short build note' }, actor: 'agent:claude' });
   assert.ok(cx.ok, `createPost(x1): ${JSON.stringify(cx)}`);
-  const ax = await approvePost({ campaign: 'dd', postId: 'x1', actor: 'owner' });
+  const ax = await approvePost({ late: 'now', campaign: 'dd', postId: 'x1', actor: 'owner' });
   assert.ok(ax.ok, `approvePost(x1): ${JSON.stringify(ax)}`);
 
   for (let t = 1; t <= MAX_PUBLISH_ATTEMPTS; t++) await runDueExclusive('scheduler', { campaign: 'dd', postId: 'x1' });

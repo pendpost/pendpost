@@ -140,7 +140,10 @@ try {
   ok(inertDraft.ok && inertDraft.autoApproved !== true && getPost('reel-inert').approval === 'draft', 'with zero platforms selected the enabled policy approves NOTHING (legacy match-all is gone)');
 
   // owner enables it, scoped to instagram, lint-clean required.
-  const owned = setConfig({ ifRev: getConfig().rev, actor: 'owner', set: { posting: { autoApprove: { enabled: true, platforms: ['instagram'], requireLintClean: true } } } });
+  // The fixtures are dated in the past; under the default lateApproval 'ask' the policy would
+  // move them to the next free slot (P1, test/late-approval.test.mjs). These tests are about
+  // the loop firing a due post, so the owner sets late approvals to send now.
+  const owned = setConfig({ ifRev: getConfig().rev, actor: 'owner', set: { posting: { autoApprove: { enabled: true, platforms: ['instagram'], requireLintClean: true }, lateApproval: 'now' } } });
   ok(owned.ok && owned.posting.autoApprove.enabled === true, 'the owner can enable the auto-approve policy');
 
   // the autonomous loop: agent drafts -> policy auto-approves -> scheduler publishes, no human click.
@@ -168,7 +171,7 @@ try {
   ok(afterOff.autoApproved !== true && getPost('reel-off').approval === 'draft', 'with the policy disabled, drafts stay drafts (fail-closed default intact)');
 
   // the bedrock invariant still holds: the agent cannot directly approve its own draft.
-  const self = await approvePost({ campaign: CAMP, postId: 'reel-off', actor: 'agent:claude' });
+  const self = await approvePost({ late: 'now', campaign: CAMP, postId: 'reel-off', actor: 'agent:claude' });
   ok(self.code === 'invalid_input', 'the drafting agent still cannot approve its own post (no-self-approval intact)');
 
   // ============ layer 3: a queued Radar reply through the REAL create path (spec 34) ============
@@ -189,10 +192,10 @@ try {
   const hn = await queueRadarReply({ campaign: CAMP, signalUrl: 'https://news.ycombinator.com/item?id=1', source: 'hackernews', externalId: '1', text: 'hi', actor: 'agent:radar', confirm: true });
   ok(hn.code === 'invalid_input', 'queueRadarReply rejects hacker-news (surface-only, no reply write-API)');
   // no self-approval: the CREATOR (agent:radar) cannot approve its own queued reply.
-  const selfRadar = await approvePost({ campaign: CAMP, postId: q.postId, actor: 'agent:radar' });
+  const selfRadar = await approvePost({ late: 'now', campaign: CAMP, postId: q.postId, actor: 'agent:radar' });
   ok(selfRadar.code === 'invalid_input', 'agent:radar cannot approve its OWN queued reply (no-self-approval holds for Radar replies)');
   // a DISTINCT actor (owner) CAN approve it - and only then is it approved.
-  const dist = await approvePost({ campaign: CAMP, postId: q.postId, actor: 'owner' });
+  const dist = await approvePost({ late: 'now', campaign: CAMP, postId: q.postId, actor: 'owner' });
   ok(dist.ok && getPost(q.postId).approval === 'approved', 'a DISTINCT actor (owner) approves the queued reply - the only path to approval');
 
   console.log(`[auto-approve] OK - pure decision + owner-gate + autonomous loop + Radar-reply never-auto-approve/no-self-approve in mock mode (${pass} assertions).`);

@@ -86,7 +86,11 @@ describe('cloud issue in another project: the project switch is legible', () => 
         </ConfirmProvider>
       </QueryClientProvider>,
     );
-    await user.click(screen.getByRole('button', { name: 'Delivery and 24/7 status' }));
+    // The delivery status lives in the header's ONE "More" menu (Nov 2026 header diet): the
+    // delivery item sits right above the language and theme items, the menu's last two.
+    await user.click(screen.getAllByRole('button', { name: 'More' })[0]);
+    const items = await screen.findAllByRole('menuitem');
+    await user.click(items[items.length - 3]);
     await user.click(await screen.findByRole('button', { name: 'Open post' }));
     expect(spies.setActiveClient).toHaveBeenCalledWith('globex');
     expect((await screen.findAllByText('Switched to Globex')).length).toBeGreaterThan(0);

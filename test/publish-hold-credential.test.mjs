@@ -156,7 +156,7 @@ try {
   const seed = async (id, platforms) => {
     const r = await createPost({ campaign: 'cred', post: { id, type: 'text', platforms, scheduledAt: '2020-01-01T00:00:00Z', caption: 'a short honest note' }, actor: 'agent:claude' });
     assert.ok(r.ok, `createPost(${id}): ${JSON.stringify(r)}`);
-    const a = await approvePost({ campaign: 'cred', postId: id, actor: 'owner' });
+    const a = await approvePost({ late: 'now', campaign: 'cred', postId: id, actor: 'owner' });
     assert.ok(a.ok, `approvePost(${id}): ${JSON.stringify(a)}`);
   };
   await seed('x-cred', ['x']);

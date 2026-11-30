@@ -85,7 +85,7 @@ try {
 
   // ---- approve after revive still works and clears any rejected stamp ---------
   p = getPost('p1');
-  const appr = await approvePost({ campaign: CAMP, postId: 'p1', actor: 'owner' });
+  const appr = await approvePost({ late: 'now', campaign: CAMP, postId: 'p1', actor: 'owner' });
   ok(appr.ok && getPost('p1').approval === 'approved', 'the revived-then-reworked post can finally be approved');
   ok(rawPost('p1').approvedContentHash && !rawPost('p1').rejectedContentHash,
     'approve stamps approvedContentHash and leaves no rejectedContentHash');

@@ -56,7 +56,7 @@ try {
     actor: 'agent:claude',
   });
   assert.ok(cp.ok, `createPost: ${JSON.stringify(cp)}`);
-  const ap = await approvePost({ campaign: 'hold', postId: 'p1', actor: 'owner' });
+  const ap = await approvePost({ late: 'now', campaign: 'hold', postId: 'p1', actor: 'owner' });
   assert.ok(ap.ok, `approvePost: ${JSON.stringify(ap)}`);
 
   // ===== (a) three failing ticks spend the cap ==============================
@@ -105,7 +105,7 @@ try {
     actor: 'agent:claude',
   });
   assert.ok(cp2.ok, `createPost(holdx/x1): ${JSON.stringify(cp2)}`);
-  const ap2 = await approvePost({ campaign: 'holdx', postId: 'x1', actor: 'owner' });
+  const ap2 = await approvePost({ late: 'now', campaign: 'holdx', postId: 'x1', actor: 'owner' });
   assert.ok(ap2.ok, `approvePost(holdx/x1): ${JSON.stringify(ap2)}`);
   const xPlanAbs = path.join(WS, 'data', 'plans', 'holdx', 'post-plan.json');
   const xPlan = JSON.parse(fs.readFileSync(xPlanAbs, 'utf8'));
@@ -131,7 +131,7 @@ try {
     actor: 'agent:claude',
   });
   assert.ok(cp3.ok, `createPost(retry/r1): ${JSON.stringify(cp3)}`);
-  const ap3 = await approvePost({ campaign: 'retry', postId: 'r1', actor: 'owner' });
+  const ap3 = await approvePost({ late: 'now', campaign: 'retry', postId: 'r1', actor: 'owner' });
   assert.ok(ap3.ok, `approvePost(retry/r1): ${JSON.stringify(ap3)}`);
   process.env.PENDPOST_MOCK_FAIL = 'instagram:9004:Only photo or video can be accepted as media type.';
   for (let t = 1; t <= MAX_PUBLISH_ATTEMPTS; t++) await runDueExclusive('owner', { campaign: 'retry', postId: 'r1' });
@@ -258,7 +258,7 @@ try {
     actor: 'agent:claude',
   });
   assert.ok(cp4.ok, `createPost(transient/t1): ${JSON.stringify(cp4)}`);
-  const ap4 = await approvePost({ campaign: 'transient', postId: 't1', actor: 'owner' });
+  const ap4 = await approvePost({ late: 'now', campaign: 'transient', postId: 't1', actor: 'owner' });
   assert.ok(ap4.ok, `approvePost(transient/t1): ${JSON.stringify(ap4)}`);
   process.env.PENDPOST_MOCK_FAIL = 'instagram:engine_failure:rupload HTTP 400 ProcessingFailedError retriable false';
   for (let t = 1; t <= MAX_PUBLISH_ATTEMPTS + 1; t++) await runDueExclusive('owner', { campaign: 'transient', postId: 't1' });

@@ -82,7 +82,7 @@ const derived = (postId) => loadPlanStore().campaigns.find((c) => c.id === CAMP)
 try {
   await createCampaign({ id: CAMP, note: 'rollout', timezone: 'UTC', actor: 'owner' });
   await mkPost('good');
-  await approvePost({ campaign: CAMP, postId: 'good', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'good', actor: 'owner' });
   installFetch();
   await cloud.connectWorkspace({ baseUrl: 'https://cloud.test', workspaceId: 'ws_test' });
 
@@ -115,7 +115,7 @@ try {
 
   // --- (3) a refused result never mutates the plan -----------------------------
   await mkPost('ref');
-  await approvePost({ campaign: CAMP, postId: 'ref', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'ref', actor: 'owner' });
   const refBefore = readPost('ref');
   resultsPayload = [doneResult('good', 'IG_MINTED_1'), refusedResult('ref')];
   const r3 = await cloud.reconcileCloudResults();
@@ -125,7 +125,7 @@ try {
 
   // --- (4) reconcileAlwaysOnBrands patches across the always-on brand(s) --------
   await mkPost('br');
-  await approvePost({ campaign: CAMP, postId: 'br', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'br', actor: 'owner' });
   setBrandAlwaysOn(CLIENT, true); // make the active client a firing brand
   resultsPayload = [doneResult('good', 'IG_MINTED_1'), refusedResult('ref'), doneResult('br', 'IG_MINTED_BR'),
     failedResult('brf', 'Telegram said: chat not found'), { ...refusedResult('ref2'), refusedCode: 'account_mismatch' }];
@@ -147,7 +147,7 @@ try {
   //         mapping telegram->tgMessageId, the post would never post and the local backstop
   //         would double-fire it.
   await createPost({ campaign: CAMP, post: { id: 'tg', type: 'text', platforms: ['telegram'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'a cloud-fired telegram note' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: 'tg', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'tg', actor: 'owner' });
   ok(derived('tg') === 'overdue', 'precondition: the past-due telegram post derives as "overdue"');
   resultsPayload = [{
     jobId: `${CLIENT}:${CAMP}:tg:telegram`, clientId: CLIENT, campaign: CAMP, postId: 'tg', lane: 'telegram', state: 'done',
@@ -166,7 +166,7 @@ try {
   //         locally: it surfaces in the summary AND caches state.cloudFailures[camp:post]
   //         so pendpost_health names WHY the post is stuck (no more silent wait).
   await createPost({ campaign: CAMP, post: { id: 'fail', type: 'text', platforms: ['telegram'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'a cloud-fired note against a bad token' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: 'fail', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'fail', actor: 'owner' });
   ok(derived('fail') === 'overdue', 'precondition: the past-due telegram post derives as "overdue"');
   const failBefore = readPost('fail');
   const FAIL_MSG = 'telegram: unauthorized (invalid bot token)';
@@ -198,7 +198,7 @@ try {
   //         reply-capable source proves it; mastodon is local-fired, which makes this a test
   //         of the MECHANISM rather than of a live cloud route.
   await createPost({ campaign: CAMP, post: { id: 'xr', type: 'text', platforms: ['mastodon'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'a helpful reply', radarReplyTo: { url: 'https://mastodon.social/@u/999', source: 'mastodon', externalId: '999' } }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: 'xr', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'xr', actor: 'owner' });
   ok(!('radarReplyState' in readPost('xr')), 'precondition: the queued radar reply has no radarReplyState yet');
   resultsPayload = [{
     jobId: `${CLIENT}:${CAMP}:xr:mastodon`, clientId: CLIENT, campaign: CAMP, postId: 'xr', lane: 'mastodon', state: 'failed',
@@ -223,7 +223,7 @@ try {
   //         the cloud will never publish that job. The post itself stays open and due, so the
   //         LOCAL scheduler publishes it: a refusal never touches the plan.
   await createPost({ campaign: CAMP, post: { id: 'bp', type: 'text', platforms: ['x'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'still ours to publish' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: 'bp', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'bp', actor: 'owner' });
   const ackState = loadState();
   ackState.cloudAccepted = { ...(ackState.cloudAccepted || {}), [`${CAMP}:bp:x`]: { at: '2026-07-28T08:00:00.000Z' } };
   saveState();

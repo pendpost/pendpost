@@ -83,7 +83,7 @@ try {
   const CAMP = 'rollout';
   await createCampaign({ id: CAMP, note: 'rollout', timezone: 'UTC', actor: 'owner' });
   await createPost({ campaign: CAMP, post: { id: 'good', type: 'reel', platforms: ['instagram'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'clip' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: 'good', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'good', actor: 'owner' });
 
   // ---- (1) the local-firing safeguard ----------------------------------------
   // Post-incident contract: local stands down for a cloud lane only while the cloud

@@ -146,7 +146,7 @@ try {
     actor: 'agent:claude',
   });
   assert.ok(cp.ok, JSON.stringify(cp));
-  const ap = await approvePost({ campaign: 'cli', postId: 'p1', actor: 'owner' });
+  const ap = await approvePost({ late: 'now', campaign: 'cli', postId: 'p1', actor: 'owner' });
   assert.ok(ap.ok, JSON.stringify(ap));
   await runDueExclusive('owner', { campaign: 'cli', postId: 'p1' });
 

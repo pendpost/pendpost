@@ -2,6 +2,7 @@ import { Fragment, useState, useRef, useEffect } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import { BTN_GHOST, TAP_TARGET, MENU_ITEM, MENU_ITEM_HEIGHT, MENU_ITEM_TONES } from './recipes.js';
 import { Tip } from './Tooltip.jsx';
+import { useEscapeLayer } from './escapeLayer.js';
 
 // The ONE overflow (three-dots) menu for a card or row - the generic, items-driven shell
 // proven on the Radar feed (radar/RadarFeed.jsx RowMenu), lifted to ui/ so every post
@@ -13,7 +14,8 @@ import { Tip } from './Tooltip.jsx';
 // item renders disabled with its reason a hover away rather than vanishing silently.
 //
 // Accessibility: aria-haspopup/aria-expanded on the trigger, role=menu / role=menuitem on
-// the list, an aria-label on the icon-only trigger, closes on outside-click or Escape, and
+// the list, an aria-label on the icon-only trigger, closes on outside-click or Escape (one layer, so
+// a menu inside a dialog closes alone: escapeLayer.js), and
 // each item is a real >=44px-tall button (recipes.js MENU_ITEM, `min-h-11`) with its own
 // focus-visible ring. The 16px glyph trigger looks the same size it always
 // did and carries a 44x44 hit area (recipes.js TAP_TARGET), so the canon's tap-target floor is
@@ -38,11 +40,11 @@ export function RowMenu({ items = [], label = 'Weitere Aktionen', align = 'right
   useEffect(() => {
     if (!open) return undefined;
     const onDoc = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
-    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
     document.addEventListener('mousedown', onDoc);
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
+    return () => { document.removeEventListener('mousedown', onDoc); };
   }, [open]);
+  // Escape closes the menu only, never the dialog it sits in (ui/escapeLayer.js).
+  useEscapeLayer(() => setOpen(false), open);
   const visible = items.filter(Boolean);
   if (!visible.length) return null;
   // A card is often itself a click target (opens the detail); swallow the pointer so

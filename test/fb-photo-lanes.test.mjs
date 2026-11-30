@@ -138,7 +138,7 @@ try {
     assert.ok(created.ok, `createPost ${id}: ${JSON.stringify(created)}`);
     await runDueExclusive('owner', { campaign: 'fbv', postId: id });
     ok(!norm(id).ids.fbPostId, `${id}: a draft never publishes`);
-    const appr = await approvePost({ campaign: 'fbv', postId: id, actor: 'owner' });
+    const appr = await approvePost({ late: 'now', campaign: 'fbv', postId: id, actor: 'owner' });
     ok(appr.ok === true, `${id}: the owner approves it (the readiness gate passes: ${JSON.stringify(appr.problems || appr.message || '')})`);
     await runDueExclusive('owner', { campaign: 'fbv', postId: id });
     const p = norm(id);

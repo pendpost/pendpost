@@ -77,7 +77,10 @@ try {
   // ============ AU4: revoke-that-unwinds ============
   // Enable the policy for instagram, then create two in-scope drafts that DO auto-approve,
   // plus one linkedin draft that stays manual.
-  setConfig({ ifRev: getConfig().rev, actor: 'owner', set: { posting: { autoApprove: { enabled: true, platforms: ['instagram'], requireLintClean: true } } } });
+  // The fixtures are dated in the past; under the default lateApproval 'ask' the policy would
+  // move them to the next free slot (P1, test/late-approval.test.mjs). These tests are about
+  // the loop firing a due post, so the owner sets late approvals to send now.
+  setConfig({ ifRev: getConfig().rev, actor: 'owner', set: { posting: { autoApprove: { enabled: true, platforms: ['instagram'], requireLintClean: true }, lateApproval: 'now' } } });
   const a1 = await draftReel('a-ig-1', CLEAN, ['instagram']);
   const a2 = await draftReel('a-ig-2', CLEAN, ['instagram']);
   ok(a1.autoApproved === true && a2.autoApproved === true, 'two in-scope drafts auto-approve under the enabled policy');
@@ -85,7 +88,7 @@ try {
   ok(m1.autoApproved !== true && getPost('m-li-1').approval === 'draft', 'the out-of-scope draft stays a manual draft');
 
   // A manually owner-approved post must NEVER be swept (it is not a policy approval).
-  await approvePost({ campaign: CAMP, postId: 'm-li-1', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'm-li-1', actor: 'owner' });
   ok(getPost('m-li-1').approval === 'approved' && getPost('m-li-1').approvalBy === 'owner', 'the owner manually approves the linkedin post (approvalBy owner, not the policy)');
 
   // Publish ONE of the auto-approved posts so it is off the table for the sweep.

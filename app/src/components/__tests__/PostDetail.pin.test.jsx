@@ -168,7 +168,7 @@ describe('PostDetail Mastodon pin/unpin action (spec 31)', () => {
     renderDetail(publishedNotPinned);
     await openMenu(user);
     await user.click(screen.getByText('Pin to profile'));
-    await waitFor(() => expect(screen.getByText('mastodon instance unreachable')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('mastodon instance unreachable').closest('[data-error-details]')).not.toBeNull());
   });
 
   it('is accessible with the ⋯ menu open (axe clean)', async () => {

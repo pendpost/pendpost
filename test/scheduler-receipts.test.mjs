@@ -46,7 +46,7 @@ const getRawPost = (camp, id) => {
 async function approvedXPost(camp, id, caption = 'a calm little update') {
   const cp = await createPost({ campaign: camp, post: { id, type: 'text', platforms: ['x'], scheduledAt: '2020-01-01T00:00:00Z', caption }, actor: 'agent:claude' });
   assert.ok(cp.ok, `createPost(${camp}/${id}): ${JSON.stringify(cp)}`);
-  const ap = await approvePost({ campaign: camp, postId: id, actor: 'owner' });
+  const ap = await approvePost({ late: 'now', campaign: camp, postId: id, actor: 'owner' });
   assert.ok(ap.ok, `approvePost(${camp}/${id}): ${JSON.stringify(ap)}`);
 }
 
@@ -67,7 +67,7 @@ try {
   assert.ok(c2.ok, JSON.stringify(c2));
   const cpr = await createPost({ campaign: 'meta', post: { id: 'r1', type: 'reel', platforms: ['instagram', 'facebook'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'a quiet clip' }, actor: 'agent:claude' });
   assert.ok(cpr.ok, JSON.stringify(cpr));
-  await approvePost({ campaign: 'meta', postId: 'r1', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: 'meta', postId: 'r1', actor: 'owner' });
   await runDueExclusive('owner', { campaign: 'meta', postId: 'r1' });
   const f2 = getRawPost('meta', 'r1').post;
   ok(f2.attestation.instagram && f2.attestation.facebook && f2.receipt.instagram && f2.receipt.facebook, 'a meta reel carries four statements');
@@ -87,7 +87,7 @@ try {
   const fenRows = activity().slice(0, activity().length - fenBefore).filter((e) => e.postId === 'x1' && e.action === 'publish-refused' && e.errorCode === 'stale_content');
   ok(fenRows.length === 1, `a disk-edited post refuses with ONE stale_content row across two ticks (${fenRows.length})`);
   ok(!getRawPost('fen', 'x1').post.attestation && !getRawPost('fen', 'x1').post.xPostId, 'nothing signed, nothing fired on a fence refusal');
-  await approvePost({ campaign: 'fen', postId: 'x1', actor: 'owner' }); // re-approve clears it
+  await approvePost({ late: 'now', campaign: 'fen', postId: 'x1', actor: 'owner' }); // re-approve clears it
   await runDueExclusive('owner', { campaign: 'fen', postId: 'x1' });
   ok(Boolean(getRawPost('fen', 'x1').post.attestation?.x), 're-approving then ticking fires and signs');
 
@@ -113,7 +113,7 @@ try {
   assert.ok(c5.ok, JSON.stringify(c5));
   const cpp = await createPost({ campaign: 'part', post: { id: 'r1', type: 'reel', platforms: ['instagram', 'facebook'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'partial clip' }, actor: 'agent:claude' });
   assert.ok(cpp.ok, JSON.stringify(cpp));
-  await approvePost({ campaign: 'part', postId: 'r1', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: 'part', postId: 'r1', actor: 'owner' });
   await runDueExclusive('owner', { campaign: 'part', postId: 'r1' });
   const f5 = getRawPost('part', 'r1').post;
   ok(f5.receipt.facebook.payload.outcome.ok === true && f5.receipt.instagram.payload.outcome.ok === false, 'partial failure yields one ok:true and one ok:false receipt');
@@ -178,7 +178,7 @@ try {
     actor: 'agent:claude',
   });
   assert.ok(cp10.ok, JSON.stringify(cp10));
-  await approvePost({ campaign: 'altmirror', postId: 'x1', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: 'altmirror', postId: 'x1', actor: 'owner' });
   await runDueExclusive('owner', { campaign: 'altmirror', postId: 'x1' });
   const altRows = activity().filter((e) => e.campaign === 'altmirror' && e.postId === 'x1' && e.platform === 'x');
   const publishRow = altRows.find((e) => e.action === 'publish');

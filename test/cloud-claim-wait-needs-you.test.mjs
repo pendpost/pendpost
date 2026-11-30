@@ -84,7 +84,7 @@ try {
   ok(CLOUD_CLAIM_WAIT_NEEDS_YOU_MS === 2 * 60 * 60_000, 'the escalation threshold is 2 hours');
 
   await createPost({ campaign: CAMP, post: { id: 'p-wait', type: 'reel', platforms: ['instagram'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'a quiet clip' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: 'p-wait', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'p-wait', actor: 'owner' });
   const s0 = loadState();
   s0.cloudAccepted = { ...(s0.cloudAccepted || {}), [KEY]: { jobId: `${CLIENT}:${KEY}`, at: '2020-01-01T00:10:00.000Z' } };
   saveState();
@@ -120,7 +120,7 @@ try {
   const K2 = `${CAMP}:p-move:meta`;
   const derived2 = () => loadPlanStore().campaigns.find((c) => c.id === CAMP).posts.find((p) => p.id === 'p-move');
   await createPost({ campaign: CAMP, post: { id: 'p-move', type: 'reel', platforms: ['instagram'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'another quiet clip' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: 'p-move', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'p-move', actor: 'owner' });
   const s2 = loadState();
   s2.cloudAccepted = { ...(s2.cloudAccepted || {}), [K2]: { jobId: `${CLIENT}:${K2}`, at: '2020-01-01T00:10:00.000Z' } };
   saveState();

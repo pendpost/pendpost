@@ -83,7 +83,7 @@ try {
 
   // ---- (a) an IG feed image (never cloud-fired with carouselViaCloud off) fires at due time ----
   await createPost({ campaign: CAMP, post: { id: 'ig-img', type: 'image', platforms: ['instagram'], scheduledAt: aMinuteAgo(), path: 'data/media/a.jpg', imageUrl: 'https://cdn.example.test/a.jpg', caption: 'Werkbank' }, actor: 'agent:a' });
-  const appr = await approvePost({ campaign: CAMP, postId: 'ig-img', actor: 'owner' });
+  const appr = await approvePost({ late: 'now', campaign: CAMP, postId: 'ig-img', actor: 'owner' });
   assert.ok(appr.ok, `approve ig-img: ${JSON.stringify(appr)}`);
   planAbs = path.resolve(WS, loadPlanStore().campaigns.find((c) => c.id === CAMP).path);
   ok(cloud.cloudFiresPost(readPost('ig-img')) === false, 'precondition: the cloud cannot fire an IG feed image while the flag is off');
@@ -97,7 +97,7 @@ try {
 
   // ---- (a3) a Facebook-only album the cloud CAN fire takes the cloud path ----
   await createPost({ campaign: CAMP, post: carousel('fb-car'), actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: 'fb-car', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'fb-car', actor: 'owner' });
   ok(cloud.cloudFiresPost(readPost('fb-car')) === true, 'precondition: the cloud can fire a Facebook-only album');
   const t1b = await runDueExclusive('scheduler');
   ok(pushedJobIds.includes(`${CLIENT}:${CAMP}:fb-car:meta`), '(a3) the Facebook album is pushed to the cloud');
@@ -105,7 +105,7 @@ try {
 
   // ---- (b) an IG reel on the same brand still waits for the cloud ----
   await createPost({ campaign: CAMP, post: { id: 'ig-reel', type: 'reel', platforms: ['instagram'], scheduledAt: aMinuteAgo(), path: 'data/media/clip.mp4', caption: 'a quiet clip' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: 'ig-reel', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'ig-reel', actor: 'owner' });
   const t2 = await runDueExclusive('scheduler');
   ok(pushedJobIds.includes(`${CLIENT}:${CAMP}:ig-reel:meta`), '(b) the IG reel is pushed to the cloud');
   ok(!readPost('ig-reel').igMediaId && readPost('ig-reel').status !== 'posted', '(b) the IG reel is NOT fired locally inside the cloud window');
@@ -114,7 +114,7 @@ try {
 
   // ---- (c) an IG feed image the cloud HAS acknowledged stays the cloud's job ----
   await createPost({ campaign: CAMP, post: { id: 'ig-acked', type: 'image', platforms: ['instagram'], scheduledAt: aMinuteAgo(), path: 'data/media/b.jpg', imageUrl: 'https://cdn.example.test/b.jpg', caption: 'Zarge' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: 'ig-acked', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'ig-acked', actor: 'owner' });
   const st = loadState();
   st.cloudAccepted = { ...(st.cloudAccepted || {}), [`${CAMP}:ig-acked:meta`]: { at: new Date().toISOString(), jobId: `${CLIENT}:${CAMP}:ig-acked:meta` } };
   saveState();

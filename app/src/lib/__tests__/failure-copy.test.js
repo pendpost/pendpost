@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { makeT } from '../i18n.js';
-import { failureKey, failureStatus, humanizeFailure, humanizeCheck, humanizeConnect, humanizeAction, plainError } from '../failureCopy.js';
+import { failureKey, failureStatus, mediaUploadStage, humanizeFailure, humanizeCheck, humanizeConnect, humanizeAction, plainError } from '../failureCopy.js';
 
 // failureCopy turns a raw platform failure ("x: X POST /tweets: HTTP 403 - ...") into one
 // plain sentence that says what happened and why. The raw string must never be the text,
@@ -272,8 +272,64 @@ describe('failureCopy', () => {
     expect(bare.known).toBe(true);
   });
 
+  // 19.11.2026, d00-x-en: X refused the media UPLOAD (a retired upload protocol), and the
+  // Studio said "X rejected the post as invalid". An upload-stage refusal names the file.
+  describe('X media upload refusals', () => {
+    const UP_400 = 'X media upload failed at initialize for image 2 of 4: HTTP 400 - One or more parameters to your request was invalid.';
+    // The sentences the locale packs carry for these keys (stubbed so the mapping is
+    // tested on its own, whatever the bundled pack has).
+    const PACK = {
+      'failure.mediaUpload': '{lane} refused the upload of image {n} of {m}.',
+      'failure.mediaUploadImage': '{lane} refused the image upload.',
+      'failure.mediaUploadVideo': '{lane} refused the video upload.',
+    };
+    const withKeys = (key, vars) => (PACK[key] ? PACK[key].replace(/\{(\w+)\}/g, (w, k) => (k in (vars || {}) ? String(vars[k]) : w)) : en(key, vars));
+
+    it('reads the stage from the engine message, with or without the cloud lane prefix', () => {
+      expect(mediaUploadStage(UP_400)).toEqual({ step: 'initialize', kind: 'image', n: 2, m: 4, status: 400 });
+      expect(mediaUploadStage(`x: ${UP_400}`)).toEqual({ step: 'initialize', kind: 'image', n: 2, m: 4, status: 400 });
+      expect(mediaUploadStage('X media upload failed at append for video 1 of 1: HTTP 415 - Unsupported')).toMatchObject({ step: 'append', kind: 'video', status: 415 });
+      expect(mediaUploadStage('X POST /tweets: HTTP 400 - Invalid')).toBe(null);
+    });
+
+    it('a 400 at the upload names image n of m, never "rejected the post as invalid"', () => {
+      const f = { lane: 'x', code: 'media_upload_rejected', message: UP_400 };
+      expect(failureKey(f)).toBe('failure.mediaUpload');
+      const r = humanizeFailure(f, withKeys);
+      expect(r.text).toBe('X refused the upload of image 2 of 4.');
+      expect(r.known).toBe(true);
+      // X's own words stay available for copying.
+      expect(r.raw).toBe(UP_400);
+      expect(humanizeFailure(f, en).text).toBe('X refused the upload of image 2 of 4.');
+      expect(humanizeFailure(f, de).text).toBe('X hat den Upload von Bild 2 von 4 abgelehnt.');
+    });
+
+    it('a single image and a video get their own sentence', () => {
+      expect(humanizeFailure({ lane: 'x', code: 'media_upload_rejected', message: 'X media upload failed at finalize for image 1 of 1: HTTP 400 - bad' }, withKeys).text).toBe('X refused the image upload.');
+      expect(humanizeFailure({ lane: 'x', code: 'media_upload_rejected', message: 'X media upload failed at processing for video 1 of 1: HTTP 400 - media processing failed: InvalidMedia' }, withKeys).text).toBe('X refused the video upload.');
+      expect(failureKey({ message: 'X media upload failed at initialize for GIF 1 of 1: HTTP 422 - no' })).toBe('failure.mediaUploadImage');
+    });
+
+    it('credential, credits, size, rate-limit and outage statuses keep their own sentences', () => {
+      const at = (status) => `X media upload failed at append for image 1 of 4: HTTP ${status} - x`;
+      expect(failureKey({ lane: 'x', code: 'engine_failure', message: at(401) })).toBe('failure.expired');
+      expect(failureKey({ lane: 'x', code: 'credits', message: at(402) })).toBe('failure.credits');
+      expect(failureKey({ lane: 'x', code: 'engine_failure', message: at(403) })).toBe('failure.forbidden');
+      expect(failureKey({ lane: 'x', code: 'media_upload_rejected', message: at(413) })).toBe('failure.tooLarge');
+      expect(failureKey({ lane: 'x', code: 'engine_failure', message: at(429) })).toBe('failure.rateLimit');
+      expect(failureKey({ lane: 'x', code: 'engine_failure', message: at(503) })).toBe('failure.server');
+    });
+
+    it('a locale pack without the keys says the generic sentence, never a raw key id', () => {
+      const bare = (key, vars) => (key.startsWith('failure.mediaUpload') ? key : en(key, vars));
+      const r = humanizeFailure({ lane: 'x', code: 'media_upload_rejected', message: UP_400 }, bare);
+      expect(r.text).toBe(en('failure.generic', { lane: 'X' }));
+      expect(r.raw).toBe(UP_400);
+    });
+  });
+
   it('German copy carries no em/en dashes, spaced hyphens or ß', () => {
-    for (const key of ['connect.keyInvalid', 'connect.refused', 'failure.generic', 'failure.credits', 'failure.blocked', 'failure.apiDisabled', 'failure.scope', 'failure.notConfigured', 'failure.media', 'failure.targetGone', 'failure.xReply', 'failure.expired', 'failure.forbidden', 'failure.notFound', 'failure.tooLarge', 'failure.rateLimit', 'failure.server', 'failure.network', 'failure.rejected', 'failure.processing', 'failure.check.expired', 'failure.keyInvalid', 'failure.relaysDown', 'error.action', 'approve.lintBlocked', 'approve.lintBlockedAny', 'approvals.lint.advisoryLabel']) {
+    for (const key of ['connect.keyInvalid', 'connect.refused', 'failure.generic', 'failure.credits', 'failure.blocked', 'failure.apiDisabled', 'failure.scope', 'failure.notConfigured', 'failure.media', 'failure.targetGone', 'failure.xReply', 'failure.expired', 'failure.forbidden', 'failure.notFound', 'failure.tooLarge', 'failure.rateLimit', 'failure.server', 'failure.network', 'failure.rejected', 'failure.processing', 'failure.mediaUpload', 'failure.mediaUploadImage', 'failure.mediaUploadVideo', 'failure.check.expired', 'failure.keyInvalid', 'failure.relaysDown', 'error.action', 'approve.lintBlocked', 'approve.lintBlockedAny', 'approvals.lint.advisoryLabel']) {
       const s = de(key, { lane: 'X' });
       expect(s, key).not.toBe(key);
       expect(s, key).not.toMatch(/[–—ß]| - /);

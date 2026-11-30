@@ -24,6 +24,7 @@ import { runPublishDue } from '../lib/api.js';
 import { fmtFull, campaignBaseLabel, isDueNow, isYouTubeReleaseDue, publishRunOutcome, postDisplayState } from '../lib/format.js';
 import { useT } from '../lib/i18n.js';
 import { useConfirm } from './ui/confirm.jsx';
+import { MODAL_SCROLL } from './ui/recipes.js';
 import { Modal, CloseButton, CoverThumb, StatusPill, PlatformIcons, INNER_SURFACE } from './ui.jsx';
 import { Checkbox } from './ui/Checkbox.jsx';
 import ActionButton from './ui/ActionButton.jsx';
@@ -266,7 +267,7 @@ export default function PlannerRunNowDialog({ campaigns, clientName = '', onClos
               {t('planner.runDialog.selectedCount', { n: selCount })}
             </span>
           </div>
-          <ul role="list" className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
+          <ul role="list" className={`flex flex-col gap-2 ${MODAL_SCROLL}`}>
             {dueItems.map((post) => (
               <DueRow key={keyOf(post)} post={post} selected={selected.has(keyOf(post))} onToggle={toggleSelect} />
             ))}

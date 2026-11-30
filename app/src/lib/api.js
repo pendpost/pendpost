@@ -705,6 +705,13 @@ async function sendJson(method, path, body, { timeoutMs } = {}) {
       // A4 archive safety: the archive refusal (needs_confirm) carries the client's
       // fresh in-flight counts so the UI can re-ask with the server's numbers.
       if (data.inFlight) err.inFlight = data.inFlight;
+      // P1 late_choice: the slot that passed, how late, and the next free slot to offer.
+      if (typeof data.nextSlot === 'string') err.nextSlot = data.nextSlot;
+      if (typeof data.scheduledAt === 'string') err.scheduledAt = data.scheduledAt;
+      if (Number.isFinite(data.lateMinutes)) err.lateMinutes = data.lateMinutes;
+      // in_flight (a publish run already under way) says when to come back, so the post detail
+      // can count down instead of saying "try again" into the same busy run.
+      if (Number.isFinite(data.retryAfter)) err.retryAfter = data.retryAfter;
       throw err;
     }
     return data;
@@ -815,7 +822,8 @@ export const deletePost = (campaign, postId, force = false, clientId) => sendJso
 export const restorePost = (campaign, postId, clientId) => postJson(`/api/plans/${campaign}/posts/${postId}/restore`, { actor: ACTOR, clientId });
 // The thrown error is stamped action:'approve', so the alert can say "the approval failed"
 // for the codes that only mean that (failureCopy approveRefusal).
-export const approvePost = (campaign, postId, note, clientId) => postJson(`/api/plans/${campaign}/posts/${postId}/approve`, { actor: ACTOR, note, clientId })
+// `late` ('now' | 'next-slot') answers the late_choice refusal (P1, lib/late-approval.mjs).
+export const approvePost = (campaign, postId, note, clientId, late) => postJson(`/api/plans/${campaign}/posts/${postId}/approve`, { actor: ACTOR, note, clientId, ...(late ? { late } : {}) })
   .catch((err) => { if (err && typeof err === 'object') err.action = 'approve'; throw err; });
 export const rejectPost = (campaign, postId, note, clientId) => postJson(`/api/plans/${campaign}/posts/${postId}/reject`, { actor: ACTOR, note, clientId });
 export const unschedulePost = (campaign, postId, confirm = false, clientId) => postJson(`/api/plans/${campaign}/posts/${postId}/unschedule`, { confirm, actor: ACTOR, clientId });

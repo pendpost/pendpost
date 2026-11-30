@@ -154,7 +154,7 @@ describe('PostDetail "Edit published" action (spec 12)', () => {
     await openMenu(user);
     await user.click(screen.getByText('Edit published'));
     await user.click(screen.getByRole('button', { name: 'Push edit' }));
-    await waitFor(() => expect(screen.getByText('telegram edit failed: message not found')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('telegram edit failed: message not found').closest('[data-error-details]')).not.toBeNull());
   });
 
   it('is accessible with the confirm dialog open (axe clean)', async () => {

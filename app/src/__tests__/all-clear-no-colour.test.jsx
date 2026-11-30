@@ -50,6 +50,7 @@ describe('shared tone maps: an all-clear renders neutral', () => {
 const ALLOWED = {
   'components/ui/ActionButton.jsx': 'the approve ACTION button and the transient success flash after a click',
   'components/ui/Button.jsx': 'the success ACTION button variant',
+  'components/LateApproveChoice.jsx': 'the send-now APPROVE action of the late-approve choice (P1), the ActionButton approve green',
   'components/Insights.jsx': 'data direction (a metric went up), not a status',
   'components/Composer.jsx': 'per-upload "done" check right after the owner uploads (transient)',
   'components/Assets.jsx': 'per-upload "done" check right after the owner uploads (transient)',

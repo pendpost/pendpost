@@ -81,7 +81,7 @@ try {
   let p = getPost('p1');
   ok(p.altText === 'a scenic mountain trail at sunrise', 'altText persists through createPost');
 
-  const appr = await approvePost({ campaign: CAMP, postId: 'p1', actor: 'owner' });
+  const appr = await approvePost({ late: 'now', campaign: CAMP, postId: 'p1', actor: 'owner' });
   ok(appr.ok, 'owner approves the agent-created post');
   p = getPost('p1');
   ok(!p.editedSinceApproval, 'a freshly-approved post is NOT flagged edited-since-approval');

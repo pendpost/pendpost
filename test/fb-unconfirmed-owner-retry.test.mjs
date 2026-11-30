@@ -99,7 +99,7 @@ try {
   setBrandAlwaysOn(CLIENT, true);
   const mk = async (id, extra = {}) => {
     await createPost({ campaign: CAMP, post: { id, scheduledAt: '2020-01-01T00:00:00Z', caption: 'Neue Geige', type: 'carousel', platforms: ['facebook'], mediaItems: [{ path: 'data/media/a.jpg' }, { path: 'data/media/b.jpg' }], ...extra }, actor: 'agent:a' });
-    await approvePost({ campaign: CAMP, postId: id, actor: 'owner' });
+    await approvePost({ late: 'now', campaign: CAMP, postId: id, actor: 'owner' });
     planAbs = path.resolve(WS, loadPlanStore().campaigns.find((c) => c.id === CAMP).path);
   };
   const SLOT = '2020-01-01T00:00:00Z';

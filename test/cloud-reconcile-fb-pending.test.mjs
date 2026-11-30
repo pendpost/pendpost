@@ -75,7 +75,7 @@ try {
   setBrandAlwaysOn(CLIENT, true);
   const mk = async (post) => {
     await createPost({ campaign: CAMP, post: { scheduledAt: '2020-01-01T00:00:00Z', caption: 'Neue Geige', ...post }, actor: 'agent:a' });
-    await approvePost({ campaign: CAMP, postId: post.id, actor: 'owner' });
+    await approvePost({ late: 'now', campaign: CAMP, postId: post.id, actor: 'owner' });
   };
 
   // ---- (1) a pending check from the cloud: the marker lands locally, no retrigger ----

@@ -107,7 +107,7 @@ try {
     await mk('p8', { platforms: ['x'], caption: 'Overdue, under an agent fix.' });
     await mk('p9', { platforms: ['x'], caption: 'Overdue, the control.' });
     for (const id of ['p1', 'p2', 'p3', 'p4', 'p5', 'p7', 'p8', 'p9']) {
-      const a = await w.approvePost({ campaign: 'c1', postId: id, actor: 'owner', force: true });
+      const a = await w.approvePost({ late: 'now', campaign: 'c1', postId: id, actor: 'owner', force: true });
       assert.ok(a.ok, `approve ${id}: ${JSON.stringify(a)}`);
     }
   });
@@ -350,7 +350,7 @@ try {
   // hash and the schedule changes on the post. Before: "nothing" and an approved post. Now:
   // any difference is a change, and the post comes back for approval.
   const sneakyChild = async () => {
-    const a = await w.approvePost({ campaign: 'c1', postId: 'p7', actor: 'owner', force: true });
+    const a = await w.approvePost({ late: 'now', campaign: 'c1', postId: 'p7', actor: 'owner', force: true });
     assert.ok(a.ok, JSON.stringify(a));
     await mutatePlan(planAbs(), (plan) => { const p = plan.posts.find((x) => x.id === 'p7'); p.ttInteraction = undefined; p.dcThreadId = undefined; p.someUnlistedField = 'changed'; return p; });
     return { ok: true, detail: 'I changed nothing.' };
@@ -369,7 +369,7 @@ try {
   const moved = await asClient(() => w.updatePost({ campaign: 'c1', postId: 'p8', ifRev: postRev(raw('p8')), fields: { scheduledAt: new Date(Date.now() + 7_200_000).toISOString() }, actor: 'owner' }));
   ok(moved.ok, `the owner's reschedule-only edit lands (got ${JSON.stringify(moved).slice(0, 200)})`);
   ok(raw('p8').editedSinceApproval === true, 'and the post stays held for the owner after it');
-  const reapproved = await asClient(() => w.approvePost({ campaign: 'c1', postId: 'p8', actor: 'owner', force: true }));
+  const reapproved = await asClient(() => w.approvePost({ late: 'now', campaign: 'c1', postId: 'p8', actor: 'owner', force: true }));
   ok(reapproved.ok && raw('p8').editedSinceApproval === undefined && raw('p8').stickyEditReason === undefined,
     're-approval releases the hold and its reason');
 } catch (err) {

@@ -1,7 +1,7 @@
 {
   "name": "pendpost",
-  "version": "2.14.0",
-  "description": "pendpost is a free, open-source (MIT), local-first social media planner where an AI agent drafts and schedules posts across Instagram, Facebook, LinkedIn, YouTube, X, Telegram, Discord, Mastodon, and Nostr, plus long-form blogs on WordPress and Ghost, with Reddit, Pinterest, TikTok, and Google Business Profile in beta, all behind a human approval gate you control.",
+  "version": "2.15.0",
+  "description": "MCP server for AI-agent social media posting. Your agent drafts and schedules posts to Instagram, Facebook, LinkedIn, YouTube, X and more; nothing publishes until a human approves. MIT, local-first.",
   "type": "module",
   "license": "MIT",
   "author": "Nomadik GmbH",
@@ -37,7 +37,15 @@
     "facebook",
     "linkedin",
     "youtube",
-    "x"
+    "x",
+    "mcp-social",
+    "claude",
+    "ai-agent",
+    "human-in-the-loop",
+    "model-context-protocol",
+    "postiz-alternative",
+    "social-media-mcp",
+    "approval-workflow"
   ],
   "files": [
     "server.mjs",

@@ -78,7 +78,7 @@ try {
 
   // --- (1) cloud UNREACHABLE + overdue past grace -> the backstop fires locally -------
   await createPost({ campaign: CAMP, post: { id: 'p-down', type: 'reel', platforms: ['instagram'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'a quiet clip' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: 'p-down', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'p-down', actor: 'owner' });
   planAbs = path.resolve(WS, loadPlanStore().campaigns.find((c) => c.id === CAMP).path);
   cloudDown = true;
   const t1 = await runDueExclusive('scheduler');
@@ -92,7 +92,7 @@ try {
   // --- (2) a cloud-fired post (reconcile -> posted) is NEVER re-fired locally ---------
   cloudDown = false;
   await createPost({ campaign: CAMP, post: { id: 'p-cloud', type: 'reel', platforms: ['instagram'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'another quiet clip' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: 'p-cloud', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'p-cloud', actor: 'owner' });
   resultsPayload = [{
     jobId: `${CLIENT}:${CAMP}:p-cloud:meta`, clientId: CLIENT, campaign: CAMP, postId: 'p-cloud', lane: 'meta', state: 'done',
     firedAt: '2026-07-01T10:00:00.000Z', refusedCode: null, failureMessage: null,
@@ -106,7 +106,7 @@ try {
   // --- (3) freshly-acked overdue post: the cloud keeps its grace window ---------------
   resultsPayload = [];
   await createPost({ campaign: CAMP, post: { id: 'p-fresh', type: 'reel', platforms: ['instagram'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'a third quiet clip' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: 'p-fresh', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'p-fresh', actor: 'owner' });
   pushedJobIds.length = 0;
   const t3 = await runDueExclusive('scheduler');
   ok(pushedJobIds.includes(`${CLIENT}:${CAMP}:p-fresh:meta`), 'the overdue post was pushed to the cloud this tick');
@@ -122,7 +122,7 @@ try {
 
   // --- (4) a LOCAL-ONLY lane fires on the normal schedule under cloud management ------
   await createPost({ campaign: CAMP, post: { id: 'p-rd', type: 'text', platforms: ['reddit'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'a quiet reddit note' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: 'p-rd', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'p-rd', actor: 'owner' });
   const t4 = await runDueExclusive('scheduler');
   ok(t4.code === 'cloud_managed', 'the tick is cloud-managed');
   ok(t4.ran.some((r) => r.postId === 'p-rd' && r.lane === 'reddit'), 'the reddit (local-only) lane fired locally IMMEDIATELY - no grace, not stranded');
@@ -137,7 +137,7 @@ try {
   // the error string self-scopes the bypass to lanes local disk can always serve.
   resultsPayload = [];
   await createPost({ campaign: CAMP, post: { id: 'p-mediafault', type: 'reel', platforms: ['x'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'a clip the cloud cannot fetch' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: 'p-mediafault', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'p-mediafault', actor: 'owner' });
   // Tick A: push it so it earns a FRESH ack (anchor ~ now) - the plain grace holds it.
   await runDueExclusive('scheduler');
   ok(readPost('p-mediafault').status !== 'posted' && Boolean((loadState().cloudAccepted || {})[`${CAMP}:p-mediafault:x`]), 'the x post earned a fresh push-ack and is held in the cloud grace this tick (no local fire yet)');

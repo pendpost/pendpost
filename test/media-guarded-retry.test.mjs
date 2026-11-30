@@ -61,7 +61,7 @@ try {
   // The approve-time dead-URL gate (test/media-approve-gate.test.mjs) would refuse an
   // approve while the mirror is dead - this test is about the RETRY path, so approve live.
   live = true;
-  const ap = await approvePost({ campaign: 'camp', postId: 'p1', actor: 'owner' });
+  const ap = await approvePost({ late: 'now', campaign: 'camp', postId: 'p1', actor: 'owner' });
   assert.ok(ap.ok, `approvePost: ${JSON.stringify(ap)}`);
 
   const PAST = '2020-01-01T00:00:00Z';

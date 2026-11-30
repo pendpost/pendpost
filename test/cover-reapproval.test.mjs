@@ -54,7 +54,7 @@ try {
   });
 
   // ---- approve, then baseline: approved + due => eligible + buildable ----------
-  const appr = await approvePost({ campaign: CAMP, postId: 'p1', actor: 'owner' });
+  const appr = await approvePost({ late: 'now', campaign: CAMP, postId: 'p1', actor: 'owner' });
   ok(appr.ok, 'owner approves the agent-created post (not self-approval)');
   let p = getPost('p1');
   ok(p.approval === 'approved' && !p.editedSinceApproval, 'freshly-approved post is not flagged edited-since-approval');
@@ -76,7 +76,7 @@ try {
     'buildPublishJob throws edited_since_approval (second fence)');
 
   // ---- re-approval clears it, and it fires again ------------------------------
-  await approvePost({ campaign: CAMP, postId: 'p1', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'p1', actor: 'owner' });
   ok(!getPost('p1').editedSinceApproval, 're-approval clears the flag');
   ok(eligibleIds().includes('p1'), 'the re-approved post is eligible again');
 
@@ -89,7 +89,7 @@ try {
   ok(!p.cover, 'the cover is removed');
   ok(p.approval === 'approved' && p.editedSinceApproval === true, 'clearing an approved cover raises editedSinceApproval');
   ok(!eligibleIds().includes('p1'), 'the cover-cleared post is fenced until re-approval');
-  await approvePost({ campaign: CAMP, postId: 'p1', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'p1', actor: 'owner' });
   ok(eligibleIds().includes('p1'), 're-approval re-arms it after the clear');
 
   // ---- clearing a cover on an approved post that HAS none is a no-op ----------
@@ -98,7 +98,7 @@ try {
     post: { id: 'p3', type: 'reel', platforms: ['instagram'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'no-cover copy' },
     actor: 'agent:claude',
   });
-  await approvePost({ campaign: CAMP, postId: 'p3', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'p3', actor: 'owner' });
   const noop = await clearCover({ campaign: CAMP, postId: 'p3' });
   ok(noop.ok && !getPost('p3').editedSinceApproval, 'clearing a cover that was never set does NOT flag (nothing changed)');
 
@@ -112,7 +112,7 @@ try {
     post: { id: 'p4', type: 'reel', platforms: ['instagram'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: 'p4 approved copy' },
     actor: 'agent:claude',
   });
-  await approvePost({ campaign: CAMP, postId: 'p4', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'p4', actor: 'owner' });
   await setCover({ campaign: CAMP, postId: 'p4', coverUrl: 'https://example.com/p4-card.jpg' });
   ok(getPost('p4').editedSinceApproval === true, 'p4: set_cover on the approved post raises the flag');
   ok(rawPost('p4').stickyEditReason === 'cover', 'p4: the flag records WHY it was raised (stickyEditReason: cover)');
@@ -144,7 +144,7 @@ try {
   ok(!eligibleIds().includes('p4'), 'p4: fenced after set_cover + clear_cover');
 
   // Re-approval releases everything, and the hash gate works normally afterwards.
-  await approvePost({ campaign: CAMP, postId: 'p4', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: 'p4', actor: 'owner' });
   ok(!getPost('p4').editedSinceApproval && rawPost('p4').stickyEditReason === undefined,
     'p4: re-approval clears the flag AND its sticky reason');
   ok(eligibleIds().includes('p4'), 'p4: the re-approved post is eligible again');

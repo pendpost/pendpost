@@ -27,8 +27,12 @@
 // it. useTrayFold holds the choice per viewer (format.js getTrayCollapsed); with no choice yet
 // a phone starts folded, so the first post starts in the first half of the screen.
 // Every line keeps its action on the same line, right-aligned, on a phone too.
-// The title count is the header badge's count (format.js attentionSummary): every grouped
-// post plus every system row, worn in the SAME needs-you mark as the badge (format.js
+// Another project's causes do not mix into the list (P9, 19.11.2026): the project in view
+// leads, and every other project folds into ONE line, "pendpost · 2 posts", that opens its own
+// lines in place (lib/needsYou.js splitByProject). In All-projects mode every project is in view
+// and each line wears its project chip instead.
+// The title count is the header badge's count: every grouped post of the project in view plus
+// every system row, worn in the SAME needs-you mark as the badge (format.js
 // NEEDS_YOU_MARK: the halted rose stop + TriangleAlert). The groups and rows arrive as props
 // from App, which computes them once for both, so the badge and the tray can never disagree.
 import { useCallback, useState } from 'react';
@@ -40,7 +44,8 @@ import { setSchedulerRunning, deletePost } from '../lib/api.js';
 import { useT } from '../lib/i18n.js';
 import { laneLabel, humanizeAction } from '../lib/failureCopy.js';
 import { postDisplayTitle, NEEDS_YOU_MARK, getTrayCollapsed, setTrayCollapsed } from '../lib/format.js';
-import { needsYouCount } from '../lib/needsYou.js';
+import { needsYouCount, splitByProject } from '../lib/needsYou.js';
+import { problemCodeText } from '../lib/blockerText.js';
 import { useAgentFixes, doneFixes } from '../lib/agentFix.js';
 import { canApprovePost } from '../lib/postActions.js';
 import IssueFixButton from './IssueFixButton.jsx';
@@ -83,9 +88,9 @@ function causeLabel(group, t) {
 // One tray line: glyph, the words, then the action pushed right, on ONE line at every width
 // (the words take what is left and wrap or truncate inside their own column; the action never
 // drops under them).
-function Row({ glyph, children, action }) {
+function Row({ glyph, children, action, indent = false }) {
   return (
-    <li className="flex items-center gap-3 py-2">
+    <li className={`flex items-center gap-3 py-2 ${indent ? 'pl-7' : ''}`}>
       <span className="grid w-5 shrink-0 place-items-center">{glyph}</span>
       <div className="min-w-0 flex-1 text-sm">{children}</div>
       {action ? <div className="flex shrink-0 items-center">{action}</div> : null}
@@ -183,12 +188,13 @@ export function useTrayFold() {
 // The folded tray: one icon in the planner header, in the needs-you mark with the tray's
 // count, that opens the tray again. A rose dot (and "new" in its name) when a cause turned up
 // after the owner folded it. Nothing at all when nothing needs the owner.
-export function NeedsYouToggle({ groups = [], system = [], posts = [], allClients = false, seen = null, onOpen }) {
+export function NeedsYouToggle({ groups = [], system = [], posts = [], allClients = false, activeClientId = null, seen = null, onOpen }) {
   const t = useT();
   const fixed = useTrayFixed(posts, allClients);
   const keys = trayKeys(groups, system, fixed);
   if (!keys.length) return null;
-  const count = needsYouCount(groups, system);
+  // The project in view only: another project's causes wait on their own line in the tray.
+  const count = needsYouCount(splitByProject(groups, { activeClientId, allClients }).own, system);
   const fresh = Array.isArray(seen) && keys.some((k) => !seen.includes(k));
   const base = count ? t('tray.open', { count }) : t('tray.title');
   const label = fresh ? t('tray.openNew', { label: base }) : base;
@@ -220,8 +226,11 @@ export default function NeedsYouTray({
   const queryClient = useQueryClient();
   const [starting, setStarting] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  // Which other projects' lines are open (by client id), each folded by default.
+  const [openProjects, setOpenProjects] = useState(() => new Set());
   const fixed = useTrayFixed(posts, allClients);
-  const count = needsYouCount(groups, system);
+  const { own, others } = splitByProject(groups, { activeClientId, allClients });
+  const count = needsYouCount(own, system);
   if (!groups.length && !system.length && !fixed.length) return null;
 
   const startScheduler = async () => {
@@ -345,6 +354,40 @@ export default function NeedsYouTray({
             {t(`tray.system.${row.type}`)}
           </Row>
         );
+      case 'preflight': {
+        // P10: due soon and likely to fail: the post, the first reason in plain words (the
+        // engine's line only when the Studio has no sentence for it), and Open post.
+        const post = row.post || { campaign: row.campaign, id: row.postId };
+        const reason = problemCodeText(t, row.problem) || t('tray.preflight.generic');
+        return (
+          <Row
+            key={row.key}
+            glyph={<LaneGlyph lane={row.lane} fallback={ShieldAlert} />}
+            action={reviewButton(t('tray.system.open'), undefined, () => onOpenPost?.(post))}
+          >
+            <span className="block truncate" title={reason}>
+              <span className="font-medium">{postDisplayTitle(row.post, row.postId)}</span>
+              <span className="text-zinc-500 dark:text-zinc-400"> · {reason}</span>
+            </span>
+          </Row>
+        );
+      }
+      case 'atRisk': {
+        // P11: the lane's last publish failed; its upcoming posts may fail the same way. The
+        // one step is to look at the failed post (its own banner has the fix).
+        return (
+          <Row
+            key={row.key}
+            glyph={<LaneGlyph lane={row.lane} fallback={ShieldAlert} />}
+            action={row.postId ? reviewButton(t('atRisk.openFailed'), undefined, () => onOpenPost?.(row.post || { campaign: row.campaign, id: row.postId })) : null}
+          >
+            <span className="block truncate">
+              <span className="font-medium">{t('tray.atRisk', { lane: laneLabel(row.lane) })}</span>
+              {row.count ? <span className="text-zinc-500 dark:text-zinc-400"> · {t('tray.atRisk.count', { count: row.count })}</span> : null}
+            </span>
+          </Row>
+        );
+      }
       case 'post': {
         const post = row.post || { campaign: row.campaign, id: row.postId };
         return (
@@ -362,11 +405,13 @@ export default function NeedsYouTray({
     }
   };
 
-  const groupRow = (group) => {
+  // `nested`: the line sits under its project's line, which already names the project.
+  const groupRow = (group, nested = false) => {
     const short = SHORT_ON_PHONE.has(group.fix?.type);
     return (
       <Row
         key={groupKey(group)}
+        indent={nested}
         glyph={group.fix?.type === 'cloud' ? <CloudIcon size={15} className={SYSTEM_GLYPH} aria-hidden="true" /> : <LaneGlyph lane={group.lane} />}
         action={groupAction(group)}
       >
@@ -376,15 +421,54 @@ export default function NeedsYouTray({
           {short ? <span className="font-medium sm:hidden">{laneLabel(group.lane)}</span> : null}
           <span className={`font-medium ${short ? 'hidden sm:inline' : ''}`}>{causeLabel(group, t)}</span>
           <span className="text-zinc-500 dark:text-zinc-400"> · {countLabel(group.posts, t)}</span>
-          {projectChip(group.posts[0])}
+          {nested ? null : projectChip(group.posts[0])}
         </span>
       </Row>
     );
   };
 
+  // One line per other project: its avatar and name, how many of its posts need the owner,
+  // and a chevron that opens its own lines right under it.
+  const projectLines = (project) => {
+    const open = openProjects.has(project.clientId);
+    const projectPosts = project.groups.flatMap((g) => g.posts || []);
+    const toggle = () => setOpenProjects((prev) => {
+      const next = new Set(prev);
+      if (next.has(project.clientId)) next.delete(project.clientId); else next.add(project.clientId);
+      return next;
+    });
+    const label = t(open ? 'tray.project.hide' : 'tray.project.show', { name: project.clientName });
+    return [
+      <Row
+        key={`project:${project.clientId}`}
+        glyph={<ClientAvatar client={{ displayName: project.clientName, accent: project.accent, logo: null }} size={16} />}
+        action={(
+          <Tip label={label}>
+            <button
+              type="button"
+              aria-label={label}
+              aria-expanded={open}
+              data-tray-project={project.clientId}
+              onClick={toggle}
+              className={`${TAP_TARGET} grid h-7 w-7 place-items-center rounded-xl text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-white`}
+            >
+              {open ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}
+            </button>
+          </Tip>
+        )}
+      >
+        <span className="block truncate">
+          <span className="font-medium">{project.clientName}</span>
+          <span className="text-zinc-500 dark:text-zinc-400"> · {countLabel(projectPosts, t)}</span>
+        </span>
+      </Row>,
+      ...(open ? project.groups.map((g) => groupRow(g, true)) : []),
+    ];
+  };
+
   const lines = [
     ...system.map(systemRow).filter(Boolean),
-    ...groups.map(groupRow),
+    ...own.map((g) => groupRow(g)),
     fixed.length ? (
       <Row
         key="agent-done"
@@ -443,6 +527,7 @@ export default function NeedsYouTray({
             </button>
           </li>
         ) : null}
+        {others.flatMap(projectLines)}
       </ul>
     </section>
   );

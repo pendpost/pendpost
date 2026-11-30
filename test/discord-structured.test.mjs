@@ -244,7 +244,7 @@ try {
     ok(!(v.platforms?.discord?.problems || []).some((pr) => /thread/i.test(pr)), 'the thread warnings never surface as blocking problems');
 
     // Editing dcEvent after approval raises editedSinceApproval (content is hashed).
-    const appr = await approvePost({ campaign: CAMP, postId: 'w1', actor: 'owner' });
+    const appr = await approvePost({ late: 'now', campaign: CAMP, postId: 'w1', actor: 'owner' });
     ok(appr.ok, 'owner approves the agent-created post');
     const r = await updatePost({ campaign: CAMP, postId: 'w1', ifRev: getPost('w1').rev, fields: { dcEvent: { name: 'Launch', startTime: '2027-01-01T18:00:00Z', endTime: '2027-01-01T21:00:00Z', location: 'New venue' } }, actor: 'owner' });
     ok(r.ok, 'a COMPLETE dcEvent is updatable via updatePost');

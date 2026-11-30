@@ -52,12 +52,12 @@ try {
   await createCampaign({ id: 'nostr', note: 'nostr cloud gate', timezone: 'UTC', actor: 'owner' });
   // A short note + a poll: BOTH must cloud-fire (they push their nostr lane).
   await createPost({ campaign: 'nostr', post: { id: 'note1', type: 'text', platforms: ['nostr'], scheduledAt: '2020-01-01T00:00:00Z', nostrCaption: 'a short note' }, actor: 'agent:a' });
-  await approvePost({ campaign: 'nostr', postId: 'note1', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: 'nostr', postId: 'note1', actor: 'owner' });
   await createPost({ campaign: 'nostr', post: { id: 'poll1', type: 'poll', platforms: ['nostr'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'Best relay?', poll: { options: ['A', 'B'], durationMinutes: 1440 } }, actor: 'agent:a' });
-  await approvePost({ campaign: 'nostr', postId: 'poll1', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: 'nostr', postId: 'poll1', actor: 'owner' });
   // The long-form article: it owes the nostr cloud lane, but cloudFiresPost gates it out.
   await createPost({ campaign: 'nostr', post: { id: 'art1', type: 'nostr-longform', platforms: ['nostr'], scheduledAt: '2020-01-01T00:00:00Z', title: 'My article', body: '# Heading\n\nBody.' }, actor: 'agent:a' });
-  await approvePost({ campaign: 'nostr', postId: 'art1', actor: 'owner' });
+  await approvePost({ late: 'now', campaign: 'nostr', postId: 'art1', actor: 'owner' });
 
   await cloud.connectWorkspace({ baseUrl: 'https://cloud.test', workspaceId: 'ws_nostr_gate' });
   setCloudEnabled(true);

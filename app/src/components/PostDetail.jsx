@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, XCircle, Pencil, Trash2, ImagePlus, ImageOff, Camera, CalendarClock, CalendarPlus, PauseCircle, CheckCheck, Send, ExternalLink, FileImage, FileVideo, FileX2, ShieldCheck, ShieldAlert, ShieldX, Power, CornerUpLeft, MoreHorizontal, MessageSquare, ListPlus, ChevronLeft, ChevronRight, Cloud as CloudIcon, Zap, RefreshCw, Pin, PlugZap, ClipboardCopy, Wrench, Crop } from 'lucide-react';
-import { fmtFull, fmtTime, fmtRelative, approvalExpiresAt, fmtBytes, campaignBaseLabel, effectiveDelivery, unconnectedLanes, MANUAL_LANES, postStatusWord, handOffTarget, effectiveLaneText, mastodonThreadUrl, fieldsForPost, deriveThread, OVERRIDE_FIELD, PLATFORMS, TYPES, formatsForPlatform, typeOptionLabel, isImageMedia, visiblePlatforms, pollDurationKey, postNeedsMedia, publishRunOutcome, gridCropInfo, postDisplayTitle, failedDisplayKey, liveFailure, storyState } from '../lib/format.js';
+import { AlertTriangle, CheckCircle2, XCircle, Pencil, Trash2, ImagePlus, ImageOff, Camera, CalendarClock, CalendarPlus, PauseCircle, CheckCheck, Send, ExternalLink, FileImage, FileVideo, FileX2, ShieldCheck, ShieldAlert, ShieldX, Power, CornerUpLeft, MoreHorizontal, MessageSquare, ListPlus, ChevronLeft, ChevronRight, Cloud as CloudIcon, Zap, RefreshCw, Pin, PlugZap, ClipboardCopy, Wrench, Crop, FolderOpen, ChevronDown, Link2, Download } from 'lucide-react';
+import { fmtFull, fmtRelative, approvalExpiresAt, fmtBytes, campaignBaseLabel, effectiveDelivery, unconnectedLanes, MANUAL_LANES, postStatusWord, handOffTarget, effectiveLaneText, mastodonThreadUrl, fieldsForPost, deriveThread, OVERRIDE_FIELD, PLATFORMS, TYPES, formatsForPlatform, typeOptionLabel, isImageMedia, visiblePlatforms, pollDurationKey, postNeedsMedia, publishRunOutcome, gridCropInfo, postDisplayTitle, failedDisplayKey, liveFailure, storyState, setupIdOf, resolveLivePermalink, splitLinks } from '../lib/format.js';
 import {
   useAccounts, usePendpostHealth, usePlatformValidate, usePresubmitCheck, useValidateMedia, useActiveClient, useRedditFlairs, useInsights, useConfig, useAssets,
   approvePost, rejectPost, deletePost, unschedulePost, reschedulePost, markPosted, verifyPost,
@@ -15,10 +15,11 @@ import { Popover, PopoverTrigger, PopoverContent, PopoverClose } from './ui/Popo
 import ClientBand from './ClientBand.jsx';
 import { Tip } from './ui/Tooltip.jsx';
 import { IconBadge } from './ui/IconBadge.jsx';
+import { PinTip } from './ui/PinTip.jsx';
 import { ServedBadge } from './ui/ServedBadge.jsx';
 import BrandLintBadge from './ui/BrandLintBadge.jsx';
 import ActionButton, { DWELL_MS as ACTION_DWELL_MS } from './ui/ActionButton.jsx';
-import { TAP_TARGET, STATUS_INK } from './ui/recipes.js';
+import { TAP_TARGET, STATUS_INK, MODAL_SCROLL } from './ui/recipes.js';
 import { destinationFor, shortId } from './ui/DestinationStrip.jsx';
 import { usePostSetup } from '../lib/setupByClient.js';
 import { ReviewStatusChip } from './ReviewLink.jsx';
@@ -29,14 +30,22 @@ import PlaylistPanel from './PlaylistPanel.jsx';
 import ZapModal from './ZapModal.jsx';
 import { showToast } from './AppToast.jsx';
 import { patchPlanRemove } from '../lib/useReschedule.js';
-import { useT } from '../lib/i18n.js';
+import { useT, tCount } from '../lib/i18n.js';
 import { humanizeAction, humanizeFailure, plainError } from '../lib/failureCopy.js';
 import ActionError from './ui/ActionError.jsx';
 import { showApproveNotice } from '../lib/approveNotice.js';
+import { isLateChoice } from '../lib/lateChoice.js';
+import LateApproveChoice from './LateApproveChoice.jsx';
+import { AtRiskLine } from './AtRiskMark.jsx';
 import { canPublishNowPost, isHeldRetry } from '../lib/postActions.js';
 import { withMinBusy } from '../lib/useRecheck.js';
 import { postIssue } from '../lib/postIssue.js';
 import IssueCard from './IssueCard.jsx';
+import IssueFixButton from './IssueFixButton.jsx';
+import { CopyPromptButton, FailureDetails, RetryLine } from './FailureTools.jsx';
+import { Button } from './ui/Button.jsx';
+import { agentPrompt, failureAttempts, failedAttemptCount, failureClass, genericFailure, latestRetry, validatorFindings } from '../lib/failurePrompt.js';
+import { describeActionError, actionErrorPrompt } from '../lib/actionError.js';
 
 // The comment-capable platforms (spec 02, Pattern P6): the Comments thread panel is
 // offered only when a POSTED post reached at least one of these. Mirrors
@@ -101,6 +110,32 @@ function ChangeMediaField({ post, onChange }) {
 // them"), and the optional hint carries the override note (X/Mastodon/Nostr).
 // Read-only (a posted post) collapses to a plain paragraph. Long content wraps
 // (break-words) so a URL-heavy field never forces the dialog to scroll sideways.
+// P8: one link in a post text, as a compact chip: its domain and path, the full URL on hover or
+// a tap (PinTip). Never focusable on its own: the field around it is the keyboard stop, and a
+// keyboard user who lands there gets the raw text (the whole URL) to edit.
+function LinkChip({ url, label }) {
+  return (
+    <PinTip label={url}>
+      <button
+        type="button"
+        tabIndex={-1}
+        data-link-chip={url}
+        onClick={(e) => e.stopPropagation()}
+        className="mx-0.5 inline-flex max-w-full items-center gap-1 rounded-md bg-brand/10 px-1.5 py-px align-baseline text-[13px] font-semibold text-brand ring-1 ring-brand/20 transition hover:bg-brand/15 dark:bg-brand-light/10 dark:text-brand-light dark:ring-brand-light/25"
+      >
+        <Link2 size={11} className="shrink-0" aria-hidden="true" />
+        <span className="truncate">{label}</span>
+      </button>
+    </PinTip>
+  );
+}
+
+function withLinkChips(text) {
+  return splitLinks(text).map((part, i) => (part.type === 'link'
+    ? <LinkChip key={i} url={part.url} label={part.label} />
+    : part.value));
+}
+
 function ContentField({ label, platforms, showIcons, hint, kind, mono, value, onChange, editable, placeholder }) {
   // Size from content, not just newlines: a long single-paragraph caption wraps,
   // so estimate wrapped lines (~52 chars/row, matching the ~55-char left column)
@@ -110,6 +145,10 @@ function ContentField({ label, platforms, showIcons, hint, kind, mono, value, on
   const rows = kind === 'textarea'
     ? Math.min(mono ? 18 : 14, Math.max(3, text.split('\n').length + 1, Math.ceil(text.length / 52)))
     : undefined;
+  // P8: a text with links reads with chips until the owner clicks (or tabs) in; then the raw
+  // text is edited as ever, and leaving the field shows the chips again.
+  const [editing, setEditing] = useState(false);
+  const chips = kind === 'textarea' && !mono && splitLinks(text).some((p) => p.type === 'link');
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -119,14 +158,34 @@ function ContentField({ label, platforms, showIcons, hint, kind, mono, value, on
       </div>
       {editable ? (
         kind === 'textarea' ? (
-          <textarea
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            aria-label={label}
-            placeholder={placeholder}
-            rows={rows}
-            className={`w-full resize-y break-words leading-relaxed scrollbar-soft ${mono ? 'font-mono ' : ''}${FIELD_MULTILINE}`}
-          />
+          chips && !editing ? (
+            <div
+              role="textbox"
+              aria-multiline="true"
+              aria-label={label}
+              tabIndex={0}
+              data-link-chips=""
+              onFocus={(e) => { if (e.target === e.currentTarget) setEditing(true); }}
+              onClick={() => setEditing(true)}
+              className={`w-full cursor-text whitespace-pre-wrap break-words leading-relaxed ${FIELD_MULTILINE}`}
+              style={{ minHeight: `${rows * 1.625 + 1}rem` }}
+            >
+              {withLinkChips(text)}
+            </div>
+          ) : (
+            <textarea
+              value={value}
+              onChange={(e) => onChange(e.target.value)}
+              aria-label={label}
+              placeholder={placeholder}
+              rows={rows}
+              // Opened from the chip view: take the focus, caret at the end.
+              autoFocus={chips && editing}
+              onFocus={(e) => { if (chips) { const n = e.target.value.length; e.target.setSelectionRange(n, n); } }}
+              onBlur={() => setEditing(false)}
+              className={`w-full resize-y break-words leading-relaxed scrollbar-soft ${mono ? 'font-mono ' : ''}${FIELD_MULTILINE}`}
+            />
+          )
         ) : (
           <input
             value={value}
@@ -138,7 +197,7 @@ function ContentField({ label, platforms, showIcons, hint, kind, mono, value, on
         )
       ) : (
         <p className={`whitespace-pre-wrap break-words rounded-xl p-3 text-sm leading-relaxed ${INNER_SURFACE} ${value ? '' : 'text-zinc-600 dark:text-zinc-400'}`}>
-          {value || placeholder}
+          {value ? (kind === 'textarea' && !mono ? withLinkChips(value) : value) : placeholder}
         </p>
       )}
     </div>
@@ -519,6 +578,8 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   // The "Add to playlist" picker is opened from the ⋯ menu on a published YouTube
   // post (spec 15, Pattern P3+P4+P9) - no new screen.
   const [showPlaylist, setShowPlaylist] = useState(false);
+  // P7: the rare, empty fields wait behind one "More" control until asked for (per post).
+  const [moreFields, setMoreFields] = useState(false);
   // The "Send zap" modal is opened from the ⋯ menu on a published nostr note (spec 20,
   // the MONEY path) - a lightweight amount+comment dialog, no new screen.
   const [showZap, setShowZap] = useState(false);
@@ -533,6 +594,44 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   // with the other hooks, so it stays above the `if (!post) return null` early return - a
   // hook after a conditional return violates the rules of hooks.
   const [handedOff, setHandedOff] = useState(false);
+  // A run the owner cannot see yet: after a publish click that failed, timed out or met a run
+  // already in flight, the post is re-read every few seconds until a new attempt (or any write)
+  // lands, so the banner never keeps showing the previous failure as if nothing happened.
+  // (The plans query alone refetches every 30 s.)
+  const attemptsLen = Array.isArray(post?.attempts) ? post.attempts.length : 0;
+  const postMark = `${post?.rev ?? ''}|${attemptsLen}`;
+  const [settleUntil, setSettleUntil] = useState(0);
+  const settleBase = useRef(null);
+  const watchSettle = (sec = 90) => {
+    settleBase.current = postMark;
+    setSettleUntil(Date.now() + sec * 1000);
+  };
+  useEffect(() => {
+    if (!settleUntil) return undefined;
+    if (postMark !== settleBase.current) { setSettleUntil(0); return undefined; }
+    const id = setInterval(() => {
+      if (Date.now() > settleUntil) setSettleUntil(0);
+      queryClient.invalidateQueries({ queryKey: ['plans'] });
+    }, 4000);
+    return () => clearInterval(id);
+  }, [settleUntil, postMark, queryClient]);
+  // in_flight: a publish run is already under way. Count down from its retryAfter, hold the
+  // publish controls meanwhile, and end early once the run left a new attempt on this post.
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const inFlightUntil = error?.code === 'in_flight' ? error.until || 0 : 0;
+  useEffect(() => {
+    if (!inFlightUntil) return undefined;
+    const id = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [inFlightUntil]);
+  useEffect(() => {
+    if (!inFlightUntil) return;
+    if (nowTick >= inFlightUntil || (error?.mark && error.mark !== postMark)) {
+      setError(null);
+      queryClient.invalidateQueries({ queryKey: ['plans'] });
+    }
+  }, [nowTick, inFlightUntil, postMark, error, queryClient]);
+  const inFlightLeft = inFlightUntil ? Math.max(0, Math.ceil((inFlightUntil - nowTick) / 1000)) : 0;
   // Platform-aware content model (lib/format.js): the ordered editable text fields
   // this post's platforms actually use + the read-only extras. The SAME model the
   // Composer gates its fields on, so authoring and review never drift.
@@ -573,6 +672,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
     setPlatformsDraft(post?.platforms || []);
     setScheduleDraft(post?.scheduledAt || null);
     setFlairDraft({ id: post?.redditFlairId || '', text: post?.redditFlairText || '' });
+    setMoreFields(false);
     setMastodonPinBlocked(false);
     setMastodonPinAnnounce('');
     // PostDetail is never remounted between posts (goPrev/goNext swap the `post`
@@ -718,14 +818,29 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   // hands over its message, or null when it had none, which used to leave no alert at all)
   // and rethrows so the button still flashes. `say` is for a sentence written here.
   const say = (text) => setError({ text, raw: null });
-  const fail = (err) => {
-    if (err?.canceled !== true) setError(humanizeAction(err, t, { fallbackKey: 'error.action' }));
+  // describeActionError (lib/actionError.js): the reason in the sentence itself, never a bare
+  // "please try again". `action` names the click (publishNow, tryAgain, approve, ...) for the
+  // sentence and the agent prompt. A publish click that did not land watches the post settle.
+  const PUBLISH_ACTIONS = new Set(['publishNow', 'tryAgain']);
+  const fail = (err, action = null, label = null) => {
+    const d = describeActionError(err, t, { action, label });
+    if (!d) return;
+    if (d.code === 'in_flight') {
+      d.until = Date.now() + d.retryAfter * 1000;
+      d.mark = postMark;
+      setNowTick(Date.now());
+    }
+    setError(d);
+    if (d.code === 'in_flight' || d.code === 'timeout' || PUBLISH_ACTIONS.has(action)) watchSettle(d.retryAfter || 90);
   };
-  const guard = (fn) => async (...args) => {
+  const guard = (fn, action = null) => async (...args) => {
     try {
       return await fn(...args);
     } catch (err) {
-      fail(err);
+      fail(err, action);
+      // A run in flight is not this button's failure: the countdown on it is the state, so it
+      // snaps back to idle instead of flashing a generic "Error".
+      if (err?.code === 'in_flight') throw { canceled: true };
       throw err;
     }
   };
@@ -751,9 +866,24 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   // both close it (mirroring onDelete) - the refreshed list carries the outcome.
   // Leaving the modal open once showed a stale snapshot that still offered
   // "publish now" on a post the scheduler had already fired.
-  const onApprove = async () => {
+  // P1: a post whose slot has passed asks first (late_choice): the Approve button gives way
+  // to the inline choice (send now / next free slot); nothing is approved until one is picked.
+  const [lateAsk, setLateAsk] = useState(null);
+  useEffect(() => { setLateAsk(null); }, [post?.campaign, post?.id]);
+  const onApprove = async (late) => {
     setError(null);
-    showApproveNotice(await approvePost(post.campaign, post.id), t, { posts: [post] });
+    let res;
+    try {
+      res = await (late ? approvePost(post.campaign, post.id, undefined, undefined, late) : approvePost(post.campaign, post.id));
+    } catch (err) {
+      if (!late && isLateChoice(err)) {
+        setLateAsk({ nextSlot: err.nextSlot || null });
+        throw { canceled: true };
+      }
+      throw err;
+    }
+    setLateAsk(null);
+    showApproveNotice(res, t, { posts: [post] });
     refresh();
     onClose();
   };
@@ -1080,6 +1210,14 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   // Blocked or Waiting on you: the ONE judge (lib/postIssue.js) the planner row and the tray
   // read too. Non-null means the IssueCard leads the dialog with its one fix.
   const issue = postIssue(post, postSetup);
+  // The ONE next action for a failure the engine gave no recovery (lib/failurePrompt.js
+  // failureClass): retry, edit, reconnect, finish setup, post it by hand, or hand the case to
+  // the owner's agent. A failure WITH a recovery is the IssueCard's.
+  const failureCls = failure && !issue ? failureClass(failure, { validate: platformValidate, held: retryHeld }) : null;
+  // "Try again" leads only when a retry can plausibly land the post (a network or platform
+  // hiccup, an unconfirmed publish). A held post the platform refuses the same way every time
+  // keeps it in the ⋯ menu (for after the cause is fixed) and the banner leads with the fix.
+  const demoteRetry = retryHeld && failureCls !== null && failureCls !== 'retry';
   // The lanes whose (re)connect the IssueCard owns. Their "Set up" link leaves the
   // Before-publishing card and the Delivery row stops being a button, so the dialog offers
   // ONE connect control per lane (D8): the card's fix.
@@ -1195,11 +1333,11 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   // Shared runner for keyboard + ⋯-menu actions: one in-flight guard so a mashed
   // key can't double-fire, and the reject/delete cancel sentinel stays silent.
   const actingRef = { current: false }; // fresh each render is fine: guards one synchronous burst
-  const act = async (fn) => {
+  const act = async (fn, label = null) => {
     if (actingRef.current) return;
     actingRef.current = true;
     try { await fn(); }
-    catch (err) { fail(err); }
+    catch (err) { fail(err, null, label); }
     finally { actingRef.current = false; }
   };
 
@@ -1214,7 +1352,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   // one button, in the same place the eye already looks.
   const handOff = canApprove && offlineLanes.length > 0;
   const primary =
-    canPublishNow ? 'publishNow'
+    canPublishNow && !demoteRetry ? 'publishNow'
     : handOff ? 'handOff'
     : canApprove ? 'approve'
     : canVerify ? 'verify'
@@ -1278,13 +1416,41 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
     : isMixed
       ? owedForMark.map((lane) => ({ key: `mark-${lane}`, icon: CheckCheck, label: t('postDetail.action.markLaneIdle', { lane: PLATFORM_META[lane]?.label || lane }), run: () => onMarkPosted(lane) }))
       : [{ key: 'mark', icon: CheckCheck, label: t('postDetail.action.markIdle'), run: () => onMarkPosted() }];
+  // P12 (owner, 19.11.2026): beside "Mark as posted", what posting by hand needs: the post's
+  // text on the clipboard (the lane's EFFECTIVE text, the hand-off's own rule) and its media
+  // file(s) saved. "Mark as posted" then asks for the live link (onMarkPosted).
+  const handTexts = [...new Set((post.platforms || []).map((p) => effectiveLaneText(post, p)))];
+  const handText = (handTexts.length === 1 ? handTexts[0] : post.caption || '').trim();
+  const mediaFiles = (post.type === 'carousel' && Array.isArray(post.media?.items) ? post.media.items : [post.media])
+    .filter((m) => m?.url && m.exists !== false);
+  const onCopyText = async () => {
+    await navigator.clipboard.writeText(handText);
+    showToast({ kind: 'success', text: t('postDetail.handOff.copySuccess') });
+  };
+  const onDownloadMedia = () => {
+    for (const m of mediaFiles) {
+      const a = document.createElement('a');
+      a.href = m.url;
+      a.download = m.file ? String(m.file).split('/').pop() : '';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+  };
+  const handEntries = markEntries.length ? [
+    handText && { key: 'copyText', icon: ClipboardCopy, label: t('postDetail.action.copyText'), run: onCopyText },
+    mediaFiles.length && { key: 'downloadMedia', icon: Download, label: tCount(t, 'postDetail.action.downloadMedia', mediaFiles.length), run: onDownloadMedia },
+  ] : [];
   const menuItems = [
+    // A demoted "Try again" (see demoteRetry): still one click away once the cause is fixed.
+    demoteRetry && inFlightLeft === 0 && { key: 'tryAgain', icon: RefreshCw, label: t('postDetail.action.tryAgainIdle'), run: async () => { try { await onPublishNow(); } catch (err) { fail(err, 'tryAgain'); } } },
     // Reachable for a normal draft/scheduled post (editable) AND for a posted post
     // that reached at least one edit-capable lane (spec 12) - opens the
     // state-agnostic Composer either way.
     (editable || (post.derivedState === 'posted' && editableLanes.length)) && { key: 'edit', icon: Pencil, label: t('postDetail.action.openEditor'), run: () => onEdit(post) },
     canReject && { key: 'reject', icon: XCircle, label: t('approvals.action.reject'), danger: true, run: onReject },
     editable && post.executionMode === 'fully-scheduled' && { key: 'park', icon: PauseCircle, label: t('postDetail.action.parkIdle'), run: onPark },
+    ...handEntries,
     ...markEntries,
     canVerify && primary !== 'verify' && { key: 'verify', icon: ShieldCheck, label: t('postDetail.action.verifyIdle'), run: onVerify },
     // US-CMT-10: the Comments entry moved OUT of the overflow into a visible
@@ -1395,6 +1561,18 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
     ? contentFields
     : contentFields.filter((f) => String(drafts[f.key] ?? '').trim()))
     .filter((f) => !(plainLiText && liArticleOnlyKeys.has(f.key) && !String(drafts[f.key] ?? '').trim()));
+  // P7 (owner, 19.11.2026): "Replies to (X thread): Not set" and its kind took space on every
+  // post. The post's own words (caption, title, description, body) and the alt text of a media
+  // post always show (alt text is accessibility, never tucked away); every other field shows
+  // only when it holds something, and the empty ones wait behind ONE "More" control.
+  const CORE_FIELDS = new Set(['caption', 'title', 'description', 'body']);
+  const hasMediaFile = Boolean(post.media?.url || post.media?.exists || post.image);
+  const fieldHasValue = (f) => String(post[f.key] ?? '').trim() || String(drafts[f.key] ?? '').trim();
+  const alwaysShown = (f) => CORE_FIELDS.has(f.key) || (f.key === 'altText' && hasMediaFile);
+  const shownContentFields = editable && !moreFields
+    ? visibleContentFields.filter((f) => alwaysShown(f) || fieldHasValue(f))
+    : visibleContentFields;
+  const tuckedFields = visibleContentFields.length - shownContentFields.length;
 
   // The platform chips offer connected + enabled + not-skipped lanes plus any
   // lane the post already targets (a real target is never silently dropped) -
@@ -1422,6 +1600,45 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   // banner is neutral ink (red means act now). failedDisplayKey is the one judge, the same
   // one the status pill uses; a target_gone reply is never "retrying" (nothing will retry).
   const failureRetrying = failedDisplayKey(failure) === 'publish-retrying';
+  const failureLane = failure?.lane || post.platforms?.[0] || null;
+  const failureLaneName = PLATFORM_META[failureLane]?.label || failureLane || t('postDetail.failure.laneUnknown');
+  const failureRows = failure ? failureAttempts(post, failure.lane || null) : [];
+  const failureFailed = failure ? failedAttemptCount(post, failure.lane || null) : 0;
+  // The newest attempt, so a retry the owner just ran shows up as one ("Tried again at 21:01,
+  // failed with the same error (attempt 4)") instead of the banner still reading 12 hours ago.
+  const failureRetry = failure ? latestRetry(post, failure.lane || null) : null;
+  const failureAt = [failure?.at, failureRetry?.at].filter(Boolean).sort().pop() || null;
+  // The prompt is built on click, so it carries the newest validator answer.
+  const failurePrompt = (cls) => () => agentPrompt({
+    post,
+    failure,
+    cls,
+    findings: validatorFindings(platformValidate, failure?.lane || null),
+    attempts: failureRows,
+    failedCount: failureFailed,
+    clientName: activeClient?.displayName || null,
+    laneName: failureLaneName,
+  });
+  // A generic answer (a bare 400, a 403) is shown as the platform's own words, which name the
+  // stage that failed ("X media upload: HTTP 400 ..."), never a paraphrase that guesses a cause.
+  const rawWhy = failureCls === 'unknown' && Boolean(failureCopy?.raw) && genericFailure(failure);
+  const failureWhy = rawWhy ? failureCopy.raw : failureCopy?.known ? failureCopy.text : null;
+  const failureLine = {
+    retrying: 'postDetail.failure.retrying',
+    retry: 'postDetail.failure.heldRetry',
+    stopped: 'postDetail.failure.stopped',
+    content: 'postDetail.failure.content',
+    reconnect: 'postDetail.failure.reconnect',
+    setup: 'postDetail.failure.setup',
+    unknown: 'postDetail.failure.unknown',
+  }[failureCls];
+  // The synthesized issue an IssueFixButton runs for the edit and reconnect classes (the same
+  // flows the IssueCard runs: the agent fix job, the editor, the in-place or Setup reconnect).
+  const classIssue = (type) => {
+    const lane = type === 'reconnect' ? setupIdOf(failureLane) : failureLane;
+    const agent = type === 'edit' && validatorFindings(platformValidate).some((v) => v.fix === 'edit');
+    return { kind: 'needs-you', lane, lanes: [failureLane], clientId: post.clientId ?? null, cause: `${type}:${lane}`, code: failure?.code ?? null, fix: { type, lane, agent } };
+  };
   const bodyLeft = (
     <>
       {/* WHY IT DID NOT PUBLISH, above everything. The reason has always existed - the
@@ -1445,6 +1662,8 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
           onHandOff={guard(() => onHandOff([failure?.lane].filter(Boolean)))}
           onMarkPosted={guard(() => onMarkPosted(isMixed && failure?.lane ? failure.lane : undefined))}
           handedOff={handedOff}
+          validate={platformValidate}
+          clientName={activeClient?.displayName || null}
         />
       ) : failure ? (
         /* A failure that asks nothing of the owner yet: pendpost is still retrying, the held
@@ -1459,28 +1678,47 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
               ? <RefreshCw size={13} aria-hidden="true" className="mt-px shrink-0" />
               : <ShieldX size={13} aria-hidden="true" className="mt-px shrink-0" />}
             {t('postDetail.failure.title', { lane: PLATFORM_META[failure.lane]?.label || failure.lane || t('postDetail.failure.laneUnknown') })}
-            {failure.at ? (
-              <span className="mt-px shrink-0 font-normal opacity-70">{fmtRelative(failure.at)}</span>
+            {failureAt ? (
+              <span className="mt-px shrink-0 font-normal opacity-70">{fmtRelative(failureAt)}</span>
             ) : null}
           </p>
-          {failureCopy?.known ? (
-            <p className="text-[11px] text-zinc-600 dark:text-zinc-300" title={failureCopy.raw || undefined}>{failureCopy.text}</p>
-          ) : null}
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="min-w-0 flex-1 text-[11px] text-zinc-600 dark:text-zinc-300">
-              {retryHeld ? t('postDetail.failure.heldRetry')
-                : failure.terminal ? t('postDetail.failure.stopped')
-                : t('postDetail.failure.retrying')}
+          {failureWhy ? (
+            <p
+              data-failure-why=""
+              className="select-text break-words text-[11px] text-zinc-600 dark:text-zinc-300"
+              title={rawWhy ? undefined : failureCopy?.raw || undefined}
+            >
+              {failureWhy}
             </p>
-            {failure.terminal && !retryHeld ? (
+          ) : null}
+          <RetryLine retry={failureRetry} />
+          <div className="flex flex-wrap items-center gap-2">
+            {/* A 14rem basis: on a phone the action wraps under the sentence instead of
+                squeezing it into a one-word column. */}
+            <p className="min-w-0 flex-[1_1_14rem] text-[11px] text-zinc-600 dark:text-zinc-300">
+              {failureLine ? t(failureLine, { lane: failureLaneName }) : null}
+            </p>
+            {/* The ONE recommended next action for the class (lib/failurePrompt.js). */}
+            {failureCls === 'stopped' ? (
               <ActionButton
                 variant="subtle"
                 icon={CheckCheck}
                 labels={{ idle: (isMixed && failure.lane) ? t('postDetail.action.markLaneIdle', { lane: PLATFORM_META[failure.lane]?.label || failure.lane }) : t('postDetail.action.markIdle'), loading: t('postDetail.action.markLoading'), success: t('postDetail.action.markSuccess'), error: t('postDetail.error.generic') }}
                 onAction={guard(() => onMarkPosted((isMixed && failure.lane) ? failure.lane : undefined))}
               />
+            ) : failureCls === 'content' || failureCls === 'reconnect' ? (
+              <IssueFixButton issue={classIssue(failureCls === 'content' ? 'edit' : 'reconnect')} post={post} onNavigate={onNavigate} onEdit={editable ? onEdit : undefined} size="sm" />
+            ) : failureCls === 'setup' && typeof onNavigate === 'function' ? (
+              <Button size="sm" variant="subtle" className={TAP_TARGET} onClick={() => onNavigate('setup', setupIdOf(failureLane))}>
+                <Wrench size={13} aria-hidden="true" />
+                {t('postDetail.failure.openSetup')}
+              </Button>
             ) : null}
+            {/* Copy prompt for your agent: the recommended action itself when the platform's
+                answer does not say what to change, a glyph beside the action otherwise. */}
+            <CopyPromptButton prompt={failurePrompt(failureCls)} labeled={failureCls === 'unknown'} />
           </div>
+          <FailureDetails failure={rawWhy ? { ...failure, message: null } : failure} attempts={failureRows} failedCount={failureFailed} />
         </div>
       ) : null}
       {/* WHERE THIS POST GOES, first. The one post type whose whole meaning lives
@@ -1619,7 +1857,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
           a lane that has none. Each is inline-editable with the shared dirty->Save. */}
       {visibleContentFields.length ? (
         <section className="space-y-4">
-          {visibleContentFields.map((f) => {
+          {shownContentFields.map((f) => {
             const val = drafts[f.key] ?? '';
             const isOverride = OVERRIDE_KEYS.has(f.key);
             return (
@@ -1638,6 +1876,18 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
               />
             );
           })}
+          {tuckedFields ? (
+            <button
+              type="button"
+              data-more-fields={tuckedFields}
+              aria-expanded={false}
+              onClick={() => setMoreFields(true)}
+              className={`${TAP_TARGET} -my-1 inline-flex items-center gap-1 rounded-lg px-1 py-1 text-xs font-semibold text-zinc-600 transition hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-300 dark:hover:text-white`}
+            >
+              <ChevronDown size={13} aria-hidden="true" />
+              {tCount(t, 'postDetail.moreFields', tuckedFields)}
+            </button>
+          ) : null}
         </section>
       ) : null}
 
@@ -1687,6 +1937,8 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
 
 
       <Section title={t('postDetail.section.delivery')}>
+        {/* P11: a lane this post publishes on failed its last publish. */}
+        <AtRiskLine post={post} posts={posts} onOpenPost={onOpenPost} />
         {/* US-PRE-10: the summary line covers only the still-CONNECTED pending
             lanes (their delivery mechanism). A disconnected lane speaks for itself
             in its own row below - blocked label + the one recovering action -
@@ -2045,6 +2297,8 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   // shape; a pure-text post has nothing to preview, so its body goes single-column
   // full-width instead of reserving ~38% for an empty tile.
   const hasPreview = !isText || textHasCard;
+  // P3: the live post per lane, where one is provable.
+  const liveLinks = Object.fromEntries((post.platforms || []).map((p) => [p, resolveLivePermalink(post, p)]).filter(([, href]) => href));
 
   return (
     <>
@@ -2070,32 +2324,53 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                   section 4.6); the awaiting chip carries the honest state. */}
               {reviewClamp ? null : <PostStatusPill post={post} setup={postSetup} />}
               <ReviewStatusChip post={post} />
+              {/* P3: a lane the post is live on is a link to the live post (its glyph plus the
+                  external-link mark, "View on X" on hover); a lane still waiting is its plain
+                  glyph. resolveLivePermalink only answers with a provable link, never a guess. */}
               <span className="flex items-center gap-1">
                 {post.platforms.map((p) => {
                   const meta = PLATFORM_META[p];
-                  return meta ? <meta.Icon key={p} size={14} className={meta.color} aria-hidden="true" /> : null;
+                  if (!meta) return null;
+                  const href = liveLinks[p];
+                  if (!href) return <meta.Icon key={p} size={14} className={meta.color} aria-hidden="true" />;
+                  const label = t('published.viewOn', { platform: meta.label });
+                  return (
+                    <Tip key={p} label={label}>
+                      <a
+                        href={href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={label}
+                        data-live-link={p}
+                        className={`${TAP_TARGET} inline-flex items-center gap-0.5 rounded-lg px-1 py-0.5 ring-1 ring-zinc-900/10 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:ring-white/10 dark:hover:bg-zinc-700/60`}
+                      >
+                        <meta.Icon size={13} className={meta.color} aria-hidden="true" />
+                        <ExternalLink size={11} className="text-zinc-500 dark:text-zinc-400" aria-hidden="true" />
+                      </a>
+                    </Tip>
+                  );
                 })}
               </span>
-              {/* Once a post is live the ACTUAL publish time is the fact that
-                  matters; the scheduled time is history. One line, never both. */}
-              <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                {post.postedAt
-                  ? t('postDetail.postedAt', { ts: fmtFull(post.postedAt) })
-                  : post.scheduledAt ? `${fmtRelative(post.scheduledAt)} · ${fmtTime(post.scheduledAt)}` : t('approvals.card.noSchedule')}
-              </span>
-              {/* No type here: the Format select a few lines down is the editable,
-                  authoritative one, so repeating it in the header was pure duplication.
-                  The approval rows DO carry it (there is no select to read there). */}
-              {/* The post's human name (title, else its first caption line), never the raw
-                  slug: "launch · x-refused" read like infrastructure. The raw campaign / post
-                  ids stay on the tooltip for the operator who needs them. */}
-              <span className="min-w-0 max-w-full truncate text-[11px] text-zinc-500 dark:text-zinc-400" title={`${post.campaign} / ${post.id}`}>
-                {t('approvals.card.campaignMeta', { campaign: campaignBaseLabel(post.campaign), id: postDisplayTitle(post) })}
-              </span>
+              {/* P5: ONE timestamp. Live: when it went out. Editable: none here, the Schedule
+                  field below already says when (the banner says when a failure happened). A
+                  read-only post that never went out: its slot. */}
+              {post.postedAt ? (
+                <span className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('postDetail.postedAt', { ts: fmtFull(post.postedAt) })}</span>
+              ) : !editable ? (
+                <span className="text-[11px] text-zinc-500 dark:text-zinc-400">{post.scheduledAt ? fmtFull(post.scheduledAt) : t('approvals.card.noSchedule')}</span>
+              ) : null}
+              {/* P5: the campaign as a chip; the post's own text is right below, so it is not
+                  echoed here. The raw campaign / post ids stay on the tooltip. */}
+              <Tip label={t('postDetail.campaignChip', { ids: `${post.campaign} / ${post.id}` })}>
+                <span data-campaign-chip="" className="inline-flex min-w-0 max-w-[12rem] items-center gap-1 rounded-full bg-zinc-500/10 px-2 py-0.5 text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
+                  <FolderOpen size={11} className="shrink-0" aria-hidden="true" />
+                  <span className="truncate">{campaignBaseLabel(post.campaign)}</span>
+                </span>
+              </Tip>
               {/* Advisory brand-lint badge (read-only): silent unless a target
                   platform would trip an error; never alters approve/reject. */}
               <BrandLintBadge caption={post.caption} platforms={post.platforms} />
-              {post.publishedVia === 'manual' && post.externalUrl ? (
+              {post.publishedVia === 'manual' && post.externalUrl && !Object.keys(liveLinks).length ? (
                 <a href={post.externalUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 rounded text-[11px] text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light">
                   <ExternalLink size={11} aria-hidden="true" /> {t('postDetail.viewLink')}
                 </a>
@@ -2141,7 +2416,8 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                 {t('postDetail.postedExternally')}
                 {/* A hand-published post without a recorded permalink can get one
                     after the fact - without this, the detail stays linkless forever. */}
-                {!post.externalUrl ? (
+                {/* P3: a lane already linked to its live post needs no "add the link". */}
+                {!post.externalUrl && !Object.keys(liveLinks).length ? (
                   <button
                     type="button"
                     onClick={onAddExternalUrl}
@@ -2188,7 +2464,21 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
         </p>
       ) : null}
 
-      <ActionError error={error} boxed onEdit={editable ? () => onEdit(post) : null} onNavigate={onNavigate} />
+      {/* Every action failure names its reason (lib/actionError.js) and carries the same
+          Copy prompt for your agent as the failure banner; a run in flight counts down. */}
+      <ActionError
+        error={error && error.code === 'in_flight' ? { ...error, text: t('postDetail.error.inFlight', { s: inFlightLeft }) } : error}
+        boxed
+        details
+        onEdit={editable ? () => onEdit(post) : null}
+        onNavigate={onNavigate}
+        trailing={error ? (
+          <CopyPromptButton
+            prompt={() => actionErrorPrompt({ post, error, actionName: error.action || null, clientName: activeClient?.displayName || null })}
+            className="ml-auto"
+          />
+        ) : null}
+      />
       {/* Mastodon pin toggle (spec 31): a non-visual confirmation for screen-reader
           users, mirroring the verify announce region above (post.verify.at). */}
       {mastodonPinAnnounce ? (
@@ -2199,14 +2489,15 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
           collapses). A post WITH a preview uses the two-column 62/38 golden grid at
           lg - caption + platforms left, the preview (media / link-card / article-
           card) sticky on the right, stacking below lg. A pure-text post has no
-          preview, so it drops to a single full-width column. px-1/-mx-1 keeps 4px of
-          slack inside the clip box so the 2px focus ring on the fields renders fully
-          instead of being cut by overflow-x-hidden. */}
-      <div className="-mx-1 min-h-0 flex-1 overflow-y-auto overflow-x-hidden scrollbar-soft px-1">
+          preview, so it drops to a single full-width column. MODAL_SCROLL (p-1/-m-1 on
+          ALL four sides) keeps 4px of slack inside the clip box so the failure
+          banner's 1px top edge and the 2px focus rings render fully instead of being
+          cut by the scroller (overflow-x-hidden used to leave top/bottom unpadded). */}
+      <div className={MODAL_SCROLL}>
         {hasPreview ? (
           <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(0,1.62fr)_minmax(0,1fr)] lg:gap-6">
             <div className="min-w-0 space-y-5">{bodyLeft}</div>
-            <div className="min-w-0 space-y-4 lg:sticky lg:top-0 lg:self-start">{mediaBlock}</div>
+            <div className="min-w-0 space-y-4 lg:sticky lg:top-1 lg:self-start">{mediaBlock}</div>
           </div>
         ) : (
           <div className="min-w-0 space-y-5">{bodyLeft}</div>
@@ -2233,7 +2524,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                     <PopoverClose asChild key={it.key}>
                       <button
                         type="button"
-                        onClick={() => act(it.run)}
+                        onClick={() => act(it.run, it.label)}
                         className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-bold transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60 ${it.danger ? 'text-red-600 dark:text-red-300' : 'text-zinc-700 dark:text-zinc-200'}`}
                       >
                         <it.icon size={14} aria-hidden="true" />
@@ -2247,7 +2538,13 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
           ) : null}
 
           {/* Approval-flow CTAs keep precedence as the state primary ... */}
-          {primary === 'approve' ? (
+          {primary === 'approve' && lateAsk ? (
+            <LateApproveChoice
+              nextSlot={lateAsk.nextSlot}
+              onCancel={() => setLateAsk(null)}
+              onChoose={async (choice) => { try { await guard(onApprove, 'approve')(choice); } catch { /* the alert is set by guard */ } }}
+            />
+          ) : primary === 'approve' ? (
             <ActionButton
               variant="success"
               size="md"
@@ -2257,7 +2554,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                 // for sign-off; the write is unchanged (onApprove -> approvePost).
                 ? { idle: t('review.action.sendForSignoff'), loading: t('review.action.sending'), success: t('review.action.sent'), error: t('approvals.action.error') }
                 : { idle: t('approvals.action.approve'), loading: t('approvals.action.approving'), success: t('approvals.action.approved'), error: t('approvals.action.error') }}
-              onAction={guard(onApprove)}
+              onAction={guard(() => onApprove(), 'approve')}
               disabled={Boolean(error?.blocking)}
               quietError
             />
@@ -2270,7 +2567,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
               A remount resets the status with the label. */}
           {primary === 'handOff' ? (
             handedOff ? (
-              <ActionButton key="handoff-done" variant="manual" size="md" icon={CheckCheck} labels={{ idle: t('postDetail.handOff.markIdle'), loading: t('postDetail.action.markLoading'), success: t('postDetail.action.markSuccess'), error: t('postDetail.error.generic') }} onAction={guard(onMarkPosted)} />
+              <ActionButton key="handoff-done" variant="manual" size="md" icon={CheckCheck} labels={{ idle: t('postDetail.handOff.markIdle'), loading: t('postDetail.action.markLoading'), success: t('postDetail.action.markSuccess'), error: t('postDetail.error.generic') }} onAction={guard(onMarkPosted, 'markPosted')} />
             ) : (
               <ActionButton key="handoff-copy" variant="manual" size="md" icon={ClipboardCopy} labels={{ idle: t('postDetail.handOff.copyIdle'), loading: t('postDetail.handOff.copyLoading'), success: t('postDetail.handOff.copySuccess'), error: t('postDetail.error.generic') }} onAction={guard(onHandOff)} />
             )
@@ -2281,11 +2578,11 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
           {primary === 'publishNow' ? (
             retryHeld ? (
               <Tip label={t('postDetail.action.tryAgainTip')}>
-                <ActionButton key="publish-retry" variant="success" size="md" icon={RefreshCw} ariaLabel={t('postDetail.action.tryAgainTip')} labels={{ idle: t('postDetail.action.tryAgainIdle'), loading: t('postDetail.action.publishNowLoading'), success: t('postDetail.action.publishNowSuccess'), error: t('postDetail.error.generic') }} onAction={guard(onPublishNow)} />
+                <ActionButton key="publish-retry" variant="success" size="md" icon={RefreshCw} ariaLabel={t('postDetail.action.tryAgainTip')} disabled={inFlightLeft > 0} labels={{ idle: inFlightLeft > 0 ? t('postDetail.action.countdown', { label: t('postDetail.action.tryAgainIdle'), s: inFlightLeft }) : t('postDetail.action.tryAgainIdle'), loading: t('postDetail.action.publishNowLoading'), success: t('postDetail.action.publishNowSuccess'), error: t('postDetail.error.generic') }} onAction={guard(onPublishNow, 'tryAgain')} />
               </Tip>
             ) : (
               <Tip label={t('postDetail.action.publishNowTip')}>
-                <ActionButton key="publish-now" variant="success" size="md" icon={Send} ariaLabel={t('postDetail.action.publishNowTip')} labels={{ idle: t('postDetail.action.publishNowIdle'), loading: t('postDetail.action.publishNowLoading'), success: t('postDetail.action.publishNowSuccess'), error: t('postDetail.error.generic') }} onAction={guard(onPublishNow)} />
+                <ActionButton key="publish-now" variant="success" size="md" icon={Send} ariaLabel={t('postDetail.action.publishNowTip')} disabled={inFlightLeft > 0} labels={{ idle: inFlightLeft > 0 ? t('postDetail.action.countdown', { label: t('postDetail.action.publishNowIdle'), s: inFlightLeft }) : t('postDetail.action.publishNowIdle'), loading: t('postDetail.action.publishNowLoading'), success: t('postDetail.action.publishNowSuccess'), error: t('postDetail.error.generic') }} onAction={guard(onPublishNow, 'publishNow')} />
               </Tip>
             )
           ) : null}
@@ -2295,7 +2592,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                   reads "Re-check" - the state-correct recovery verb (the read-back
                   said not-live; the fix is to read again), mirroring how a held post's
                   slot becomes "Try again". Same action, honest label. */}
-              <ActionButton variant="success" size="md" icon={ShieldCheck} ariaLabel={t(post.derivedState === 'verify-failed' ? 'postDetail.action.recheckTip' : 'postDetail.action.verifyTip')} labels={{ idle: t(post.derivedState === 'verify-failed' ? 'postDetail.action.recheckIdle' : 'postDetail.action.verifyIdle'), loading: t('postDetail.action.verifyLoading'), success: t('postDetail.action.verifySuccess'), error: t('postDetail.action.verifyNotLive') }} onAction={guard(onVerify)} />
+              <ActionButton variant="success" size="md" icon={ShieldCheck} ariaLabel={t(post.derivedState === 'verify-failed' ? 'postDetail.action.recheckTip' : 'postDetail.action.verifyTip')} labels={{ idle: t(post.derivedState === 'verify-failed' ? 'postDetail.action.recheckIdle' : 'postDetail.action.verifyIdle'), loading: t('postDetail.action.verifyLoading'), success: t('postDetail.action.verifySuccess'), error: t('postDetail.action.verifyNotLive') }} onAction={guard(onVerify, 'verify')} />
             </Tip>
           ) : null}
 
@@ -2304,7 +2601,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
               mutation when the schedule moved; success clears dirty (rev bump -> draft
               re-sync) and the button leaves after its "Saved" dwell (saveHeld). */}
           {editable && (anyDirty || saveHeld) ? (
-            <ActionButton variant="success" size="md" icon={CheckCircle2} labels={{ idle: t('postDetail.action.saveIdle'), loading: t('postDetail.action.saveLoading'), success: t('postDetail.action.saveSuccess'), error: t('postDetail.error.generic') }} onAction={guard(onSave)} />
+            <ActionButton variant="success" size="md" icon={CheckCircle2} labels={{ idle: t('postDetail.action.saveIdle'), loading: t('postDetail.action.saveLoading'), success: t('postDetail.action.saveSuccess'), error: t('postDetail.error.generic') }} onAction={guard(onSave, 'save')} />
           ) : null}
         </div>
       </div>

@@ -83,7 +83,7 @@ const doneResult = (id) => ({
 try {
   await createCampaign({ id: CAMP, note: 'held', timezone: 'UTC', actor: 'owner' });
   await createPost({ campaign: CAMP, post: { id: POST, type: 'text', platforms: ['linkedin'], scheduledAt: DUE_30M_AGO, caption: 'a held blog post' }, actor: 'agent:a' });
-  await approvePost({ campaign: CAMP, postId: POST, actor: 'owner' });
+  await approvePost({ late: 'now', campaign: CAMP, postId: POST, actor: 'owner' });
   installFetch();
   await cloud.connectWorkspace({ baseUrl: 'https://cloud.test', workspaceId: 'ws_test' });
   setBrandAlwaysOn(CLIENT, true);
