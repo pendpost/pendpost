@@ -75,7 +75,12 @@ export const cmaEnabled = (get = readEnv) => /^(1|true|yes)$/i.test(String(get('
 // (openid, profile): asking for them refuses the sign-in (unauthorized_scope_error, seen
 // 2026-10-07). The person-URN capture is best-effort and simply stays empty there.
 const CMA_BASE_SCOPES = 'w_organization_social r_organization_social w_member_social';
-export const authScopes = (get = readEnv) => (cmaEnabled(get) ? `${CMA_BASE_SCOPES} ${CMA_SCOPES}` : SCOPES);
+// LINKEDIN_SCOPE_OVERRIDE opts the ceremony into a custom scope list (a plain
+// space-separated string, passed to LinkedIn verbatim) for apps that do not hold
+// the Community Management API product, e.g. member-only posting:
+//   LINKEDIN_SCOPE_OVERRIDE=w_member_social openid profile
+// Unset keeps the default derivation below unchanged.
+export const authScopes = (get = readEnv) => String(get('LINKEDIN_SCOPE_OVERRIDE') || '').trim() || (cmaEnabled(get) ? `${CMA_BASE_SCOPES} ${CMA_SCOPES}` : SCOPES);
 const DEFAULT_PORT = 8089;
 const DEFAULT_ORG_URN = '';
 const DEFAULT_API_VERSION = '202605'; // YYYYMM; LinkedIn ships monthly, supported >= 1 year
