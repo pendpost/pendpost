@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- LinkedIn: `LINKEDIN_SCOPE_OVERRIDE` in `.env` lets the auth ceremony request a custom scope list, so apps that do not hold the Community Management API product can still connect for member-only posting. Unset, behavior is unchanged.
+
 ## [2.15.0] - 2026-11-30
 
 You no longer need a git clone to set up pendpost: `npx -y pendpost connect <platform>` connects any platform from any folder. `pendpost --stdio` now attaches to a pendpost that is already running, and `PENDPOST_TOOLSET=core` cuts the tool list to 17 tools. X image and video posts work again after X retired its old upload. If you approve a post after its slot has passed, pendpost asks whether to send it now or move it. Before each slot it checks that the post can actually go out.
