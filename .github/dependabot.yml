@@ -28,8 +28,12 @@ updates:
         versions: [">=4.0.0"]
       # eslint 9/10 needs the flat-config migration and the react-hooks plugin
       # rule changes; stay on eslint 8 + react-hooks 4 until that lands together.
+      # Locked by version range, not update-type: a combined security bump
+      # ("glob and eslint", 2026-12) took eslint 8 -> 10 past the update-type
+      # ignore, and eslint-plugin-react 7 refuses eslint 10, so `npm install`
+      # in app/ (and with it prepack) failed.
       - dependency-name: "eslint"
-        update-types: ["version-update:semver-major"]
+        versions: [">=9.0.0"]
       - dependency-name: "eslint-plugin-react-hooks"
         update-types: ["version-update:semver-major"]
 
