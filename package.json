@@ -1,6 +1,6 @@
 {
   "name": "pendpost",
-  "version": "2.15.0",
+  "version": "2.15.1",
   "description": "MCP server for AI-agent social media posting. Your agent drafts and schedules posts to Instagram, Facebook, LinkedIn, YouTube, X and more; nothing publishes until a human approves. MIT, local-first.",
   "type": "module",
   "license": "MIT",
