@@ -254,6 +254,11 @@ test('media_after_post: many posts in one call, per-post results with the fate, 
   assert.deepEqual(r.results.map((x) => x.ok), [true, true, false, false]);
   assert.equal(r.results[2].code, 'unknown_post');
   assert.equal(r.results[3].code, 'unknown_campaign');
+  // a partial failure is an error body: a real code and message beside the per-post results
+  assert.equal(r.code, 'invalid_input');
+  assert.match(r.message, /2 of 4 posts could not be set and the other 2 were written/);
+  assert.match(r.results[2].message, /unknown post nope/);
+  assert.match(r.results[3].message, /unknown campaign: zz/);
   assert.equal(r.results[0].fate.state, 'deletes');
   assert.ok(r.results[0].fate.at);
   assert.equal(readPost('c', 'a').mediaAfterPost, 'delete');
@@ -271,6 +276,42 @@ test('media_after_post: many posts in one call, per-post results with the fate, 
     assert.equal((await setMediaAfterPost({ ...bad, actor: 'agent:test' })).code, 'invalid_input');
   }
   assert.equal((await setMediaAfterPost({ posts: [{ campaign: 'c', postId: 'a' }], mode: 'delete' })).code, 'invalid_input');
+});
+
+test('media_after_post over MCP: a partial failure is a normal tool error that still carries the per-post results', async () => {
+  const { handleRpc } = await import('../lib/mcp.mjs');
+  const call = async (args) => {
+    const out = await handleRpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'media_after_post', arguments: args } });
+    assert.equal(out.error, undefined, `no JSON-RPC error: ${JSON.stringify(out.error)}`);
+    return { isError: Boolean(out.result.isError), payload: JSON.parse(out.result.content[0].text) };
+  };
+  // Over MCP the engine resolves the default client's own root (data/clients/default), so the
+  // fixture lives there, not at the workspace root the direct calls above use.
+  const base = path.join(WS, 'data', 'clients', 'default');
+  setup({});
+  fs.rmSync(base, { recursive: true, force: true });
+  fs.mkdirSync(path.join(base, 'data', 'media'), { recursive: true });
+  fs.mkdirSync(path.join(base, 'data', 'plans', 'c'), { recursive: true });
+  fs.writeFileSync(path.join(base, 'data', 'media', 'a.mp4'), 'bytes of a.mp4');
+  fs.writeFileSync(path.join(base, 'data', 'plans', 'c', 'post-plan.json'), JSON.stringify({ campaign: 'c', timezone: 'UTC', posts: [planned('a', 'a.mp4')] }, null, 2));
+  fs.writeFileSync(path.join(base, 'data', 'plans', 'active-plans.json'), JSON.stringify({ plans: [{ id: 'c', path: 'data/plans/c/post-plan.json', active: true }] }, null, 2));
+  const readMcp = (id) => JSON.parse(fs.readFileSync(path.join(base, 'data', 'plans', 'c', 'post-plan.json'), 'utf8')).posts.find((x) => x.id === id);
+  const part = await call({ posts: [{ campaign: 'c', postId: 'a' }, { campaign: 'c', postId: 'ghost' }], mode: 'delete', actor: 'agent:test' });
+  assert.equal(part.isError, true);
+  assert.equal(part.payload.code, 'invalid_input');
+  assert.equal(part.payload.changed, 1);
+  assert.equal(part.payload.failed, 1);
+  assert.deepEqual(part.payload.results.map((x) => x.ok), [true, false]);
+  assert.equal(part.payload.results[1].code, 'unknown_post');
+  assert.match(part.payload.results[1].message, /ghost/);
+  assert.equal(readMcp('a').mediaAfterPost, 'delete', 'the valid post was written');
+  const none = await call({ posts: [{ campaign: 'c', postId: 'ghost' }], mode: 'delete', actor: 'agent:test' });
+  assert.equal(none.isError, true);
+  assert.equal(none.payload.code, 'unknown_post');
+  assert.equal(none.payload.failed, 1);
+  const ok = await call({ posts: [{ campaign: 'c', postId: 'a' }], mode: 'keep', actor: 'agent:test' });
+  assert.equal(ok.isError, false);
+  assert.equal(ok.payload.ok, true);
 });
 
 test('the fate read: held by another post, project rule, gone after a run, none for an image post', async () => {

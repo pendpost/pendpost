@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.16.1] - 2026-12-13
+
+A fix for agents that set what happens to local media after posting for many posts at once.
+
+### Fixed
+
+- `media_after_post`: when some posts in one call could not be set (an unknown post or campaign, a post that is publishing right now), the tool answered with an internal error and no results, even though the valid posts had been written. It now answers with a normal error that has a `code` and a `message` and lists every post under `results`, each failed one with its own `code` and `message`. The valid posts are still written, and the call is safe to repeat for the failed ones. When every post fails for the same reason the `code` is that reason; otherwise it is `invalid_input`. `POST /api/media/after-post` answers the same way.
+
 ## [2.16.0] - 2026-12-13
 
 Your agent now takes the first look at every failed publish and suggests one next step, each post can decide what happens to its local video once it is posted, and YouTube uploads stay under the channel's daily limit. A manual `media_cleanup` now deletes only what a post or the project setting asks for; pass `allDone: true` for the old run.

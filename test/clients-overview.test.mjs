@@ -260,10 +260,10 @@ try {
   // 171 routes / 138 tools = +GET and POST /api/install-ping (lib/install-ping.mjs), the owner-only opt-in with no MCP twin: +2 routes, no tool.
   // 166 routes / 137 tools = +restore_post with its REST twin POST /api/plans/<c>/posts/<id>/restore (post trash, planner bulk 2026-11-01): +1 each.
   // 172 routes / 138 tools = +POST /api/cloud/claim (redeem a pendpost.com claim code; operator-only cloud ceremony, no tool).
-  // 176 routes / 141 tools = +media_after_post (REST twin POST /api/media/after-post, UI-facing GET /api/media/after-post) and +agent_diagnose_post with its REST twin POST /api/plans/<c>/posts/<id>/agent-diagnose, the UI-facing GET /api/agent-diagnose (no MCP twin) and agent_diagnose_report (the diagnose child's fenced report, no REST twin, exempt): routes +2, tools +2.
+  // 176 routes / 141 tools = +media_after_post (REST twin POST /api/media/after-post, UI-facing GET /api/media/after-post) and +agent_diagnose_post with its REST twin POST /api/plans/<c>/posts/<id>/agent-diagnose, the UI-facing GET /api/agent-diagnose (no MCP twin) and agent_diagnose_report (the diagnose child's fenced report, no REST twin, exempt): routes +4, tools +3 (172/138 before).
   ok(/176 routes, 141 tools/.test(parityOut), `parity is 176 routes / 141 tools: ${parityOut.trim()}`);
 
-  console.log(`[clients-overview] OK - per-client roll-up metrics, 368=>metaBlocked+zero-writes, isolation (no nextDue bleed), corrupt-subtree fail-soft, parity 174/140 (${pass} assertions).`);
+  console.log(`[clients-overview] OK - per-client roll-up metrics, 368=>metaBlocked+zero-writes, isolation (no nextDue bleed), corrupt-subtree fail-soft, parity 176/141 (${pass} assertions).`);
 } finally {
   fs.rmSync(WS, { recursive: true, force: true });
 }
