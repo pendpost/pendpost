@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, HelpCircle, RotateCcw } from 'lucide-react';
-import { useConfig, saveConfig, useInstallPing, setInstallPing } from '../lib/api.js';
+import { RefreshCw, HelpCircle, RotateCcw, Check } from 'lucide-react';
+import { useConfig, saveConfig, useInstallPing, setInstallPing, useAccounts } from '../lib/api.js';
 import { useT, LOCALES } from '../lib/i18n.js';
-import { getDateFormat, setDateFormat, DATE_FORMATS, projectDateLocale, fmtFullAs, getCardAccent, setCardAccent } from '../lib/format.js';
-import { FIELD, FIELD_ERR, SectionHeading } from './ui.jsx';
+import { getDateFormat, setDateFormat, DATE_FORMATS, projectDateLocale, fmtFullAs, getCardAccent, setCardAccent, visiblePlatforms, PLATFORMS } from '../lib/format.js';
+import { FIELD, FIELD_ERR, SectionHeading, PLATFORM_META } from './ui.jsx';
 import { resetDialogSkips, dialogSkipCount } from './ui/confirm.jsx';
 import { Tip } from './ui/Tooltip.jsx';
 import { Select } from './ui/Select.jsx';
@@ -97,6 +97,9 @@ function GroupHeading({ id, title, tip }) {
 // Settings hosts ONLY operator preferences - how the app displays times and planner
 // cards, and the time zone used for scheduling. Everything connection-related (platform
 // identifiers, public profile handles, credentials, the Meta lane) lives in Setup.
+// posting.agent.diagnosePerDay's choices (lib/config.mjs AGENT_DIAGNOSE_PER_DAY).
+const DIAGNOSE_PER_DAY = [5, 10, 20, 50];
+
 export default function Settings({ focus = null, onNavigate }) {
   const t = useT();
   const queryClient = useQueryClient();
@@ -131,8 +134,22 @@ export default function Settings({ focus = null, onNavigate }) {
   const [autoFixBusy, setAutoFixBusy] = useState(false);
   // Delete local media once posted (posting.mediaCleanup.enabled, default off). Same optimistic
   // flip + revert as autoFix; the grace stays a config value (agent or config.json), not a field.
+  // The agent's first look at every new publish failure (owner's pick 12.12.2026,
+  // lib/agent-diagnose.mjs): posting.agent.autoDiagnose (default on) and the daily cap
+  // posting.agent.diagnosePerDay (5 / 10 / 20 / 50, default 20). Both owner-only on the server;
+  // saved on change as a partial write (the agent subtree shallow-merges), reverted on a refusal.
+  const [autoDiagnose, setAutoDiagnose] = useState(true);
+  const [diagnosePerDay, setDiagnosePerDay] = useState(20);
+  const [diagnoseBusy, setDiagnoseBusy] = useState(false);
   const [mediaCleanup, setMediaCleanup] = useState(false);
   const [mediaCleanupBusy, setMediaCleanupBusy] = useState(false);
+  // While it is on: which channels the rule covers (posting.mediaCleanup.platforms, [] = every
+  // channel) and whether a deleted video's cover goes too (posting.mediaCleanup.covers). Owner
+  // pick 12.12.2026, option A: the card shows both while the switch is on.
+  const [cleanupPlatforms, setCleanupPlatforms] = useState([]);
+  const [cleanupCovers, setCleanupCovers] = useState(false);
+  const [cleanupSubBusy, setCleanupSubBusy] = useState(false);
+  const { data: accounts } = useAccounts();
   // Approving a late post (posting.lateApproval, P1): ask (default) | now | next-slot. Owner-only
   // on the server; the Studio writes as the owner. Saves on change like the language select.
   const [lateApproval, setLateApproval] = useState('ask');
@@ -154,7 +171,11 @@ export default function Settings({ focus = null, onNavigate }) {
     setTimezone(data.posting.defaultTimezone || '');
     setMediaBase(data.posting.publicMediaBaseUrl || '');
     setAutoFix(data.posting.radar?.agent?.autoFix === true);
+    setAutoDiagnose(data.posting.agent?.autoDiagnose !== false);
+    setDiagnosePerDay(DIAGNOSE_PER_DAY.includes(data.posting.agent?.diagnosePerDay) ? data.posting.agent.diagnosePerDay : 20);
     setMediaCleanup(data.posting.mediaCleanup?.enabled === true);
+    setCleanupPlatforms(Array.isArray(data.posting.mediaCleanup?.platforms) ? data.posting.mediaCleanup.platforms : []);
+    setCleanupCovers(data.posting.mediaCleanup?.covers === true);
     setLateApproval(data.posting.lateApproval || 'ask');
     setPreflightLead(Number.isInteger(data.posting.preflightLeadMinutes) ? data.posting.preflightLeadMinutes : 120);
   }, [data?.rev]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -183,6 +204,38 @@ export default function Settings({ focus = null, onNavigate }) {
     }
   };
 
+  // One partial write of posting.agent; the switch and the select share it, and both revert on a
+  // refusal.
+  const onDiagnose = async (patch) => {
+    if (!data || diagnoseBusy) return;
+    const prior = { autoDiagnose, diagnosePerDay };
+    if ('autoDiagnose' in patch) setAutoDiagnose(patch.autoDiagnose);
+    if ('diagnosePerDay' in patch) setDiagnosePerDay(patch.diagnosePerDay);
+    setDiagnoseBusy(true);
+    setError(null);
+    setStaleWrite(false);
+    try {
+      await saveConfig(data.rev, { posting: { agent: patch } });
+      queryClient.invalidateQueries({ queryKey: ['config'] });
+      queryClient.invalidateQueries({ queryKey: ['agentDiagnose'] });
+    } catch (err) {
+      setAutoDiagnose(prior.autoDiagnose);
+      setDiagnosePerDay(prior.diagnosePerDay);
+      if (err.code === 'stale_write') {
+        setStaleWrite(true);
+        queryClient.invalidateQueries({ queryKey: ['config'] });
+      } else setError(saveAlert(err, t));
+    } finally {
+      setDiagnoseBusy(false);
+    }
+  };
+  // The tray gear's "All settings" lands here (focus 'agent').
+  useEffect(() => {
+    if (focus !== 'agent' || !data) return;
+    const el = typeof document !== 'undefined' ? document.getElementById('settings-agent-diagnose') : null;
+    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center' });
+  }, [focus, Boolean(data)]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Saved on flip as a partial write: the server shallow-merges it, so graceDays stays as set.
   const onMediaCleanup = async (next) => {
     if (!data || mediaCleanupBusy) return;
@@ -203,6 +256,54 @@ export default function Settings({ focus = null, onNavigate }) {
     } finally {
       setMediaCleanupBusy(false);
     }
+  };
+
+  // The project's channels for the chips: the lanes it uses (connected, enabled, not skipped),
+  // plus any channel the rule already names, in the app's platform order.
+  const cleanupChannels = data
+    ? PLATFORMS.filter((p) => visiblePlatforms(accounts, data.posting).includes(p) || cleanupPlatforms.includes(p))
+    : [];
+  // [] means every channel, so it shows every chip on.
+  const cleanupSelected = cleanupPlatforms.length ? cleanupPlatforms : cleanupChannels;
+
+  // One partial write into the mediaCleanup subtree (the server shallow-merges it), with the
+  // same optimistic flip + revert as the switch above.
+  const saveCleanupSub = async (patch, apply, revert) => {
+    if (!data || cleanupSubBusy) return;
+    apply();
+    setCleanupSubBusy(true);
+    setError(null);
+    setStaleWrite(false);
+    try {
+      await saveConfig(data.rev, { posting: { mediaCleanup: patch } });
+      queryClient.invalidateQueries({ queryKey: ['config'] });
+      queryClient.invalidateQueries({ queryKey: ['mediaAfterPost'] });
+    } catch (err) {
+      revert();
+      if (err.code === 'stale_write') {
+        setStaleWrite(true);
+        queryClient.invalidateQueries({ queryKey: ['config'] });
+      } else setError(saveAlert(err, t));
+    } finally {
+      setCleanupSubBusy(false);
+    }
+  };
+
+  // Toggle one channel chip. The last selected chip cannot be turned off (an empty rule would
+  // read as "every channel"); all chips on is stored as [].
+  const onCleanupChannel = (platform) => {
+    const on = cleanupSelected.includes(platform);
+    const nextSel = on ? cleanupSelected.filter((p) => p !== platform) : [...cleanupSelected, platform];
+    if (!nextSel.length) return;
+    const ordered = PLATFORMS.filter((p) => nextSel.includes(p));
+    const stored = cleanupChannels.every((p) => ordered.includes(p)) ? [] : ordered;
+    const prior = cleanupPlatforms;
+    saveCleanupSub({ platforms: stored }, () => setCleanupPlatforms(stored), () => setCleanupPlatforms(prior));
+  };
+
+  const onCleanupCovers = (next) => {
+    const prior = cleanupCovers;
+    saveCleanupSub({ covers: next }, () => setCleanupCovers(next), () => setCleanupCovers(prior));
   };
 
   const onInstallPing = async (next) => {
@@ -348,6 +449,31 @@ export default function Settings({ focus = null, onNavigate }) {
               </div>
               <Switch checked={autoFix} onChange={onAutoFix} busy={autoFixBusy} disabled={autoFixBusy} ariaLabel={t('agentFix.setting.label')} />
             </div>
+            {/* The agent's first look at every new failure (owner's pick 12.12.2026): the switch
+                and how many looks a day it may spend. Read-only for the post, so it sits with the
+                fix switch above. */}
+            <div id="settings-agent-diagnose" data-settings-agent-diagnose="" className="space-y-3 rounded-2xl border border-zinc-200/70 p-4 dark:border-zinc-700/60">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold">{t('agentDiagnose.setting.label')}</p>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('agentDiagnose.setting.hint')}</p>
+                </div>
+                <Switch checked={autoDiagnose} onChange={(next) => onDiagnose({ autoDiagnose: next })} busy={diagnoseBusy} disabled={diagnoseBusy} ariaLabel={t('agentDiagnose.setting.label')} />
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <label htmlFor="set-agent-per-day" className="text-sm">{t('agentDiagnose.perDay.label')}</label>
+                <Select
+                  id="set-agent-per-day"
+                  value={String(diagnosePerDay)}
+                  onChange={(e) => onDiagnose({ diagnosePerDay: Number(e.target.value) })}
+                  disabled={diagnoseBusy || !autoDiagnose}
+                  wrapClassName="w-24"
+                  className={`${FIELD} w-full`}
+                >
+                  {DIAGNOSE_PER_DAY.map((n) => <option key={n} value={String(n)}>{n}</option>)}
+                </Select>
+              </div>
+            </div>
           </section>
 
           {/* ── GROUP: Preferences (the regular, non-Radar settings) ── */}
@@ -489,12 +615,50 @@ export default function Settings({ focus = null, onNavigate }) {
 
                 {/* Free disk space after posting: one switch, one line (docs/specs/media-cleanup.md).
                     The daily run deletes only videos every post is done with, after the grace. */}
-                <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200/70 p-4 dark:border-zinc-700/60">
-                  <div className="min-w-0">
-                    <p id="set-media-cleanup" className="text-sm font-bold">{t('settings.mediaCleanup.label')}</p>
-                    <p id="set-media-cleanup-hint" className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('settings.mediaCleanup.hint', { days: data.posting.mediaCleanup?.graceDays ?? 7 })}</p>
+                <div className="space-y-3 rounded-2xl border border-zinc-200/70 p-4 dark:border-zinc-700/60">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p id="set-media-cleanup" className="text-sm font-bold">{t('settings.mediaCleanup.label')}</p>
+                      <p id="set-media-cleanup-hint" className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('settings.mediaCleanup.hint', { days: data.posting.mediaCleanup?.graceDays ?? 7 })}</p>
+                    </div>
+                    <Switch checked={mediaCleanup} onChange={onMediaCleanup} busy={mediaCleanupBusy} disabled={mediaCleanupBusy} ariaLabel={t('settings.mediaCleanup.label')} />
                   </div>
-                  <Switch checked={mediaCleanup} onChange={onMediaCleanup} busy={mediaCleanupBusy} disabled={mediaCleanupBusy} ariaLabel={t('settings.mediaCleanup.label')} />
+                  {/* While on: the channels the rule covers, and the covers line (option A). */}
+                  {mediaCleanup ? (
+                    <>
+                      {cleanupChannels.length ? (
+                        <div role="group" aria-label={t('settings.mediaCleanup.channels')} className="flex flex-wrap gap-1.5">
+                          {cleanupChannels.map((p) => {
+                            const meta = PLATFORM_META[p];
+                            const Icon = meta?.Icon;
+                            const on = cleanupSelected.includes(p);
+                            return (
+                              <button
+                                key={p}
+                                type="button"
+                                aria-pressed={on}
+                                disabled={cleanupSubBusy}
+                                onClick={() => onCleanupChannel(p)}
+                                className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-bold ring-1 ring-inset transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:cursor-wait ${
+                                  on
+                                    ? 'bg-brand/10 text-zinc-900 ring-brand dark:bg-brand-light/15 dark:text-zinc-50 dark:ring-brand-light'
+                                    : 'bg-zinc-100 text-zinc-600 ring-zinc-300 hover:bg-zinc-200/70 dark:bg-zinc-800 dark:text-zinc-300 dark:ring-zinc-600 dark:hover:bg-zinc-700/70'
+                                }`}
+                              >
+                                {on ? <Check size={12} aria-hidden="true" className="text-brand dark:text-brand-light" /> : null}
+                                {Icon ? <Icon size={13} aria-hidden="true" className={meta.color} /> : null}
+                                {meta?.label || p}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="text-xs text-zinc-600 dark:text-zinc-300">{t('settings.mediaCleanup.covers')}</p>
+                        <Switch checked={cleanupCovers} onChange={onCleanupCovers} disabled={cleanupSubBusy} ariaLabel={t('settings.mediaCleanup.covers')} />
+                      </div>
+                    </>
+                  ) : null}
                 </div>
 
                 {/* Dialog warnings: the owner can tick "don't show this message again" on

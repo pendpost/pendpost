@@ -230,7 +230,8 @@ try {
   // 166 routes / 137 tools = +restore_post with its REST twin POST /api/plans/<c>/posts/<id>/restore
   // (post trash, planner bulk 2026-11-01): +1 each.
   // 172 routes / 138 tools = +POST /api/cloud/claim (redeem a pendpost.com claim code; operator-only cloud ceremony, no tool).
-  ok(/172 routes, 138 tools.*1 documented UI-only/.test(parityOut),
+  // 176 routes / 141 tools = +media_after_post (REST twin POST /api/media/after-post, UI-facing GET /api/media/after-post) and +agent_diagnose_post with its REST twin POST /api/plans/<c>/posts/<id>/agent-diagnose, the UI-facing GET /api/agent-diagnose (no MCP twin) and agent_diagnose_report (the diagnose child's fenced report, no REST twin, exempt): routes +2, tools +2.
+  ok(/176 routes, 141 tools.*1 documented UI-only/.test(parityOut),
     `parity unaffected by a registered lane: ${parityOut.trim()}`);
 
   console.log(`[driver] OK - registry recognizes + probes a new lane; absent/malformed falls back to built-ins; parity 171/138 unaffected (${pass} assertions).`);

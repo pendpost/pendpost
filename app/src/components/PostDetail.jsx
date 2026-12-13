@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, XCircle, Pencil, Trash2, ImagePlus, ImageOff, Camera, CalendarClock, CalendarPlus, PauseCircle, CheckCheck, Send, ExternalLink, FileImage, FileVideo, FileX2, ShieldCheck, ShieldAlert, ShieldX, Power, CornerUpLeft, MoreHorizontal, MessageSquare, ListPlus, ChevronLeft, ChevronRight, Cloud as CloudIcon, Zap, RefreshCw, Pin, PlugZap, ClipboardCopy, Wrench, Crop, FolderOpen, ChevronDown, Link2, Download } from 'lucide-react';
-import { fmtFull, fmtRelative, approvalExpiresAt, fmtBytes, campaignBaseLabel, effectiveDelivery, unconnectedLanes, MANUAL_LANES, postStatusWord, handOffTarget, effectiveLaneText, mastodonThreadUrl, fieldsForPost, deriveThread, OVERRIDE_FIELD, PLATFORMS, TYPES, formatsForPlatform, typeOptionLabel, isImageMedia, visiblePlatforms, pollDurationKey, postNeedsMedia, publishRunOutcome, gridCropInfo, postDisplayTitle, failedDisplayKey, liveFailure, storyState, setupIdOf, resolveLivePermalink, splitLinks } from '../lib/format.js';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Clock, AlertTriangle, CheckCircle2, XCircle, Pencil, Trash2, ImagePlus, ImageOff, Camera, CalendarClock, CalendarPlus, PauseCircle, CheckCheck, Send, ExternalLink, FileX2, ShieldCheck, ShieldAlert, ShieldX, Power, CornerUpLeft, MoreHorizontal, MessageSquare, ListPlus, ChevronLeft, ChevronRight, Cloud as CloudIcon, Zap, RefreshCw, Pin, PlugZap, ClipboardCopy, Wrench, Crop, FolderOpen, ChevronDown, Link2, Download } from 'lucide-react';
+import { fmtFull, fmtRelative, approvalExpiresAt, campaignBaseLabel, effectiveDelivery, unconnectedLanes, MANUAL_LANES, postStatusWord, handOffTarget, effectiveLaneText, mastodonThreadUrl, fieldsForPost, deriveThread, OVERRIDE_FIELD, PLATFORMS, TYPES, formatsForPlatform, typeOptionLabel, isImageMedia, visiblePlatforms, pollDurationKey, postNeedsMedia, publishRunOutcome, gridCropInfo, postDisplayTitle, failedDisplayKey, liveFailure, storyState, setupIdOf, resolveLivePermalink, splitLinks, fmtSoon, snoozeTrayLine, unsnoozeTrayLine, fmtTime, fmtDayMonth, fmtDayMonthTime } from '../lib/format.js';
 import {
   useAccounts, usePendpostHealth, usePlatformValidate, usePresubmitCheck, useValidateMedia, useActiveClient, useRedditFlairs, useInsights, useConfig, useAssets,
   approvePost, rejectPost, deletePost, unschedulePost, reschedulePost, markPosted, verifyPost,
@@ -28,10 +28,11 @@ import { useConfirm, usePrompt } from './ui/confirm.jsx';
 import CommentsPanel from './CommentsPanel.jsx';
 import PlaylistPanel from './PlaylistPanel.jsx';
 import ZapModal from './ZapModal.jsx';
+import MediaFileRow from './MediaFileRow.jsx';
 import { showToast } from './AppToast.jsx';
 import { patchPlanRemove } from '../lib/useReschedule.js';
 import { useT, tCount } from '../lib/i18n.js';
-import { humanizeAction, humanizeFailure, plainError } from '../lib/failureCopy.js';
+import { humanizeAction, humanizeFailure, plainError, failureKey } from '../lib/failureCopy.js';
 import ActionError from './ui/ActionError.jsx';
 import { showApproveNotice } from '../lib/approveNotice.js';
 import { isLateChoice } from '../lib/lateChoice.js';
@@ -43,6 +44,11 @@ import { postIssue } from '../lib/postIssue.js';
 import IssueCard from './IssueCard.jsx';
 import IssueFixButton from './IssueFixButton.jsx';
 import { CopyPromptButton, FailureDetails, RetryLine } from './FailureTools.jsx';
+import AgentDiagnosis from './AgentDiagnosis.jsx';
+import { useAgentDiagnoses, diagnosisFor, diagnosisState } from '../lib/agentDiagnose.js';
+import { agentAction, retryAtOf, lineReason, reasonSaysMore } from '../lib/needsYouLine.js';
+import { retryPost } from '../lib/retryPost.js';
+
 import { Button } from './ui/Button.jsx';
 import { agentPrompt, failureAttempts, failedAttemptCount, failureClass, genericFailure, latestRetry, validatorFindings } from '../lib/failurePrompt.js';
 import { describeActionError, actionErrorPrompt } from '../lib/actionError.js';
@@ -339,6 +345,8 @@ function PostExtras({ post, extras, t }) {
     // set shows as-is), and the altered/synthetic-content disclosure, each only when set.
     else if (key === 'youtubeCategoryId' && post.youtubeCategoryId) rows.push({ key, label: t('postDetail.field.youtubeCategory'), value: YOUTUBE_CATEGORY_IDS.has(String(post.youtubeCategoryId)) ? t(`youtube.category.${post.youtubeCategoryId}`) : String(post.youtubeCategoryId) });
     else if (key === 'containsSyntheticMedia' && post.containsSyntheticMedia === true) rows.push({ key, label: t('postDetail.field.containsSyntheticMedia'), check: true });
+    // The post's own language, only when set (unset = the brand's content language, no row).
+    else if (key === 'language' && post.language) rows.push({ key, label: t('postDetail.field.language'), value: String(post.language) });
     // LinkedIn author target: show a review row only for the non-default 'member' (personal
     // profile). An organization/unset post shows no row - byte-identical to before.
     else if (key === 'liAuthor' && post.liAuthor === 'member') rows.push({ key, label: t('postDetail.field.liAuthor'), value: t('postDetail.field.liAuthorMember') });
@@ -503,6 +511,26 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   // The failure this post is failing with NOW (format.js liveFailure): a stale
   // post.lastFailure on a rescheduled, healthy post drives no banner, verb or halt link.
   const failure = liveFailure(post);
+  // A failure pendpost rides out with a retry time (YouTube's daily upload limit: one try a day,
+  // lib/publish-hold.mjs publishRetry) is not 'publish-failed', so liveFailure is null; the detail
+  // still says what happened and when it tries again (the wait banner).
+  const waitAt = !failure && post.lastFailure ? retryAtOf(post) : null;
+  const waitFailure = waitAt ? post.lastFailure : null;
+  // The agent's first look at the failure in view (lib/agentDiagnose.js, owner's pick 12.12.2026).
+  const { data: diagnoseData } = useAgentDiagnoses({ clientId: post.clientId || null, enabled: Boolean(failure || waitFailure) });
+  const diagnosis = (failure || waitFailure)
+    ? diagnosisFor(diagnoseData, { campaign: post.campaign, postId: post.id, clientId: post.clientId || null, failure: failure || waitFailure, fallback: post.agentDiagnosis || null })
+    : null;
+  const agentAnswered = diagnosisState(diagnosis) === 'done';
+  // The machine pendpost runs on, for "this Mac was offline" (the build-status cache, no fetch).
+  const { data: hostHealth } = useQuery({ queryKey: ['health'], enabled: false });
+  // Riding out YouTube's daily upload limit: approved, not uploaded yet (the pill and the banner
+  // say so, owner's pick 12.12.2026).
+  const waitUpload = Boolean(waitFailure) && failureKey({ message: waitFailure.message, code: waitFailure.code }) === 'failure.uploadLimit';
+  // A HELD post the upload limit stopped: nothing retries it, so the banner says it once and
+  // names the reset time (24 hours after the refusal, lib/publish-hold.mjs UPLOAD_LIMIT_RETRY_MS).
+  const heldUploadLimit = Boolean(failure && post.publishHold) && failureKey({ message: failure.message, code: failure.code }) === 'failure.uploadLimit';
+  const heldResetAt = heldUploadLimit && failure.at ? new Date(Date.parse(failure.at) + 86_400_000).toISOString() : null;
   // dim-3 M5: the after-publish home shows THIS post's stored metric chips beside
   // its verify chips (the ['insights'] query is already held by the Insights panel,
   // react-query dedupes by key - no extra fetch). A per-platform map of the stored
@@ -1622,8 +1650,19 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   // A generic answer (a bare 400, a 403) is shown as the platform's own words, which name the
   // stage that failed ("X media upload: HTTP 400 ..."), never a paraphrase that guesses a cause.
   const rawWhy = failureCls === 'unknown' && Boolean(failureCopy?.raw) && genericFailure(failure);
-  const failureWhy = rawWhy ? failureCopy.raw : failureCopy?.known ? failureCopy.text : null;
-  const failureLine = {
+  // The tray's reason where it says more than the generic sentence (the offline window, the
+  // character count, the sign-in's expiry date): the same builder, so the line and the banner
+  // never tell two stories (side-by-side round 3).
+  // The title already names the lane, so the banner drops the line's "X: " lead and reads as a
+  // sentence.
+  const trayLine = failure && reasonSaysMore(failure) ? lineReason(t, { post, lane: failure.lane || null }, { hostOs: hostHealth?.os || null }) : null;
+  const trayBody = trayLine && failureLaneName && trayLine.startsWith(`${failureLaneName}: `) ? trayLine.slice(failureLaneName.length + 2) : trayLine;
+  const trayReason = trayBody ? `${trayBody.charAt(0).toUpperCase()}${trayBody.slice(1)}${/[.!?]$/.test(trayBody) ? '' : '.'}` : null;
+  const failureWhy = heldUploadLimit
+    ? t('postDetail.failure.uploadLimitHeld', { lane: failureLaneName, time: heldResetAt ? fmtTime(heldResetAt) : '' })
+    : trayReason || (rawWhy ? failureCopy.raw : failureCopy?.known ? failureCopy.text : null);
+  // The held upload-limit sentence already says pendpost stopped trying: no second line for it.
+  const failureLine = heldUploadLimit ? null : {
     retrying: 'postDetail.failure.retrying',
     retry: 'postDetail.failure.heldRetry',
     stopped: 'postDetail.failure.stopped',
@@ -1639,6 +1678,63 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
     const agent = type === 'edit' && validatorFindings(platformValidate).some((v) => v.fix === 'edit');
     return { kind: 'needs-you', lane, lanes: [failureLane], clientId: post.clientId ?? null, cause: `${type}:${lane}`, code: failure?.code ?? null, fix: { type, lane, agent } };
   };
+  // "Keep the plan" (the agent said wait): put this post's Needs you line away until the retry
+  // time, per viewer, with an Undo (format.js snoozeTrayLine; a new failure brings it back).
+  const onKeepPlan = () => {
+    const f = failure || waitFailure;
+    const lane = f?.lane || post.platforms?.[0] || '';
+    const until = waitAt || new Date(Date.now() + 86_400_000).toISOString();
+    const fingerprint = `${lane}|${f?.code != null ? String(f.code) : ''}|${f?.at || ''}`;
+    const keys = [`post:${post.campaign}/${post.id}`, `risk:${lane}`];
+    keys.forEach((key) => snoozeTrayLine(key, { until, fingerprint }));
+    showToast({ text: t('tray.keepPlan.done', { when: fmtSoon(until) }), action: { label: t('tray.undo'), onClick: () => keys.forEach(unsnoozeTrayLine) }, duration: 10000 });
+  };
+  // The ride-out's "Try now": the same-time reschedule clears the schedule (lib/retryPost.js).
+  const onRetryWait = async () => {
+    await retryPost(post, { confirm, t });
+    refresh();
+    queryClient.invalidateQueries({ queryKey: ['pendpost-health'] });
+  };
+  // The agent's ONE proposed action as a button (lib/needsYouLine.js agentAction maps the type and
+  // the label). Discard and none open nothing here: the owner is already in the post.
+  const renderAgentAction = (d) => {
+    const a = agentAction(d, t);
+    const lane = (failure || waitFailure)?.lane || post.platforms?.[0] || null;
+    const issueOf = (type, agent = false) => ({ kind: 'needs-you', lane: type === 'reconnect' ? setupIdOf(lane) : lane, lanes: [lane], clientId: post.clientId ?? null, cause: `${type}:${lane}`, code: (failure || waitFailure)?.code ?? null, fix: { type, lane: type === 'reconnect' ? setupIdOf(lane) : lane, agent } });
+    switch (a.type) {
+      case 'try_again':
+        // The footer already offers Try again on a failed post: one door, so the agent block
+        // keeps only its sentence and the re-ask glyph (side-by-side round 3).
+        if (failure && primary === 'publishNow') return null;
+        return <ActionButton variant="subtle" size="sm" icon={RefreshCw} labels={{ idle: a.label, loading: t('postDetail.action.publishNowLoading'), success: t('postDetail.action.publishNowSuccess'), error: t('postDetail.error.generic') }} onAction={failure ? guard(onPublishNow, 'tryAgain') : guard(onRetryWait)} />;
+      case 'wait':
+        return <Button size="sm" variant="subtle" className={TAP_TARGET} onClick={onKeepPlan} data-action="keep-plan">{a.label}</Button>;
+      case 'reconnect':
+        return <IssueFixButton issue={issueOf('reconnect')} post={post} onNavigate={onNavigate} size="sm" />;
+      case 'edit':
+        return editable && typeof onEdit === 'function' ? <Button size="sm" variant="subtle" className={TAP_TARGET} onClick={() => onEdit(post)}><Pencil size={13} aria-hidden="true" />{a.label}</Button> : null;
+      case 'fix_with_agent':
+        return <IssueFixButton issue={issueOf('edit', true)} post={post} onNavigate={onNavigate} onEdit={editable ? onEdit : undefined} size="sm" />;
+      case 'open_setup':
+        return typeof onNavigate === 'function' ? <Button size="sm" variant="subtle" className={TAP_TARGET} onClick={() => onNavigate('setup', setupIdOf(lane))}><Wrench size={13} aria-hidden="true" />{a.label}</Button> : null;
+      case 'post_manually':
+        return <ActionButton variant="subtle" size="sm" icon={CheckCheck} labels={{ idle: a.label, loading: t('postDetail.action.markLoading'), success: t('postDetail.action.markSuccess'), error: t('postDetail.error.generic') }} onAction={guard(() => onMarkPosted(isMixed && lane ? lane : undefined))} />;
+      default:
+        return null;
+    }
+  };
+  const waitLaneName = waitFailure ? (PLATFORM_META[waitFailure.lane || post.platforms?.[0]]?.label || waitFailure.lane || t('postDetail.failure.laneUnknown')) : null;
+  const waitTryNow = waitFailure ? <ActionButton variant="subtle" size="sm" icon={RefreshCw} labels={{ idle: t('tray.action.tryNow'), loading: t('postDetail.action.publishNowLoading'), success: t('postDetail.action.publishNowSuccess'), error: t('postDetail.error.generic') }} onAction={guard(onRetryWait)} /> : null;
+  // "3 tries, 12.12 05:25 to 05:27": how many failed and over which span, in the project's format.
+  const waitTries = (() => {
+    if (!waitFailure) return null;
+    const failed = failureAttempts(post, waitFailure.lane || null).filter((a) => !a.ok && a.at).map((a) => a.at).sort();
+    if (!failed.length) return null;
+    const from = failed[0];
+    const to = failed[failed.length - 1];
+    const sameDay = fmtDayMonth(from) === fmtDayMonth(to);
+    return tCount(t, 'postDetail.wait.tries', failed.length, { count: failed.length, from: fmtDayMonthTime(from), to: sameDay ? fmtTime(to) : fmtDayMonthTime(to) });
+  })();
   const bodyLeft = (
     <>
       {/* WHY IT DID NOT PUBLISH, above everything. The reason has always existed - the
@@ -1665,12 +1761,15 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
           validate={platformValidate}
           clientName={activeClient?.displayName || null}
         />
-      ) : failure ? (
+      ) : null}
+      {issue && (failure || waitFailure) ? <AgentDiagnosis post={post} diagnosis={diagnosis} renderAction={renderAgentAction} /> : null}
+      {issue ? null : failure ? (
         /* A failure that asks nothing of the owner yet: pendpost is still retrying, the held
            post's footer "Try again" is the recovery, or the re-fire budget is spent and the
            way out is posting it by hand. */
         <div
           role={failureRetrying ? 'status' : 'alert'}
+          data-failure-banner=""
           className={`space-y-2 rounded-xl px-3 py-2.5 ring-1 ${failureRetrying ? 'bg-zinc-500/10 ring-zinc-500/20' : 'bg-red-500/10 ring-red-500/25'}`}
         >
           <p className={`flex items-start gap-1.5 text-xs font-bold ${failureRetrying ? STATUS_INK.ok : 'text-red-700 dark:text-red-300'}`} title={failureCopy && !failureCopy.known ? failureCopy.raw || undefined : undefined}>
@@ -1692,12 +1791,16 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
             </p>
           ) : null}
           <RetryLine retry={failureRetry} />
-          <div className="flex flex-wrap items-center gap-2">
+          {/* empty:hidden: with nothing to say and no button (the held upload-limit sentence
+              above already said it), the row takes no room. */}
+          <div className="flex flex-wrap items-center gap-2 empty:hidden">
             {/* A 14rem basis: on a phone the action wraps under the sentence instead of
                 squeezing it into a one-word column. */}
-            <p className="min-w-0 flex-[1_1_14rem] text-[11px] text-zinc-600 dark:text-zinc-300">
-              {failureLine ? t(failureLine, { lane: failureLaneName }) : null}
-            </p>
+            {failureLine ? (
+              <p className="min-w-0 flex-[1_1_14rem] text-[11px] text-zinc-600 dark:text-zinc-300">
+                {t(failureLine, { lane: failureLaneName })}
+              </p>
+            ) : null}
             {/* The ONE recommended next action for the class (lib/failurePrompt.js). */}
             {failureCls === 'stopped' ? (
               <ActionButton
@@ -1716,9 +1819,35 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
             ) : null}
             {/* Copy prompt for your agent: the recommended action itself when the platform's
                 answer does not say what to change, a glyph beside the action otherwise. */}
-            <CopyPromptButton prompt={failurePrompt(failureCls)} labeled={failureCls === 'unknown'} />
+            {agentAnswered && failureCls !== 'unknown' ? null : <CopyPromptButton prompt={failurePrompt(failureCls)} labeled={failureCls === 'unknown'} />}
           </div>
+          {/* Reason, attempts, the held line, THEN the agent's look (side-by-side round 3). */}
+          <AgentDiagnosis post={post} diagnosis={diagnosis} renderAction={renderAgentAction} />
           <FailureDetails failure={rawWhy ? { ...failure, message: null } : failure} attempts={failureRows} failedCount={failureFailed} />
+        </div>
+      ) : waitFailure ? (
+        /* A failure pendpost rides out on its own (YouTube's daily upload limit): neutral ink,
+           what happened, when it tries again, the agent's look, and Try now. */
+        <div role="status" data-wait-banner="" className="space-y-2 rounded-xl bg-zinc-500/10 px-3 py-2.5 ring-1 ring-zinc-500/20">
+          <p className={`flex items-start gap-1.5 text-xs font-bold ${STATUS_INK.ok}`}>
+            <Clock size={13} aria-hidden="true" className="mt-px shrink-0" />
+            {t(waitUpload ? 'postDetail.wait.uploadLimit' : 'postDetail.wait.retry', { lane: waitLaneName })}
+          </p>
+          {/* Each thing once: what happened and when pendpost tries again, then the tries. */}
+          <p data-wait-body="" className="select-text break-words text-xs text-zinc-600 dark:text-zinc-300">
+            {waitUpload
+              ? t('postDetail.wait.uploadLimitBody', { lane: waitLaneName, when: fmtSoon(waitAt) })
+              : `${humanizeFailure(waitFailure, t).text} ${t('postDetail.wait.next', { when: fmtSoon(waitAt) })}`}
+            {waitTries ? ` ${waitTries}` : ''}
+          </p>
+          <AgentDiagnosis post={post} diagnosis={diagnosis} renderAction={renderAgentAction} extra={agentAnswered && agentAction(diagnosis, t).type !== 'try_again' ? waitTryNow : null} />
+          {agentAnswered ? null : (
+            <div className="flex flex-wrap items-center gap-2">
+              {waitTryNow}
+              <CopyPromptButton prompt={() => agentPrompt({ post, failure: waitFailure, cls: 'wait', findings: validatorFindings(platformValidate, waitFailure.lane || null), attempts: failureAttempts(post, waitFailure.lane || null), failedCount: failedAttemptCount(post, waitFailure.lane || null), clientName: activeClient?.displayName || null, laneName: waitLaneName })} />
+            </div>
+          )}
+          <FailureDetails failure={waitFailure} attempts={failureAttempts(post, waitFailure.lane || null)} failedCount={failedAttemptCount(post, waitFailure.lane || null)} />
         </div>
       ) : null}
       {/* WHERE THIS POST GOES, first. The one post type whose whole meaning lives
@@ -2167,22 +2296,9 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
           <p className={`whitespace-pre-wrap rounded-xl p-3 text-sm ${INNER_SURFACE}`}>{post.approvalNote}</p>
         </div>
       ) : null}
-      {post.media.file ? (
-        <div className="space-y-1">
-          <p className={EYEBROW}>{t('postDetail.section.file')}</p>
-          <div className={`flex flex-wrap items-center gap-2 rounded-xl px-3 py-2 text-xs ${INNER_SURFACE}`}>
-            <span className="break-all font-bold">{post.media.file}</span>
-            {post.media.bytes ? <span className="text-zinc-600 dark:text-zinc-400">{fmtBytes(post.media.bytes)}</span> : null}
-            {/* The glyph follows the actual file, not the post type: a JPEG on a
-                media-backed post used to read FileVideo regardless. */}
-            <IconBadge
-              icon={post.media.exists ? (isImageMedia(post.media) ? FileImage : FileVideo) : FileX2}
-              tone={post.media.exists ? 'ok' : 'warn'}
-              label={post.media.exists ? t('postDetail.file.present') : t('postDetail.file.missing')}
-            />
-          </div>
-        </div>
-      ) : null}
+      {/* The file row: name, size, present/missing, and on a video post the
+          media-after-posting choice (docs/specs/media-cleanup.md 5.6). */}
+      {post.media.file ? <MediaFileRow post={post} /> : null}
       {/* Spec 05: the album's slide strip used to live HERE, as a read-only grid that
           was blind to the 0-slide and 1-slide cases and sat in the left column while the
           media pane showed a red "no media" error. Both are now the ONE album render in
@@ -2322,7 +2438,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                   mechanism stays with the one delivery statement in the Platforms section.
                   V6: a post awaiting client sign-off never reads as overdue-red (spec 48
                   section 4.6); the awaiting chip carries the honest state. */}
-              {reviewClamp ? null : <PostStatusPill post={post} setup={postSetup} />}
+              {reviewClamp ? null : <PostStatusPill post={post} setup={postSetup} word={waitUpload ? 'waitingUpload' : null} />}
               <ReviewStatusChip post={post} />
               {/* P3: a lane the post is live on is a link to the live post (its glyph plus the
                   external-link mark, "View on X" on hover); a lane still waiting is its plain

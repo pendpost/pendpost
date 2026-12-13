@@ -38,9 +38,11 @@ import Cloud from './components/Cloud.jsx';
 import Radar from './components/Radar.jsx';
 import FirstRunEmptyState from './components/FirstRunEmptyState.jsx';
 import NeedsYouTray, { NeedsYouToggle, useTrayFold } from './components/NeedsYouTray.jsx';
+import { useTraySnoozes } from './components/NeedsYouLine.jsx';
 import { SPOT_EVENT } from './lib/spotJump.js';
 import { groupIssues, postIssue } from './lib/postIssue.js';
-import { systemRows } from './lib/needsYou.js';
+import { systemRows, withoutSnoozed } from './lib/needsYou.js';
+import { lineFingerprint } from './lib/needsYouLine.js';
 import { usePlannerRunNow } from './components/PlannerRunNow.jsx';
 import { RowMenu } from './components/ui/RowMenu.jsx';
 import ActivityCheckNow from './components/ActivityCheckNow.jsx';
@@ -664,9 +666,12 @@ export default function App() {
   const cloudKey = `${delivery.cloud.count}|${delivery.cloud.health}|${delivery.cloud.reason}|${delivery.cloud.names.join(',')}`;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const trayCloud = useMemo(() => delivery.cloud, [cloudKey]);
+  // A failure line the viewer put away with "Keep the plan" stays out of the tray AND the count
+  // until its retry time, or until a new failure arrives on it (lib/needsYou.js withoutSnoozed).
+  const traySnoozes = useTraySnoozes();
   const traySystem = useMemo(
-    () => systemRows(pendpostHealth, { posts: trayPosts, groups: trayGroups, setupFor: issueSetup, activeClientId, cloud: trayCloud }),
-    [pendpostHealth, trayPosts, trayGroups, issueSetup, activeClientId, trayCloud],
+    () => withoutSnoozed(systemRows(pendpostHealth, { posts: trayPosts, groups: trayGroups, setupFor: issueSetup, activeClientId, cloud: trayCloud }), traySnoozes, lineFingerprint),
+    [pendpostHealth, trayPosts, trayGroups, issueSetup, activeClientId, trayCloud, traySnoozes],
   );
   // Where the tray (or its folded icon) has a place: the planner with campaigns, or another
   // project that needs the owner (the zero-campaign first-run panel keeps its own checklist).

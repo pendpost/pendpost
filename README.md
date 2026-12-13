@@ -116,7 +116,7 @@ Any stdio MCP client (set `PENDPOST_ROOT` to an absolute folder, otherwise an `n
 
 `--stdio` attaches to a running pendpost: if the dashboard (or another client) already answers on `127.0.0.1:8090`, the stdio process proxies to that instance instead of starting a second server, so the dashboard and several MCP clients can run side by side. Set `PENDPOST_STDIO_ATTACH=off` to disable this.
 
-Low on context? The full server lists 138 tools. Set `PENDPOST_TOOLSET=core` in the stdio `env` block (or use `http://127.0.0.1:8090/mcp?toolset=core` over HTTP) to expose only the 17 core draft-and-schedule tools (approval stays with you, in the dashboard).
+Low on context? The full server lists 141 tools. Set `PENDPOST_TOOLSET=core` in the stdio `env` block (or use `http://127.0.0.1:8090/mcp?toolset=core` over HTTP) to expose only the 17 core draft-and-schedule tools (approval stays with you, in the dashboard).
 
 Advanced / dev (HTTP transport): pendpost also serves MCP over streamable-HTTP at `/mcp`. This needs the server already running via `npx pendpost`:
 
@@ -204,7 +204,7 @@ All optional. Set them in your shell, in the `env` block of an MCP client config
 | `PENDPOST_ROOT` | absolute folder (default: the install dir) | Workspace for drafts, config and `.env`. Set it for `npx` and stdio installs, so data does not live in the npm cache. |
 | `PENDPOST_CLI_STYLE` | `auto`, `npx`, `node` | Which command form pendpost shows for setup ceremonies (`pendpost_health` `connectAction`, fixes, playbook steps, MCP instructions). `node` is `node scripts/<x>-social.mjs ...`, `npx` is `npx -y pendpost connect <platform>` / `run`. `auto` picks `node` in a git checkout and `npx` everywhere else. |
 | `PENDPOST_STDIO_ATTACH` | `auto`, `off` | With `auto`, `pendpost --stdio` attaches to a pendpost already running on `PENDPOST_PORT` (default 8090) instead of starting a second server. `off` always serves in-process. |
-| `PENDPOST_TOOLSET` | `full`, `core`, or a comma list of group and tool names (for example `core,comments,radar`) | Filters what `tools/list` returns. `full` is all 138 tools; `core` is 17 draft-and-schedule tools (about 49k characters instead of about 271k), for agents with a tight context budget. The env var applies to stdio; over HTTP use `/mcp?toolset=core` per connection. Every tool stays callable. |
+| `PENDPOST_TOOLSET` | `full`, `core`, or a comma list of group and tool names (for example `core,comments,radar`) | Filters what `tools/list` returns. `full` is all 141 tools; `core` is 17 draft-and-schedule tools (about 49k characters instead of about 271k), for agents with a tight context budget. The env var applies to stdio; over HTTP use `/mcp?toolset=core` per connection. Every tool stays callable. |
 | `PENDPOST_PORT`, `PENDPOST_HOST` | `8090`, `127.0.0.1` | Where the dashboard, REST and `/mcp` bind. |
 | `PENDPOST_MODE` | `mock` | Demo fixture: every lane uses the credential-free mock driver. |
 
@@ -214,7 +214,7 @@ Captions run through a brand-lint pass before they can publish. The rule set liv
 
 ## Architecture
 
-pendpost is one zero-dependency Node process (`server.mjs`) with four faces: a REST API at `/api`, an MCP server at `/mcp` (streamable-HTTP, JSON-RPC 2.0, 138 tools), a `/media` face that range-streams local files under `data/`, and `/`, which serves the built React dashboard from `app/dist`. Backend logic lives in `lib/*.mjs`. There are 14 publish engines in `scripts/` - one per platform (`meta-social.mjs` handles Facebook and Instagram) - each spawned as a subprocess on a scheduler tick or on demand and each emitting a JSON envelope. Plans and state are local JSON. The workspace root holding `.env`, `config.json`, `state.json`, and `data/` is overridable via `PENDPOST_ROOT` (default: the install dir).
+pendpost is one zero-dependency Node process (`server.mjs`) with four faces: a REST API at `/api`, an MCP server at `/mcp` (streamable-HTTP, JSON-RPC 2.0, 141 tools), a `/media` face that range-streams local files under `data/`, and `/`, which serves the built React dashboard from `app/dist`. Backend logic lives in `lib/*.mjs`. There are 14 publish engines in `scripts/` - one per platform (`meta-social.mjs` handles Facebook and Instagram) - each spawned as a subprocess on a scheduler tick or on demand and each emitting a JSON envelope. Plans and state are local JSON. The workspace root holding `.env`, `config.json`, `state.json`, and `data/` is overridable via `PENDPOST_ROOT` (default: the install dir).
 
 ## Platforms
 

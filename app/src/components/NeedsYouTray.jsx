@@ -37,7 +37,7 @@
 // from App, which computes them once for both, so the badge and the tray can never disagree.
 import { useCallback, useState } from 'react';
 import { useIsPhone } from '../lib/useIsPhone.js';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Bot, ChevronDown, ChevronRight, ChevronUp, CloudAlert, Cloud as CloudIcon, FileWarning, Loader2, PauseCircle, Play, ShieldAlert, Trash2, TriangleAlert } from 'lucide-react';
 import { Tip } from './ui/Tooltip.jsx';
 import { setSchedulerRunning, deletePost } from '../lib/api.js';
@@ -49,6 +49,9 @@ import { problemCodeText } from '../lib/blockerText.js';
 import { useAgentFixes, doneFixes } from '../lib/agentFix.js';
 import { canApprovePost } from '../lib/postActions.js';
 import IssueFixButton from './IssueFixButton.jsx';
+import NeedsYouLine, { TrayGear } from './NeedsYouLine.jsx';
+import { useAgentDiagnoses, diagnosisFor, diagnosisState } from '../lib/agentDiagnose.js';
+import { lineFailure, groupFailure, groupReason } from '../lib/needsYouLine.js';
 import { FixButton, reasonGone } from './CloudIssues.jsx';
 import { PLATFORM_META } from './ui.jsx';
 import { Button } from './ui/Button.jsx';
@@ -61,6 +64,9 @@ const GROUP_FIXES = new Set(['connect', 'reconnect', 'resume', 'cloud']);
 // The causes whose button already says the verb ("Connect", "Reconnect"): on a phone their
 // line shortens to "LinkedIn · 4 posts" so the button keeps its place on the same line.
 const SHORT_ON_PHONE = new Set(['connect', 'reconnect']);
+// The system rows that are a post's failure: each is one NeedsYouLine (reason first, the agent's
+// sentence, the one fix).
+const FAILURE_ROWS = new Set(['post', 'atRisk']);
 // How many lines show before the rest fold into "n more".
 export const TRAY_CAP = 3;
 
@@ -229,6 +235,15 @@ export default function NeedsYouTray({
   // Which other projects' lines are open (by client id), each folded by default.
   const [openProjects, setOpenProjects] = useState(() => new Set());
   const fixed = useTrayFixed(posts, allClients);
+  const phone = useIsPhone();
+  // The agent's first look at each failure line (lib/agentDiagnose.js): read only while a line
+  // could show one.
+  const failureRows = system.filter((r) => FAILURE_ROWS.has(r.type));
+  // A cause group whose posts already failed reads as a failure line too (rows 3 to 5 of the pick).
+  const failingGroups = groups.some((g) => groupFailure(g));
+  const hasFailureLines = failureRows.length > 0 || failingGroups;
+  const { data: diagnoseData } = useAgentDiagnoses({ all: allClients, enabled: hasFailureLines });
+  const { data: hostHealth } = useQuery({ queryKey: ['health'], enabled: false });
   const { own, others } = splitByProject(groups, { activeClientId, allClients });
   const count = needsYouCount(own, system);
   if (!groups.length && !system.length && !fixed.length) return null;
@@ -372,32 +387,23 @@ export default function NeedsYouTray({
           </Row>
         );
       }
-      case 'atRisk': {
-        // P11: the lane's last publish failed; its upcoming posts may fail the same way. The
-        // one step is to look at the failed post (its own banner has the fix).
-        return (
-          <Row
-            key={row.key}
-            glyph={<LaneGlyph lane={row.lane} fallback={ShieldAlert} />}
-            action={row.postId ? reviewButton(t('atRisk.openFailed'), undefined, () => onOpenPost?.(row.post || { campaign: row.campaign, id: row.postId })) : null}
-          >
-            <span className="block truncate">
-              <span className="font-medium">{t('tray.atRisk', { lane: laneLabel(row.lane) })}</span>
-              {row.count ? <span className="text-zinc-500 dark:text-zinc-400"> · {t('tray.atRisk.count', { count: row.count })}</span> : null}
-            </span>
-          </Row>
-        );
-      }
+      case 'atRisk':
       case 'post': {
-        const post = row.post || { campaign: row.campaign, id: row.postId };
+        // A post that did not go out, one held before its slot, or a lane whose last post failed
+        // (P11): the reason first, the agent's first look, the one fix (NeedsYouLine).
+        const failure = lineFailure(row);
+        const diagnosis = row.postId ? diagnosisFor(diagnoseData, { campaign: row.campaign, postId: row.postId, clientId: row.post?.clientId || null, failure: row.post?.lastFailure ? failure : null, fallback: row.diagnosis }) : null;
         return (
-          <Row
+          <NeedsYouLine
             key={row.key}
-            glyph={<LaneGlyph lane={row.post?.platforms?.[0]} />}
-            action={reviewButton(t('tray.system.open'), undefined, () => onOpenPost?.(post))}
-          >
-            <span className="block truncate">{t('tray.system.post', { title: postDisplayTitle(row.post, row.postId) })}</span>
-          </Row>
+            row={row}
+            diagnosis={diagnosis}
+            phone={phone}
+            glyph={<LaneGlyph lane={row.lane || row.post?.platforms?.[0]} fallback={ShieldAlert} />}
+            onOpenPost={onOpenPost}
+            onEdit={onEdit}
+            onNavigate={onNavigate}
+          />
         );
       }
       default:
@@ -405,9 +411,42 @@ export default function NeedsYouTray({
     }
   };
 
+  // The agent's look that speaks for a group: the newest failing post's answer, else the newest
+  // look still running, else none.
+  const groupDiagnosis = (group) => {
+    const failing = (group.posts || []).filter((p) => p?.lastFailure)
+      .sort((a, b) => String(b.lastFailure.at || '').localeCompare(String(a.lastFailure.at || '')));
+    const looks = failing.map((p) => diagnosisFor(diagnoseData, { campaign: p.campaign, postId: p.id, clientId: p.clientId || null, failure: p.lastFailure, fallback: p.agentDiagnosis || null }));
+    return looks.find((d) => diagnosisState(d) === 'done') || looks.find((d) => diagnosisState(d) === 'running') || null;
+  };
+
   // `nested`: the line sits under its project's line, which already names the project.
   const groupRow = (group, nested = false) => {
     const short = SHORT_ON_PHONE.has(group.fix?.type);
+    const gf = groupFailure(group);
+    if (gf) {
+      // The pick's V2 line for a cause: the newest failure's reason with the count, the agent's
+      // sentence (or the newest failing post's title: the count is in the reason already), the
+      // group's own fix until the agent answers.
+      const many = group.posts.length > 1;
+      return (
+        <NeedsYouLine
+          key={groupKey(group)}
+          row={{ key: groupKey(group), type: 'group', campaign: gf.post.campaign, postId: gf.post.id, post: gf.post, lane: gf.failure.lane || group.lane }}
+          diagnosis={groupDiagnosis(group)}
+          phone={phone}
+          glyph={group.fix?.type === 'cloud' ? <CloudIcon size={15} className={SYSTEM_GLYPH} aria-hidden="true" /> : <LaneGlyph lane={group.lane} />}
+          reasonText={groupReason(t, group, { hostOs: hostHealth?.os || null })}
+          reasonShort={groupReason(t, group, { hostOs: hostHealth?.os || null, short: true })}
+          defaultAction={groupAction(group)}
+          extra={nested ? null : projectChip(group.posts[0])}
+          indent={nested}
+          onOpen={() => (many ? onOpenPost?.(group.posts[0], group.posts) : onOpenPost?.(group.posts[0]))}
+          onEdit={onEdit}
+          onNavigate={group.clientId ? (p, platform, opts) => onNavigate?.(p, platform, opts, group.clientId) : onNavigate}
+        />
+      );
+    }
     return (
       <Row
         key={groupKey(group)}
@@ -495,6 +534,7 @@ export default function NeedsYouTray({
             </span>
           ) : null}
         </h2>
+        {hasFailureLines ? <TrayGear onNavigate={onNavigate} /> : null}
         {onCollapse ? (
           <Tip label={t('tray.hide')}>
             <button
@@ -504,7 +544,7 @@ export default function NeedsYouTray({
               aria-controls="planner-tray"
               data-tray-hide=""
               onClick={() => onCollapse(trayKeys(groups, system, fixed))}
-              className={`${TAP_TARGET} ml-auto grid h-7 w-7 shrink-0 place-items-center rounded-xl text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-white`}
+              className={`${TAP_TARGET} ${hasFailureLines ? '' : 'ml-auto'} grid h-7 w-7 shrink-0 place-items-center rounded-xl text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-white`}
             >
               <ChevronUp size={15} aria-hidden="true" />
             </button>

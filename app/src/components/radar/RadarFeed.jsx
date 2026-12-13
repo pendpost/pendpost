@@ -105,6 +105,15 @@ function signalWhere(signal) {
 }
 // The proper-noun label for a source, externalized so both locales carry it.
 const sourceLabel = (t, id) => t(`radar.source.${id}`);
+// A feed item a relay (a self-hosted RSSHub) served from a known platform carries `platform`
+// (lib/radar-feed.mjs feedLinkPlatform, validated server-side against the same set). The row
+// then speaks that platform: its brand glyph where the Studio has one (Threads has no brand mark
+// yet, so it keeps the feed glyph) and its name in every label ("Open on Threads", not "Open on
+// Feeds"). `source` stays 'feed' for filters, grouping and scan accounting.
+const FEED_PLATFORM_IDS = ['threads', 'tiktok', 'youtube', 'linkedin', 'pinterest', 'instagram', 'facebook', 'bluesky', 'x', 'reddit', 'hackernews', 'github'];
+const signalOrigin = (signal) => (signal && signal.source === 'feed' && FEED_PLATFORM_IDS.includes(signal.platform) ? signal.platform : signal && signal.source);
+const signalMeta = (signal) => SOURCE_META[signalOrigin(signal)] || PLATFORM_META[signalOrigin(signal)] || SOURCE_META[signal && signal.source] || { Icon: Radio, color: '' };
+const signalLabel = (t, signal) => sourceLabel(t, signalOrigin(signal));
 
 // Reusable button treatments for the signal card's action bar. ONE primary per card (canon #4)
 // gets BTN_PRIMARY (filled brand); everything else is BTN_QUIET (ring) or BTN_GHOST (text). The
@@ -120,7 +129,7 @@ const sourceLabel = (t, id) => t(`radar.source.${id}`);
 // move it keeps its words; beside another primary it is a glyph whose Tip and name say the same.
 function OpenPill({ signal, accounts, t, primary }) {
   if (!signal.url) return null;
-  const label = t('radar.signal.openOn', { platform: sourceLabel(t, signal.source) });
+  const label = t('radar.signal.openOn', { platform: signalLabel(t, signal) });
   const href = mastodonThreadUrl(signal, accounts);
   return primary ? (
     <Tip label={t('radar.signal.openThread')}>
@@ -218,7 +227,7 @@ function CopyOpenBtn({ signal, accounts, text, t }) {
   }
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Tip label={t('radar.reply.copyOpen.tip', { platform: sourceLabel(t, signal.source) })}>
+      <Tip label={t('radar.reply.copyOpen.tip', { platform: signalLabel(t, signal) })}>
         <button type="button" onClick={go} className={BTN_PRIMARY} aria-live="polite">
           {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
           {copied ? t('radar.reply.copied') : t('radar.reply.copyOpen')}
@@ -1111,7 +1120,7 @@ const clock = (iso) => { try { return iso ? fmtTime(iso) : ''; } catch { return 
 function engageStateOf(signal, t) {
   const e = signal.engage || null;
   const decision = signal.decision || null;
-  const platform = sourceLabel(t, signal.source);
+  const platform = signalLabel(t, signal);
   // A skip decision never becomes an action row, so the decision itself carries the state.
   if (!e) {
     if (decision && decision.kind === 'skip') {
@@ -1346,7 +1355,7 @@ function QueryChip({ id, label, query, onEdit, onDelete, t }) {
 // unknown tag renders nothing rather than a raw enum (canon: humanize machine labels).
 const SIGNAL_TAGS = ['buying-question', 'alternative-seeking', 'competitor-mention', 'pain-described'];
 function SignalRow({ signal, accounts, watched, grouped = false, isNew = false, replyIncapable, copyCapable, isKarma = false, isPostIdea = false, isMention = false, campaigns, radarReplies, draftMinScore = 30, queryLabel, queryOf, onDeleteQuery, onQueueReply, onApproveDraft, onDismiss, onLess, onMore, onWatch, onNavigate, onNewPost, onOpenPost, onDraftNow, draftingNow = false, draftFailed = false, agentBusy = false, agentReady = false, t }) {
-  const src = SOURCE_META[signal.source] || { Icon: Radio, color: '' };
+  const src = signalMeta(signal);
   const SrcIcon = src.Icon;
   const [replyOpen, setReplyOpen] = useState(false);
   // The card's OVERVIEW state (the owner: "click on an item and see everything"). Collapsed, the
@@ -1526,7 +1535,7 @@ function SignalRow({ signal, accounts, watched, grouped = false, isNew = false, 
 
   // --- Spec 50 S5: the engage row's own controls -------------------------------------
   const engageKind = kindWords(engageRow?.kinds, t)[0] || t('radar.engage.kind.reply');
-  const enginePlatform = sourceLabel(t, signal.source);
+  const enginePlatform = signalLabel(t, signal);
   const runEngage = async (fn, fallbackKey) => {
     setEngageBusy(true);
     setEngageError(null);
@@ -1590,7 +1599,7 @@ function SignalRow({ signal, accounts, watched, grouped = false, isNew = false, 
           one control). Status sits right-aligned, one pill, always a next step. */}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <SrcIcon size={14} className={src.color} aria-hidden="true" />
-        <span className="sr-only">{sourceLabel(t, signal.source)}</span>
+        <span className="sr-only">{signalLabel(t, signal)}</span>
         {/* Found since your last visit: the row's brand wash says it (R3 retired the "Frisch"
             chip as a second voice for the same fact). A screen reader gets the word, since the
             wash is colour only. */}
@@ -1906,7 +1915,7 @@ function SignalRow({ signal, accounts, watched, grouped = false, isNew = false, 
             {copyCapable && !hasDraft && !replied && !engageHandles ? (
               // Hidden while the policy handles this row (above): the hint tells the owner to
               // go and paste the answer themselves, which is the exact chore engage removed.
-              <span className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('radar.copy.byHand', { source: t(`radar.source.${signal.source}`) })}</span>
+              <span className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('radar.copy.byHand', { source: signalLabel(t, signal) })}</span>
             ) : null}
           </>
         )}
@@ -2052,4 +2061,4 @@ function SignalRow({ signal, accounts, watched, grouped = false, isNew = false, 
 // RowMenu + sourceLabel are exported for the "Needs you" strip (spec 50 P5a): an ask row and a
 // signal row must carry the SAME overflow and the same platform words, and a second copy of
 // either is how two surfaces drift apart.
-export { SignalRow, JobRow, AgentNote, BacklogRow, EngageStatus, sourceLabel, tierOf, SOURCE_META, SIGNAL_FILTERS, JOB_OWNED_LANE_REASONS, INLINE_ACTION };
+export { SignalRow, JobRow, AgentNote, BacklogRow, EngageStatus, sourceLabel, signalMeta, signalLabel, tierOf, SOURCE_META, SIGNAL_FILTERS, JOB_OWNED_LANE_REASONS, INLINE_ACTION };

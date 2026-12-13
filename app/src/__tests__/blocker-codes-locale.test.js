@@ -19,6 +19,7 @@ const CODES = [
   'blocker.approval',
   'blocker.mediaMissing',
   'blocker.overdue',
+  'blocker.publishHeld',
 ];
 
 describe('pendpost_health blocker codes are fully localized', () => {

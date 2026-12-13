@@ -171,6 +171,79 @@ export function setTrayCollapsed(collapsed, seenKeys = []) {
   } catch { /* ignore */ }
 }
 
+// The Needs you tray's own view (owner's pick 12.12.2026, the tray gear): where the agent's
+// sentence sits on a failure line ('name' = in place of the post name, the default; 'line' = on
+// a second line under the reason; 'chip' = behind a neutral "Why" chip) and whether each line
+// shows the copy-prompt glyph (default shown). Per viewer (localStorage), synced in-module and
+// persisted like the planner density; every reader re-renders through subscribeTrayView.
+const TRAY_VIEW_KEY = 'pendpost-tray-view';
+export const TRAY_PLACEMENTS = Object.freeze(['name', 'line', 'chip']);
+export const TRAY_VIEW_DEFAULT = Object.freeze({ placement: 'name', glyph: true });
+const trayViewListeners = new Set();
+function readTrayView(raw) {
+  try {
+    const v = raw ? JSON.parse(raw) : null;
+    return {
+      placement: TRAY_PLACEMENTS.includes(v?.placement) ? v.placement : TRAY_VIEW_DEFAULT.placement,
+      glyph: typeof v?.glyph === 'boolean' ? v.glyph : TRAY_VIEW_DEFAULT.glyph,
+    };
+  } catch { return { ...TRAY_VIEW_DEFAULT }; }
+}
+let _trayView = { ...TRAY_VIEW_DEFAULT };
+try {
+  _trayView = readTrayView(typeof localStorage !== 'undefined' ? localStorage.getItem(TRAY_VIEW_KEY) : null);
+} catch { /* localStorage unavailable (private mode) */ }
+export function getTrayView() { return _trayView; }
+// A partial patch; null resets to the defaults ("Back to default").
+export function setTrayView(patch) {
+  _trayView = patch === null ? { ...TRAY_VIEW_DEFAULT } : readTrayView(JSON.stringify({ ..._trayView, ...patch }));
+  try {
+    if (_trayView.placement === TRAY_VIEW_DEFAULT.placement && _trayView.glyph === TRAY_VIEW_DEFAULT.glyph) localStorage.removeItem(TRAY_VIEW_KEY);
+    else localStorage.setItem(TRAY_VIEW_KEY, JSON.stringify(_trayView));
+  } catch { /* ignore */ }
+  trayViewListeners.forEach((fn) => fn());
+}
+export function subscribeTrayView(fn) {
+  trayViewListeners.add(fn);
+  return () => trayViewListeners.delete(fn);
+}
+
+// "Keep the plan" (the agent said wait): the owner puts ONE failure line away until its retry
+// time, per viewer. { [lineKey]: { until: iso, fingerprint } }. The line comes back at `until`, or
+// at once when a NEW failure (another fingerprint) arrives on it. Synced in-module like the view.
+const TRAY_SNOOZE_KEY = 'pendpost-tray-snoozes';
+const snoozeListeners = new Set();
+let _traySnoozes = {};
+try {
+  const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(TRAY_SNOOZE_KEY) : null;
+  const v = raw ? JSON.parse(raw) : null;
+  if (v && typeof v === 'object' && !Array.isArray(v)) _traySnoozes = v;
+} catch { /* localStorage unavailable, or a hand-edited value */ }
+export function getTraySnoozes() { return _traySnoozes; }
+function writeTraySnoozes(next) {
+  _traySnoozes = next;
+  try {
+    if (Object.keys(next).length) localStorage.setItem(TRAY_SNOOZE_KEY, JSON.stringify(next));
+    else localStorage.removeItem(TRAY_SNOOZE_KEY);
+  } catch { /* ignore */ }
+  snoozeListeners.forEach((fn) => fn());
+}
+export function snoozeTrayLine(key, { until, fingerprint = null }) {
+  // Expired entries go on every write, so the store never grows past the lines in view.
+  const now = Date.now();
+  const kept = Object.fromEntries(Object.entries(_traySnoozes).filter(([, s]) => Date.parse(s?.until || '') > now));
+  writeTraySnoozes({ ...kept, [key]: { until, fingerprint } });
+}
+export function unsnoozeTrayLine(key) {
+  if (!(key in _traySnoozes)) return;
+  const { [key]: _gone, ...rest } = _traySnoozes; // eslint-disable-line no-unused-vars
+  writeTraySnoozes(rest);
+}
+export function subscribeTraySnoozes(fn) {
+  snoozeListeners.add(fn);
+  return () => snoozeListeners.delete(fn);
+}
+
 // Sidebar rail width in px: a client-side display preference (localStorage), synced
 // in-module and persisted, mirroring the card-accent pattern above. The rail is a
 // fixed 240px drawer below lg, so this only ever applies to the desktop rail; the
@@ -358,6 +431,51 @@ export function fmtRowWhen(iso) {
     return p.value;
   }).join('').trim();
   return `${day} · ${fmtTime(iso)}`;
+}
+
+// Day + short month in the display locale, the abbreviation dot dropped like fmtRowWhen:
+// de-CH "18. Dez", en-US "Dec 18". For a date that needs no time or year (the media row's
+// "Deletes 18 Dec"). Returns '' for an unparseable value.
+export function fmtDayMonthName(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const parts = new Intl.DateTimeFormat(dateLocale(), { timeZone: TZ, day: 'numeric', month: 'short' }).formatToParts(date);
+  return parts.map((p) => (p.type === 'month' ? p.value.replace(/\.$/, '') : p.value)).join('').trim();
+}
+
+// A tight "28.11 23:29" (de-CH) / "11/28 11:29 PM" (en-US) for a line that names a moment and
+// has no room for the year or the weekday (the Needs you tray's offline window).
+// Day and month only ("09.12" in a Swiss project): "the sign-in expired 09.12".
+export function fmtDayMonth(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat(dateLocale(), { timeZone: TZ, day: '2-digit', month: '2-digit' }).format(date).replace(/\.$/, '');
+}
+export function fmtDayMonthTime(iso) {
+  const dm = fmtDayMonth(iso);
+  return dm ? `${dm} ${fmtTime(iso)}` : '';
+}
+
+// A window between two moments, the second end without its date when both fall on the same
+// day or within 24 hours ("28.11 23:29 to 02:54"). Composed around the range word: no dash.
+export function fmtWindow(fromIso, toIso) {
+  const from = Date.parse(fromIso || '');
+  const to = Date.parse(toIso || '');
+  if (!Number.isFinite(from)) return '';
+  if (!Number.isFinite(to) || to <= from) return fmtDayMonthTime(fromIso);
+  const end = to - from < 86_400_000 ? fmtTime(toIso) : fmtDayMonthTime(toIso);
+  return `${fmtDayMonthTime(fromIso)} ${rangeWord()} ${end}`;
+}
+
+// When something happens next, spoken short: the time alone today, "tomorrow 05:30", otherwise
+// "20.01 05:30". The tray's "tries again ..." and "retries ..." read it.
+export function fmtSoon(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const diff = dayIndex(dayKey(date)) - dayIndex(dayKey(new Date()));
+  if (diff === 0) return fmtTime(iso);
+  if (diff === 1) return makeT(getActiveLocale())('tray.when.tomorrow', { time: fmtTime(iso) });
+  return fmtDayMonthTime(iso);
 }
 
 export function fmtDayShort(date) {
@@ -771,6 +889,9 @@ export const ROW_STATUS_META = {
   edited: { cls: AMBER_PILL, bar: '', strip: '', Icon: AlertTriangle },
   blocked: { cls: AMBER_PILL, bar: '', strip: '', Icon: PlugZap },
   postYourself: { cls: SKY_PILL, bar: '', strip: '', Icon: Copy },
+  // A post riding out YouTube's daily upload limit (publishRetry): approved, but not uploaded
+  // yet. The post detail says so instead of a green "Approved" (owner's pick, 12.12.2026).
+  waitingUpload: { cls: STAIR.halted.cls, bar: '', strip: '', Icon: Clock },
 };
 
 // Title-case a campaign id's base segment: "meta-rollout" -> "Meta Rollout". A version number
@@ -1802,6 +1923,9 @@ const FIELD_PLATFORMS = {
   // disclosure. Set through MCP/API only; PostDetail shows them read-only when set.
   youtubeCategoryId: ['youtube'],
   containsSyntheticMedia: ['youtube'],
+  // The post's own language (a BCP-47 tag): YouTube declares the upload in it in place
+  // of the brand's content language. Set through MCP/API; PostDetail shows it read-only.
+  language: ['youtube'],
   // LinkedIn per-post author target (Company Page vs the member's personal
   // profile). LinkedIn-exclusive - the engine reads liAuthor only on that lane.
   liAuthor: ['linkedin'],
@@ -1937,6 +2061,8 @@ export function fieldRelevance(platforms = [], type = 'reel') {
     // Issue #39: YouTube category + synthetic-content disclosure (read-only review rows).
     youtubeCategoryId: has('youtube'),
     containsSyntheticMedia: has('youtube'),
+    // The post's own language (read-only review row, YouTube is the lane that sends it).
+    language: has('youtube'),
     // LinkedIn per-post author target - shown only when LinkedIn is a target lane.
     liAuthor: has('linkedin'),
     // Spec 14: rich link/CTA - Telegram inline CTA buttons + link-preview/
@@ -2037,8 +2163,9 @@ const EDITABLE_FIELDS = [
 // second edit surface for the same flag.
 // Issue #39: youtubeCategoryId + containsSyntheticMedia are set through MCP/API only (no
 // Composer control, owner decision 2026-10-28) and ride here as read-only rows, shown
-// only when set, so the reviewer sees them before approving.
-const EXTRA_FIELDS = ['link', 'image', 'imageUrl', 'redditUrl', 'redditFlairId', 'redditSubreddit', 'isPromo', 'pinBoardSection', 'canonicalUrl', 'blogSlug', 'ghostEmail', 'newsletter', 'emailSegment', 'emailOnly', 'hashtags', 'gbp', 'interactiveStory', 'publishAsDraft', 'youtubeCategoryId', 'containsSyntheticMedia', 'liAuthor', 'tgCta', 'dcEmbed', 'ttInteraction', 'xReplySettings', 'poll'];
+// only when set, so the reviewer sees them before approving. language (the post's own
+// language, sent to YouTube in place of the brand language) rides the same way.
+const EXTRA_FIELDS = ['link', 'image', 'imageUrl', 'redditUrl', 'redditFlairId', 'redditSubreddit', 'isPromo', 'pinBoardSection', 'canonicalUrl', 'blogSlug', 'ghostEmail', 'newsletter', 'emailSegment', 'emailOnly', 'hashtags', 'gbp', 'interactiveStory', 'publishAsDraft', 'youtubeCategoryId', 'containsSyntheticMedia', 'language', 'liAuthor', 'tgCta', 'dcEmbed', 'ttInteraction', 'xReplySettings', 'poll'];
 
 // The platforms (in PLATFORMS order) that `field` feeds on THIS post — its
 // declared platform set intersected with the post's targets. Exported as the ONE rule a
@@ -2333,7 +2460,19 @@ export function postStatusKey(post) {
 // card, but it is still late, still counted, and now still reachable.
 export function isLate(post) {
   if (!post) return false;
-  return post.derivedState === 'overdue' || postStatusKey(post) === 'overdue';
+  if (post.derivedState === 'overdue') return true;
+  // A HELD failure before its slot (a native lane hands off early, e.g. YouTube publishAt)
+  // derives 'publish-failed' (lib/plans.mjs isLatePost): it is failed, not late. It still
+  // reaches the owner as a failure (postIssue / the needs-you set), never as overdue.
+  if (post.derivedState === 'publish-failed' && slotAhead(post)) return false;
+  return postStatusKey(post) === 'overdue';
+}
+
+// The post's slot is still ahead of now. Unknown or unparseable slots read false, so a
+// post without a slot keeps its old treatment.
+function slotAhead(post) {
+  const due = Date.parse(post?.scheduledAt || '');
+  return Number.isFinite(due) && due > Date.now();
 }
 
 // What the ONE attention slot says (the header badge). Studio fix flow (2026-11-01, package
@@ -2385,6 +2524,9 @@ export function isDueNow(post) {
   if (post.editedSinceApproval) return false;
   // A refused post is still due - retrying by hand is the whole recovery, so run-now must
   // keep offering it rather than hiding the one control that resolves the state.
+  // A HELD failure before its slot is not due yet (isLate): its retry is the held
+  // "Try again" on the post, not a run-now.
+  if (post.derivedState === 'publish-failed' && slotAhead(post)) return false;
   if (post.derivedState === 'overdue' || post.derivedState === 'publish-failed') return post.type === 'text' || Boolean(post.media?.exists);
   if (isYouTubeReleaseDue(post)) return true;
   return false;

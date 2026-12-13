@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.16.0] - 2026-12-13
+
+Your agent now takes the first look at every failed publish and suggests one next step, each post can decide what happens to its local video once it is posted, and YouTube uploads stay under the channel's daily limit. A manual `media_cleanup` now deletes only what a post or the project setting asks for; pass `allDone: true` for the old run.
+
+### Added
+
+- Media after posting: each post can say what happens to its local video once it is posted. In the post detail, the file row ends in three icons: project default, delete after posting, keep on this computer, with the outcome beside them ("Deletes Dec 18", "Kept", "Kept by the X post"). Agents set it for many posts in one call with the new `media_after_post` tool (REST `POST /api/media/after-post`), or per post with `mediaAfterPost` and `mediaGraceDays` on `plan_create_post` and `plan_update_post`. These fields are not content, so they never need re-approval. A post that says keep always wins for a file several posts share. The project setting "Delete local media once posted" now picks the channels it covers and can also delete the covers of deleted videos (`posting.mediaCleanup.platforms`, `posting.mediaCleanup.covers`). The default still deletes nothing.
+
+- Your agent takes the first look at every publish failure. When a post fails and waits on you (a publish hold, a failure pendpost stopped retrying, or a failure that puts a lane's next posts at risk), pendpost asks your own connected agent once per failure. It reads the post, the attempts and the connections (read-only) and answers with one sentence, the cause and one next step (`try_again`, `wait`, `reconnect`, `edit`, `fix_with_agent`, `open_setup`, `post_manually`, `discard` or `none`). pendpost checks that step against what the post can actually do and swaps an impossible one for its own recovery. On by default through `posting.agent.autoDiagnose` (owner-only), at most 20 looks per project per day (set 5, 10, 20 or 50 with `posting.agent.diagnosePerDay`, owner-only), one at a time, 3 minutes each. Ask again with the new `agent_diagnose_post` tool or `POST /api/plans/<campaign>/posts/<postId>/agent-diagnose`; read the verdicts from `GET /api/agent-diagnose`, from `plan_get` (`agentDiagnosis`) and from the `pendpost_health` blockers (`diagnosis`). Without a connected agent nothing runs and the engine's own reason stays the answer
+- YouTube: a post can say which language it is in. Set `language` (a BCP-47 tag such as `"de"` or `"de-CH"`) on a post through `plan_create_post`, `plan_update_post` or the `/api` post routes, and YouTube gets that language for the video (`defaultLanguage` and `defaultAudioLanguage`) in place of the brand language. This is for a brand that posts in more than one language from one channel. A post without `language` keeps the brand language (`posting.contentLanguage`, else `posting.locale`) as before. A value that is not a language tag is refused when the post is written. The Check names the language that will be sent, and the post detail shows it. On a video that is already published, the next edit sends the post's language.
+
+### Changed
+
+- `media_cleanup` with `dryRun: false` now follows the same rules as the daily run: it deletes only what a post or the project setting asks for. Pass `allDone: true` for the old "free up everything that is done" run; a post that says keep is still kept. The daily run now runs for every project and deletes nothing unless a rule asks for it.
+
+### Publishing
+
+- YouTube uploads are paced under the channel's daily upload limit. Approving many videos at once used to start every upload in the same minute, and YouTube refused the ones past its limit. Now the scheduler uploads at most `posting.youtube.dailyUploadCap` videos (default 6) per rolling 24 hours, nearest slot first. The others stay approved and upload as soon as there is room, with a "YouTube upload waits" row in Activity. If a waiting video would miss its slot, `pendpost_health` says so, so you can move the slot or raise the cap.
+
+### Fixed
+
+- A post that failed and is on hold before its time slot now shows up in `pendpost_health` as a top-level `blocker.publishHeld` (campaign, post, platform, reason and the agent's first look). Before, nothing counted it: it was neither late nor retrying, so it sat unnoticed until its slot.
+- YouTube: `captionPath` and `captionLang` are kept when a post is created. Before, create checked both fields and then dropped them, so only a later update stored them and a new post published without its subtitle track. `plan_get` and the `/api` plan routes now return both fields.
+
 ## [2.15.1] - 2026-12-09
 
 LinkedIn apps without the Community Management API product can now connect for posting to your personal profile, and a refused scope tells you how to fix it.

@@ -820,6 +820,16 @@ export const deletePost = (campaign, postId, force = false, clientId) => sendJso
 // parked:true means its slot passed while it sat in the trash, so it came back paused.
 // clientId + actor ride the JSON body like deletePost (handleApi reads clientId from a JSON body).
 export const restorePost = (campaign, postId, clientId) => postJson(`/api/plans/${campaign}/posts/${postId}/restore`, { actor: ACTOR, clientId });
+// Media after posting (docs/specs/media-cleanup.md 5.5). The read answers
+// { ok, mode: null|'delete'|'keep', fate: { state, at, by:[{campaign, postId, platforms}], viaProject, file } }
+// for one post; the write sets the choice on many posts at once (no ifRev: the field is not
+// content) and answers { ok, results:[{ campaign, postId, ok, mode, fate, error? }] }.
+// `mode` is 'delete' | 'keep' | 'default' (back to the project rule). `clientId` (optional)
+// scopes both to a project other than the active one, like every other post write.
+export const getMediaAfterPost = ({ campaign, postId, clientId }) =>
+  getJson(`/api/media/after-post?campaign=${encodeURIComponent(campaign)}&postId=${encodeURIComponent(postId)}${clientId ? `&clientId=${encodeURIComponent(clientId)}` : ''}`);
+export const setMediaAfterPost = ({ posts, mode, actor = ACTOR, clientId }) =>
+  postJson('/api/media/after-post', { posts, mode, actor, ...(clientId ? { clientId } : {}) });
 // The thrown error is stamped action:'approve', so the alert can say "the approval failed"
 // for the codes that only mean that (failureCopy approveRefusal).
 // `late` ('now' | 'next-slot') answers the late_choice refusal (P1, lib/late-approval.mjs).
@@ -837,6 +847,10 @@ export const reschedulePost = (campaign, postId, scheduledAt, confirm = false, c
 // { ok, state }; 409 while a fix job already runs for that project. The agent edits the post
 // (it comes back for approval) and never approves, connects or touches a secret.
 export const agentFixPost = (campaign, postId, clientId) => postJson(`/api/plans/${campaign}/posts/${postId}/agent-fix`, { ...(clientId ? { clientId } : {}) });
+// The agent's first look at a publish failure, run again on the owner's ask ("Ask agent again",
+// lib/agent-diagnose.mjs). POST .../agent-diagnose { clientId } -> { ok, state, diagnosis }; 409
+// agent_busy while another agent job runs for the project. Read-only: it never touches the post.
+export const agentDiagnosePost = (campaign, postId, clientId) => postJson(`/api/plans/${campaign}/posts/${postId}/agent-diagnose`, { ...(clientId ? { clientId } : {}) });
 // The recent agent fixes of one project (the lib/agentFix.js read, as a plain call): the List's
 // bulk "Fix with agent" polls it to start the next post only once this one's job has settled.
 export const getAgentFixes = (clientId) => getJson(clientId ? `/api/agent-fix?clientId=${encodeURIComponent(clientId)}` : '/api/agent-fix');

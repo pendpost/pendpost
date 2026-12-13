@@ -64,6 +64,15 @@ describe('isLate + the overdue filter (count and list can never disagree)', () =
     expect(isLate(null)).toBe(false);
   });
 
+  it('a HELD failure before its slot is failed, not late; past its slot it is late', () => {
+    const DAY = 24 * 3600 * 1000;
+    const hold = { at: '2026-12-12T05:27:00Z', lane: 'youtube', code: 'engine_failure', message: 'x' };
+    const heldAhead = { approval: 'approved', derivedState: 'publish-failed', type: 'reel', platforms: ['youtube'], scheduledAt: new Date(Date.now() + 30 * DAY).toISOString(), publishHold: hold, lastFailure: { terminal: true } };
+    const heldPast = { ...heldAhead, scheduledAt: new Date(Date.now() - DAY).toISOString() };
+    expect(isLate(heldAhead)).toBe(false);
+    expect(isLate(heldPast)).toBe(true);
+  });
+
   it('SHOWS every counted post under the overdue filter - including a late draft', () => {
     for (const p of [lateDraft, lateApproved, verifyFailed]) {
       expect(matchesFilters(p, [], [], ['overdue'])).toBe(true);

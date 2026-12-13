@@ -72,6 +72,59 @@ Job state lives in the client's `state.json` (`agentFix`), never on the post (a 
 move the approval content hash). Auto mode is `posting.radar.agent.autoFix` (owner-only, default
 false): the scheduler tick queues at most one fix per client, never twice for the same content hash.
 
+`POST /api/plans/<campaign>/posts/<postId>/agent-diagnose` (`agent_diagnose_post`, owner decision
+12.12.2026, `lib/agent-diagnose.mjs`) has the operator's own agent take the FIRST LOOK at ONE post's
+publish failure ("Ask agent again"). Body `{ clientId }`, answer `{ ok, state: 'running', diagnosis }`
+at once (the MCP twin waits by default); `409 agent_busy` while any agent job runs for that client
+(the slot is shared with agent-fix) or a diagnosis runs in another project; `not_diagnosable` when
+the post has no failure waiting on the owner (a publish hold, a terminal failure, or the failure
+behind a lane at risk). No agent connected: `{ ok, state: 'unavailable', diagnosis }` with the
+deterministic action stored and nothing spawned. The child is READ-ONLY (`plan_get`, `activity_log`,
+`platform_validate`, `account_status`, `pendpost_health`) and answers through
+`agent_diagnose_report`, its one write: exempt from the route map above because it has no human
+caller, and FAIL-CLOSED (inert outside a running diagnosis, the job's post only, and any write
+under the diagnose actor is refused and fails the job). pendpost strips markup and dashes, clips
+the verdict (200) and cause (300), and validates the action against
+`try_again | wait | reconnect | edit | fix_with_agent | open_setup | post_manually | discard | none`
+and what the post can actually do; an impossible pick becomes the deterministic recovery, with
+`action.downgradedFrom` naming the agent's pick. `GET /api/agent-diagnose` (no MCP twin, UI-facing)
+lists the verdicts per client, newest first:
+`{ ok, clientId, autoDiagnose, running, diagnoses: [{ id, campaign, postId, lane, fingerprint, state: running|done|failed|unavailable, verdict, cause, action: { type, label?, downgradedFrom? }, trigger, startedAt, finishedAt, reason, at }] }`,
+or with `?all=1` grouped per client like `/api/agent-fix`. Records live in the client's
+`state.json` (`agentDiagnose`, keyed `campaign/postId`, newest 30 kept), never on the post; MCP
+`plan_get` carries the record as `agentDiagnosis` and the `pendpost_health` blockers
+`blocker.overdueUnpublished` / `blocker.laneAtRisk` / `blocker.publishHeld` carry
+`diagnosis: { state, verdict, action }`. The top-level `blocker.publishHeld`
+(`{ campaign, postId, platform, reason, diagnosis? }`) names every approved post held BEFORE its
+slot (a native lane that hands off early), which no overdue count covers. The automatic look runs
+at most `posting.agent.diagnosePerDay` times a day per project (5 / 10 / 20 / 50, default 20,
+owner-only beside `posting.agent.autoDiagnose`); a manual run ignores the cap.
+Auto mode is `posting.agent.autoDiagnose` (owner-only, default true): the scheduler tick looks at
+each NEW failure once (fingerprint = lane + code + failure time), at most 20 auto runs per client
+per day, one at a time, killed at 3 minutes.
+
+`POST /api/plans/<campaign>/posts` (`plan_create_post`) and
+`PATCH /api/plans/<campaign>/posts/<postId>` (`plan_update_post`) take the post field `language`
+(2026-12-11): the language of THIS post as a BCP-47 tag (`"de"`, `"de-CH"`, `"pt-BR"`), for a brand
+that posts in more than one language. The YouTube engine declares the upload in it
+(`snippet.defaultLanguage` and `snippet.defaultAudioLanguage`, primary subtag: `de-CH` is sent as
+`de`) in place of the brand's content language (`posting.contentLanguage`, else `posting.locale`,
+else `en`). Unset, `null` or `""` means the brand language, exactly as before the field existed. A
+value that is not a language tag answers `400 invalid_input` naming the field; nothing is written.
+It is a content field: setting or changing it on an approved post raises `editedSinceApproval`,
+and it stays out of the content hash while unset, so posts approved before the field existed keep
+their hash. The read DTO returns `language` (`null` when unset). `platform_validate` adds the
+advisory `advise.youtubeLanguage` with `params.language` (the tag that will be sent) when the post
+sets one; the brand language stays silent. An edit of an already published video
+(`yt-social.mjs edit`) sends the post's language only when the post sets one, else the video keeps
+the language it has. No other lane reads the field today.
+
+The same two routes take the YouTube subtitle fields `captionPath` (a `.srt` or `.vtt` file outside
+any dot directory, uploaded as a caption track after the video) and `captionLang` (the language of
+that track, `en` when unset; independent of `language`). Until 2026-12-11 create validated both and
+then dropped them (they were missing from the create whitelist), so only a PATCH stored them. Create
+stores them now, and the read DTO returns both (`null` when unset).
+
 `DELETE /api/plans/<campaign>/posts/<postId>` (`plan_delete_post`) keeps the removed post in the
 campaign's trash for 30 days (planner bulk contract 2026-11-01): a file beside the plan,
 `post-plan.trash.json`, never a post field, so the content hash, the manifest and every plan reader
@@ -341,7 +394,8 @@ one, not added.
   ],
   "tools": [
     "connect_discover",
-    "radar_followup_report"
+    "radar_followup_report",
+    "agent_diagnose_report"
   ],
   "uiOnly": [
     "/api/engagers/dismiss-link"

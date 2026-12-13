@@ -123,6 +123,11 @@ export function failureKey({ message, code, haltCode } = {}) {
   // on a later try (see lib/publish-hold.mjs isTransientFailure). Named before the plain 400, whose "rejected as
   // invalid" sentence would send the owner to fix a post that is fine.
   if (/ProcessingFailedError/i.test(s)) return 'failure.processing';
+  // YouTube's per-channel daily upload limit (uploadLimitExceeded): a wait, not a verdict on
+  // the post. The engine rides it out a day at a time (lib/publish-hold.mjs
+  // isUploadLimitFailure, same pattern). Named before the plain 400, whose "rejected as
+  // invalid" sentence would send the owner to fix a video that is fine.
+  if (/exceeded the number of videos they may upload|uploadLimitExceeded/i.test(s)) return 'failure.uploadLimit';
   const status = failureStatus(s);
   if (status === 401 || /unauthori[sz]ed|invalid[_ ](?:oauth[_ ])?(?:access[_ ])?token|error validating access token|oauthexception\W{0,3}\(?#?190\b|\(#190\)|token (?:has )?expired|expired token|invalid_grant|session has expired|token.{0,20}revoked|token refresh failed|refresh token (?:is )?(?:likely )?expired/i.test(s)) return 'failure.expired';
   if (status === 402 || /credits? (?:depleted|exhausted)/i.test(s)) return 'failure.credits';

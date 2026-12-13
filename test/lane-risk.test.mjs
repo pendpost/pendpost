@@ -99,6 +99,18 @@ try {
   ok(atRiskFor(up({ id: 'a' }), 'c', L2, now) === null, 'the failed post itself is never "at risk"');
   ok(atRiskFor(up({ platforms: ['linkedin'] }), 'c', L2, now) === null, 'a post on a healthy lane is not at risk');
 
+  // ===== (2b) cleanFailureReason: a clean one-line reason for the blocker params =====
+  const { cleanFailureReason } = await import('../lib/lane-risk.mjs');
+  const YT = 'videos.insert (start session): HTTP 400 {"error":{"code":400,"message":"The user has exceeded the number of videos they may upload.","errors":[{"message":"The user has exceeded the number of videos they may upload.","domain":"youtube.video","reason":"uploadLimitExceeded"}]}}';
+  const LIMIT = 'The user has exceeded the number of videos they may upload.';
+  ok(cleanFailureReason(YT) === LIMIT, 'a full JSON error body reads as its error.message');
+  ok(cleanFailureReason(YT.slice(0, 160)) === LIMIT, 'a body cut mid-JSON (the engines slice at 300) still yields the first "message"');
+  ok(cleanFailureReason('Meta POST /x: HTTP 400 {"error":{"message":"Invalid \\"media\\" id","type":"OAuthException"}}') === 'Invalid "media" id', 'JSON string escapes are decoded');
+  ok(cleanFailureReason('X media upload failed (HTTP 400)') === 'X media upload failed (HTTP 400)', 'a plain message is kept as is');
+  ok(cleanFailureReason('line one\n   line two') === 'line one line two', 'whitespace and newlines collapse to one line');
+  ok(cleanFailureReason('weird {not json at all') === 'weird {not json at all', 'a brace with no message field keeps the raw line');
+  ok(cleanFailureReason(null) === null && cleanFailureReason('') === null, 'nothing in, null out');
+
   // ===== (3) end to end =====
   const { initMultiClient } = await import('../lib/multi-client.mjs');
   const { createClient, setActiveClient } = await import('../lib/clients.mjs');

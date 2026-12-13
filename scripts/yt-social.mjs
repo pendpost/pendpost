@@ -45,7 +45,7 @@ import { runMockCommand } from '../lib/drivers/mock-driver.mjs';
 import { envPath, describeFetchFailure } from '../lib/util.mjs';
 import { captionBlocker, captionBlockRow } from '../lib/caption.mjs';
 import { avSyncBlocker, avSyncBlockRow, findCoverSibling } from '../lib/assets.mjs';
-import { YT_CATEGORY_IDS, YT_DEFAULT_CATEGORY_ID, ytCategoryLabel } from '../lib/capabilities.mjs';
+import { YT_CATEGORY_IDS, YT_DEFAULT_CATEGORY_ID, ytCategoryLabel, ytLanguageTag, ytLanguageFor, isLanguageTag } from '../lib/capabilities.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // The .env lives in the ACTIVE client subtree, resolved by the shared envPath()
@@ -454,14 +454,9 @@ function tagsArray(tags) {
   return String(tags || '').split(',').map((s) => s.trim()).filter(Boolean);
 }
 
-// YouTube's snippet.defaultLanguage / defaultAudioLanguage take a BCP-47 language tag;
-// the primary subtag is enough and is what YouTube Studio lists ('de-CH' -> 'de').
-// Anything unusable falls back to 'en' (the getContentLocale() default), never a
-// hard-coded 'de' (issue #38: every upload was declared German).
-export function ytLanguageTag(locale) {
-  const primary = String(locale || '').split(/[-_]/)[0].toLowerCase();
-  return /^[a-z]{2,3}$/.test(primary) ? primary : 'en';
-}
+// The language helpers live in lib/capabilities.mjs (authoring validation shares them);
+// ytLanguageTag stays exported here for the callers and tests that import it from the engine.
+export { ytLanguageTag };
 
 // The brand-level metadata defaults, resolved ONCE per command: the CONTENT language
 // (getContentLocale(): contentLanguage -> locale -> 'en', NOT the dashboard UI locale) and
@@ -499,18 +494,20 @@ function ytStatusBase(post) {
 // privacy defaults to 'private' so validate/schedule are unchanged; cmdPublish passes
 // 'public'/'unlisted' for an immediate, visible upload (compliance-demo / one-off).
 // language + defaultCategoryId come from ytMetaDefaults() (the caller resolves them once
-// per command).
+// per command). A post that sets its own language (post.language, a brand that posts in
+// more than one language) wins over the brand language for both snippet fields.
 export function buildMeta(post, { withPublishAt = false, privacy = 'private', publishAtMs = null, language = 'en', defaultCategoryId = YT_DEFAULT_CATEGORY_ID } = {}) {
   const status = { privacyStatus: privacy, ...ytStatusBase(post) };
   if (withPublishAt) status.publishAt = new Date(publishAtMs ?? Date.parse(post.scheduledAt)).toISOString();
+  const postLanguage = ytLanguageFor(post, language);
   return {
     snippet: {
       title: post.title || 'pendpost',
       description: post.description || '',
       tags: tagsArray(post.tags),
       categoryId: ytCategoryFor(post, defaultCategoryId),
-      defaultLanguage: language,
-      defaultAudioLanguage: language,
+      defaultLanguage: postLanguage,
+      defaultAudioLanguage: postLanguage,
     },
     status,
   };
@@ -1682,7 +1679,8 @@ async function cmdRelease(args) {
 // title/description/tags, but what the video ALREADY has for category and language is
 // read back first (videos.list) and kept: an edit must not silently re-file a published
 // video under today's brand default or content language. Only a youtubeCategoryId the
-// post sets explicitly changes the category. A disclosure (containsSyntheticMedia:true)
+// post sets explicitly changes the category, and only a language the post sets explicitly
+// changes the language. A disclosure (containsSyntheticMedia:true)
 // the video does not carry yet is pushed with part=status, which REPLACES the whole
 // status part, so the video's current writable status fields are re-sent with it.
 // Never insertVideo (no re-upload). A post with no ytVideoId no-ops with a clear
@@ -1743,17 +1741,23 @@ export async function cmdEdit(args) {
 }
 
 // The snippet an edit sends: the post's title/description/tags (buildMeta), with the
-// category the post sets explicitly, else the one the video already has, and the
-// video's own language fields kept as they are (omitted when the video has none, so
-// an edit never adds or changes a language). Exported for the test.
+// category the post sets explicitly, else the one the video already has. The language
+// follows the same rule: the post's own language (post.language) when it sets one, else
+// the video's own language fields kept as they are (omitted when the video has none, so
+// an edit without a post language never adds or changes one). Exported for the test.
 export function editSnippet(post, currentSnippet = {}, defaults = {}) {
   const built = buildMeta(post, defaults).snippet;
   const snippet = { title: built.title, description: built.description, tags: built.tags };
   snippet.categoryId = YT_CATEGORY_IDS.includes(post.youtubeCategoryId)
     ? post.youtubeCategoryId
     : (currentSnippet.categoryId || built.categoryId);
-  if (currentSnippet.defaultLanguage) snippet.defaultLanguage = currentSnippet.defaultLanguage;
-  if (currentSnippet.defaultAudioLanguage) snippet.defaultAudioLanguage = currentSnippet.defaultAudioLanguage;
+  if (isLanguageTag(post.language)) {
+    snippet.defaultLanguage = built.defaultLanguage;
+    snippet.defaultAudioLanguage = built.defaultAudioLanguage;
+  } else {
+    if (currentSnippet.defaultLanguage) snippet.defaultLanguage = currentSnippet.defaultLanguage;
+    if (currentSnippet.defaultAudioLanguage) snippet.defaultAudioLanguage = currentSnippet.defaultAudioLanguage;
+  }
   return snippet;
 }
 

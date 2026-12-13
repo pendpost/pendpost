@@ -45,7 +45,7 @@ The first start downloads the package and can take up to a minute. If a pendpost
 running on port 8090 (for example the dashboard), `--stdio` attaches to it instead of starting a
 second server; set `PENDPOST_STDIO_ATTACH=off` to disable that.
 
-The full server lists 138 tools. To keep an agent's context small, add
+The full server lists 141 tools. To keep an agent's context small, add
 `"PENDPOST_TOOLSET": "core"` to `env` (only the 17 core draft-and-schedule tools (approval stays with you, in the dashboard) are listed),
 or use `http://127.0.0.1:8090/mcp?toolset=core` over HTTP. The same process also
 serves the approval dashboard at http://127.0.0.1:8090 (loopback only).

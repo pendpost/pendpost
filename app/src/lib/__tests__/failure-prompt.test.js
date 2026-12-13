@@ -23,6 +23,8 @@ describe('failureClass: one action per failure kind', () => {
     ['a network failure that outlasted the ride-out', f({ message: 'fetch failed: ECONNRESET' }), { held: true }, 'retry'],
     ['a 503 from the platform', f({ message: 'Instagram POST /media: HTTP 503 - Service Unavailable' }), { held: true }, 'retry'],
     ['Instagram processing timeout', f({ lane: 'instagram', message: 'HTTP 400 ProcessingFailedError' }), { held: true }, 'retry'],
+    ['YouTube upload limit, held after 3 days', f({ lane: 'youtube', message: 'videos.insert (start session): HTTP 400 {"error":{"code":400,"message":"The user has exceeded the number of videos they may upload."' }), { held: true }, 'retry'],
+    ['YouTube upload limit, riding it out', f({ lane: 'youtube', terminal: false, message: 'videos.insert (start session): HTTP 400 {"error":{"code":400,"message":"The user has exceeded the number of videos they may upload."' }), { held: false }, 'retrying'],
     ['an unconfirmed publish (Try again checks the Page first)', f({ lane: 'facebook', code: 'publish_unconfirmed', message: 'Facebook did not confirm' }), { held: true }, 'retry'],
     ['a dead media link (a re-mirror fixes it)', f({ lane: 'instagram', code: 9004, message: 'URL 404 - re-mirror the render or set imageUrl' }), { held: true }, 'retry'],
     ['an expired token the engine did not classify', f({ code: null, message: 'unauthorized: token has expired' }), { held: true }, 'reconnect'],

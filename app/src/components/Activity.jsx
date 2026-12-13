@@ -158,6 +158,10 @@ const ACTION_LABEL = {
   // (the scheduler's media gate). A defer like cadence-defer - the post stays due
   // and fires the moment the file is back.
   'media-missing-defer': 'activity.action.mediaMissingDefer',
+  // YouTube upload pacing (lib/youtube-pacing.mjs): an approved video held so the channel
+  // stays under its 24h upload limit. A defer like media-missing-defer: it stays owed and
+  // uploads once the window has room, nearest slot first.
+  'upload-pacing-defer': 'activity.action.uploadPacingDefer',
   // Fail-closed backstop (lib/scheduler.mjs claim gate): the cloud has this post
   // (it acknowledged the push) but cannot answer the publish claim, so local holds
   // instead of risking a duplicate. A defer like media-missing-defer: the post
@@ -216,6 +220,7 @@ const ACTION_NOTE = {
   'cloud-backstop': 'activity.note.cloudBackstop',
   'cadence-defer': 'activity.note.cadenceDefer',
   'media-missing-defer': 'activity.note.mediaMissingDefer',
+  'upload-pacing-defer': 'activity.note.uploadPacingDefer',
   'cloud-claim-wait': 'activity.note.cloudClaimWait',
 };
 
@@ -344,7 +349,7 @@ export const ACTION_GROUPS = [
   // reason: it is the one row that says why THIS due post did not fire (the cloud
   // has it and cannot answer the publish claim), and it is ok:true, so under
   // 'system' the default feed would hide it.
-  { key: 'publish', label: 'activity.action.group.publish', actions: ['publish-reel', 'publish-story', 'publish', 'mark-posted', 'publish-due', 'media-missing-defer', 'cloud-claim-wait', 'preflight-blocked', 'mock-id-cleared', 'demo-parked', 'post-comment', 'set-alt', 'set-caption', 'set-seo', 'post-edit', 'discord-event'] },
+  { key: 'publish', label: 'activity.action.group.publish', actions: ['publish-reel', 'publish-story', 'publish', 'mark-posted', 'publish-due', 'media-missing-defer', 'upload-pacing-defer', 'cloud-claim-wait', 'preflight-blocked', 'mock-id-cleared', 'demo-parked', 'post-comment', 'set-alt', 'set-caption', 'set-seo', 'post-edit', 'discord-event'] },
   // 'slot-slip' (R6a) is a machine-initiated reschedule of an unapproved post, so
   // it files with the schedule moves and rides the default feed - the operator must
   // see that the slot moved (and can approve earlier to publish earlier).

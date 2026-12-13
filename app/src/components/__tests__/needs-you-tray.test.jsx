@@ -90,12 +90,15 @@ describe('NeedsYouTray', () => {
     expect(within(tray).getByRole('heading')).toHaveTextContent('6');
     const rows = within(tray).getAllByRole('listitem');
     expect(rows).toHaveLength(3);
-    // Needs-you before blocked, most posts first.
-    expect(rows[0]).toHaveTextContent('Bluesky not connected');
-    expect(rows[0]).toHaveTextContent('4 replies');
-    expect(rows[1]).toHaveTextContent('LinkedIn needs a new sign-in');
-    expect(rows[1]).toHaveTextContent('1 post');
+    // Needs-you before blocked, most posts first. A cause whose posts failed leads with the real
+    // reason and the count (the owner's pick, rows 3 to 5); a blocked cause stays as it was.
+    expect(rows[0].querySelector('[data-line-reason]')).toHaveTextContent('Bluesky: not connected, 4 posts wait');
+    // Without an agent the grey slot names the newest failing post (the count is in the reason).
+    expect(rows[0].querySelector('[data-line-slot]').textContent).toMatch(/^Post r\d$/);
+    expect(rows[1].querySelector('[data-line-reason]')).toHaveTextContent('LinkedIn: a permission is missing');
+    expect(rows[1]).toHaveTextContent('Post l1');
     expect(rows[2]).toHaveTextContent('Telegram not connected');
+    expect(rows[2].hasAttribute('data-tray-line')).toBe(false);
   });
 
   it('a connect group runs ONE ceremony for all its posts: the key form opens in place', async () => {
@@ -147,7 +150,7 @@ describe('NeedsYouTray', () => {
     const tray = screen.getByRole('region', { name: /Needs you/ });
     expect(tray).toHaveTextContent('Finish Setup first');
     expect(within(tray).queryByRole('button', { name: 'Resume publishing' })).toBeNull();
-    await user.click(within(tray).getByRole('button', { name: /Open Setup/ }));
+    await user.click(within(tray).getByRole('button', { name: /Open setup/ }));
     expect(onNavigate).toHaveBeenCalledWith('setup');
   });
 
@@ -248,7 +251,10 @@ describe('NeedsYouTray polish', () => {
     const tray = screen.getByRole('region', { name: /Needs you/ });
     for (const row of within(tray).getAllByRole('listitem')) {
       expect(row.className).not.toMatch(/flex-wrap/);
-      const action = row.lastElementChild;
+      // A failure line (NeedsYouLine) holds its row one level down.
+      const line = row.hasAttribute('data-tray-line') ? row.firstElementChild : row;
+      expect(line.className).not.toMatch(/flex-wrap/);
+      const action = line.lastElementChild;
       expect(action.className).toContain('shrink-0');
       expect(action.className).not.toMatch(/ml-8/);
     }
@@ -424,16 +430,17 @@ describe('NeedsYouTray: the project in view first', () => {
     expect(within(tray).getByRole('heading')).toHaveTextContent('1');
     let rows = within(tray).getAllByRole('listitem');
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toHaveTextContent('LinkedIn needs a new sign-in');
+    expect(rows[0]).toHaveTextContent('LinkedIn: a permission is missing');
     expect(rows[1]).toHaveTextContent('pendpost · 3 posts');
-    expect(within(tray).queryByText(/Bluesky not connected/)).toBeNull();
+    expect(within(tray).queryByText(/Bluesky: not connected/)).toBeNull();
 
     const show = within(tray).getByRole('button', { name: 'Show pendpost' });
     expect(show).toHaveAttribute('aria-expanded', 'false');
     await user.click(show);
     rows = within(tray).getAllByRole('listitem');
     expect(rows).toHaveLength(4);
-    expect(rows[2]).toHaveTextContent('Bluesky not connected');
+    expect(rows[2]).toHaveTextContent('Bluesky: not connected');
+    expect(rows[2].firstElementChild.className).toContain('pl-7');
     // Under its project's line the cause does not repeat the project chip.
     expect(rows[2]).not.toHaveTextContent(/pendpost/);
     await user.click(within(tray).getByRole('button', { name: 'Hide pendpost' }));
@@ -445,7 +452,7 @@ describe('NeedsYouTray: the project in view first', () => {
     const tray = screen.getByRole('region', { name: /Needs you/ });
     expect(within(tray).getByRole('heading')).toHaveTextContent('2');
     expect(within(tray).queryByRole('button', { name: /Show pendpost/ })).toBeNull();
-    expect(within(tray).getByText(/Bluesky not connected/).closest('li')).toHaveTextContent('pendpost');
+    expect(within(tray).getByText(/Bluesky: not connected/).closest('li')).toHaveTextContent('pendpost');
   });
 
   it('the folded header icon counts the project in view too', () => {
