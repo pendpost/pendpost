@@ -96,6 +96,14 @@ describe('failureCopy', () => {
     expect(failureKey({ message: 'HTTP 400 - Bad Request' })).toBe('failure.rejected');
   });
 
+  it('YouTube upload limit is a daily wait, not a rejected post (checked before the plain 400)', () => {
+    const YT = 'videos.insert (start session): HTTP 400 {"error":{"code":400,"message":"The user has exceeded the number of videos they may upload.","errors":[{"message":"The user has exceeded the number of videos they may upload.","domain":"youtube.video","reason":"uploadLimitExceeded"}]}}';
+    expect(failureKey({ code: 'engine_failure', message: YT })).toBe('failure.uploadLimit');
+    expect(failureKey({ message: 'HTTP 400 {"error":{"errors":[{"reason":"uploadLimitExceeded"}]}}' })).toBe('failure.uploadLimit');
+    expect(humanizeFailure({ message: YT, lane: 'youtube' }, en).text).toBe("YouTube's daily upload limit for this channel is used up. It resets within 24 hours, and pendpost tries again then.");
+    expect(humanizeFailure({ message: YT, lane: 'youtube' }, de).text).toBe('Das tägliche Upload-Limit dieses YouTube-Kanals ist aufgebraucht. Es setzt sich innert 24 Stunden zurück, dann versucht pendpost es wieder.');
+  });
+
   it('a lane that was never connected says "not connected", never "a permission is missing" (Bluesky)', () => {
     expect(failureKey({ code: 'not_connected', message: 'Bluesky is not connected (BLUESKY_IDENTIFIER / BLUESKY_APP_PASSWORD not set)' })).toBe('issue.notConnected');
     // A reply parked before the engine split, under the old needs_scope code.
@@ -329,7 +337,7 @@ describe('failureCopy', () => {
   });
 
   it('German copy carries no em/en dashes, spaced hyphens or ß', () => {
-    for (const key of ['connect.keyInvalid', 'connect.refused', 'failure.generic', 'failure.credits', 'failure.blocked', 'failure.apiDisabled', 'failure.scope', 'failure.notConfigured', 'failure.media', 'failure.targetGone', 'failure.xReply', 'failure.expired', 'failure.forbidden', 'failure.notFound', 'failure.tooLarge', 'failure.rateLimit', 'failure.server', 'failure.network', 'failure.rejected', 'failure.processing', 'failure.mediaUpload', 'failure.mediaUploadImage', 'failure.mediaUploadVideo', 'failure.check.expired', 'failure.keyInvalid', 'failure.relaysDown', 'error.action', 'approve.lintBlocked', 'approve.lintBlockedAny', 'approvals.lint.advisoryLabel']) {
+    for (const key of ['connect.keyInvalid', 'connect.refused', 'failure.generic', 'failure.credits', 'failure.blocked', 'failure.apiDisabled', 'failure.scope', 'failure.notConfigured', 'failure.media', 'failure.targetGone', 'failure.xReply', 'failure.expired', 'failure.forbidden', 'failure.notFound', 'failure.tooLarge', 'failure.rateLimit', 'failure.server', 'failure.network', 'failure.rejected', 'failure.processing', 'failure.uploadLimit', 'failure.mediaUpload', 'failure.mediaUploadImage', 'failure.mediaUploadVideo', 'failure.check.expired', 'failure.keyInvalid', 'failure.relaysDown', 'error.action', 'approve.lintBlocked', 'approve.lintBlockedAny', 'approvals.lint.advisoryLabel']) {
       const s = de(key, { lane: 'X' });
       expect(s, key).not.toBe(key);
       expect(s, key).not.toMatch(/[–—ß]| - /);

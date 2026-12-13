@@ -109,7 +109,7 @@ describe('a failure the platform answer does not explain (the owner\'s X 400)', 
     expect(within(b).getByText(X_400)).toHaveAttribute('data-failure-why');
     expect(within(b).getByText(/answer does not say what to change/i)).toBeInTheDocument();
     expect(within(b).queryByText(/try again clears the block/i)).not.toBeInTheDocument();
-    expect(within(b).getByRole('button', { name: 'Copy prompt for your agent' })).toHaveTextContent('Copy prompt for your agent');
+    expect(within(b).getByRole('button', { name: 'Copy prompt for your agent' })).toHaveTextContent('Copy prompt');
     expect(screen.queryByRole('button', { name: /clear the block and publish/i })).not.toBeInTheDocument();
   });
 
@@ -213,9 +213,9 @@ describe('one recommended action per failure class', () => {
     expect(onNavigate).toHaveBeenCalledWith('setup', 'x', { action: 'reconnect' });
   });
 
-  it('an incomplete setup (an API turned off): Open Setup on that lane', () => {
+  it('an incomplete setup (an API turned off): Open setup on that lane', () => {
     renderDetail(withFailure({ code: 'api_disabled', message: 'YouTube Data API accessNotConfigured', lane: 'youtube' }, { ...xPost, platforms: ['youtube'], type: 'reel' }));
-    fireEvent.click(within(banner()).getByRole('button', { name: 'Open Setup' }));
+    fireEvent.click(within(banner()).getByRole('button', { name: 'Open setup' }));
     expect(onNavigate).toHaveBeenCalledWith('setup', 'youtube');
   });
 
@@ -295,7 +295,7 @@ describe('the X upload refusal in the engine\'s new format (media_upload_rejecte
     const b = banner();
     expect(b.querySelector('[data-failure-why]')).toHaveTextContent('X refused the upload of the image.');
     expect(within(b.querySelector('[data-failure-details]')).getByText(msg)).toBeInTheDocument();
-    expect(within(b).getByRole('button', { name: 'Copy prompt for your agent' })).toHaveTextContent('Copy prompt for your agent');
+    expect(within(b).getByRole('button', { name: 'Copy prompt for your agent' })).toHaveTextContent('Copy prompt');
     expect(screen.queryByRole('button', { name: /clear the block and publish/i })).not.toBeInTheDocument();
   });
 });

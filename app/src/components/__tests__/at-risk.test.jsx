@@ -29,6 +29,8 @@ vi.mock('../../lib/api.js', () => ({
   agentFixPost: vi.fn(),
   markPosted: vi.fn(),
   deletePost: vi.fn(),
+  reschedulePost: vi.fn(),
+  runPublishDue: vi.fn(),
 }));
 
 const risk = { platform: 'x', campaign: 'launch', postId: 'd00-x', at: '2026-11-19T08:00:00Z', code: 'engine_failure', message: 'X media upload failed (HTTP 400)' };
@@ -66,8 +68,10 @@ describe('NeedsYouTray at-risk row', () => {
     const onOpenPost = vi.fn();
     const system = systemRows(health, { posts: [failed, upcoming], activeClientId: 'acme' });
     wrap(<NeedsYouTray groups={[]} system={system} posts={[failed, upcoming]} setupReady onOpenPost={onOpenPost} onNavigate={vi.fn()} onEdit={vi.fn()} onReview={vi.fn()} />);
-    expect(screen.getByText('X: the last post did not go out')).toBeInTheDocument();
-    expect(screen.getByText(/2 upcoming at risk/)).toBeInTheDocument();
+    // The real reason leads (owner's pick 12.12.2026), never only "the last post did not go out".
+    // The count sits inside the reason (owner's side-by-side, round 2), no separate segment.
+    expect(document.querySelector('[data-line-reason]').textContent).toBe('X refused it: HTTP 400 with no reason given, 2 posts wait');
+    expect(screen.queryByText(/upcoming at risk/)).toBeNull();
     await user.click(screen.getByRole('button', { name: /Open failed post/ }));
     expect(onOpenPost).toHaveBeenCalledWith(failed);
   });

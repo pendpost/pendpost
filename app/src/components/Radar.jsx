@@ -13,7 +13,7 @@ import { useConfirm } from './ui/confirm.jsx';
 import RadarSourceGlyphs from './RadarSourceGlyphs.jsx';
 import { Tip } from './ui/Tooltip.jsx';
 import { useT, tCount } from '../lib/i18n.js';
-import { SignalRow, FeedFilterRow, ActiveFilterStrip, QueryQualityList, WHEN_WINDOWS_MS, EMPTY_DIM_FILTERS, dimFiltersActive, JobRow, AgentNote, tierOf, SOURCE_META, SIGNAL_FILTERS, JOB_OWNED_LANE_REASONS } from './radar/RadarFeed.jsx';
+import { SignalRow, FeedFilterRow, ActiveFilterStrip, QueryQualityList, WHEN_WINDOWS_MS, EMPTY_DIM_FILTERS, dimFiltersActive, JobRow, AgentNote, tierOf, SOURCE_META, signalMeta, signalLabel, SIGNAL_FILTERS, JOB_OWNED_LANE_REASONS } from './radar/RadarFeed.jsx';
 import { GeoStrip, WarmthGauge } from './radar/RadarGeo.jsx';
 import { RowMenu } from './ui/RowMenu.jsx';
 import CommentInbox from './radar/CommentInbox.jsx';
@@ -1653,7 +1653,7 @@ export default function Radar({ active = true, campaigns = [], allClients = fals
                                 FilterChip (selection/reveal semantics - class c of the taxonomy),
                                 same active = filled-brand look every other filter chip carries. */}
                             {siblings.map((sib) => {
-                              const meta = SOURCE_META[sib.source] || { Icon: Radio, color: '' };
+                              const meta = signalMeta(sib);
                               const open = expandedSiblings.has(siblingKey(sib));
                               return (
                                 <FilterChip
@@ -1662,7 +1662,7 @@ export default function Radar({ active = true, campaigns = [], allClients = fals
                                   onClick={() => toggleSibling(sib)}
                                   icon={meta.Icon}
                                   color={meta.color}
-                                  label={t(`radar.source.${sib.source}`)}
+                                  label={signalLabel(t, sib)}
                                 />
                               );
                             })}

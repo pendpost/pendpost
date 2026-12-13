@@ -501,6 +501,15 @@ export function PostPreview({ post, videoRef, onEdit }) {
       </div>
     );
   }
+  // A PUBLISHED post no longer needs its local file (media after posting may have deleted it,
+  // docs/specs/media-cleanup.md): a calm tile, never the red warning a due post deserves.
+  if (post.status === 'posted') {
+    return (
+      <div className="grid aspect-[9/16] w-full place-items-center rounded-xl bg-zinc-100 px-4 text-center ring-1 ring-zinc-900/10 dark:bg-zinc-800 dark:ring-white/10">
+        <p className="text-xs font-medium text-zinc-600 dark:text-zinc-300">{t('ui.preview.postedMediaGone')}</p>
+      </div>
+    );
+  }
   // A media-backed type with no resolvable local file genuinely cannot publish -
   // keep this as a real warning, and never render "undefined": if the file name is
   // itself absent, say so plainly instead of leaking a missing value.

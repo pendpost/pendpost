@@ -105,4 +105,23 @@ describe('PostDetail YouTube category + synthetic-content rows (#39)', () => {
     renderDetail({ ...ytPost, platforms: ['telegram'], type: 'text', youtubeCategoryId: '27', containsSyntheticMedia: true });
     expect(screen.queryByText('YouTube category')).not.toBeInTheDocument();
   });
+
+  // The post's own language (a brand that posts in two languages): a read-only row, only when set.
+  it('shows the language the post sets', () => {
+    renderDetail({ ...ytPost, language: 'de-CH' });
+    expect(screen.getByText('Video language')).toBeInTheDocument();
+    expect(screen.getByText('de-CH')).toBeInTheDocument();
+  });
+
+  it('labels the language row in German on the de-CH surface', () => {
+    renderDetail({ ...ytPost, language: 'de' }, 'de-CH');
+    expect(screen.getByText('Videosprache')).toBeInTheDocument();
+  });
+
+  it('shows no language row when the post sets none, or does not target YouTube', () => {
+    renderDetail({ ...ytPost, language: null });
+    expect(screen.queryByText('Video language')).not.toBeInTheDocument();
+    renderDetail({ ...ytPost, platforms: ['telegram'], type: 'text', language: 'de' });
+    expect(screen.queryByText('Video language')).not.toBeInTheDocument();
+  });
 });

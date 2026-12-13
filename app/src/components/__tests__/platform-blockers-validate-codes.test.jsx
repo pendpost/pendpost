@@ -101,6 +101,17 @@ describe('PlatformBlockers - validate problemCodes (spec 39 §4j)', () => {
     expect(screen.getByText('Die YouTube-Kategorie Bildung wird mit diesem Beitrag gesendet')).toBeInTheDocument();
   });
 
+  it('a YouTube language warning names the language that is sent', () => {
+    renderBlockers({
+      youtube: {
+        ready: false, problems: [], problemCodes: [], needsSetup: false,
+        warnings: ['YouTube language de will be sent (set on this post)'],
+        warningCodes: [{ code: 'advise.youtubeLanguage', params: { language: 'de' } }],
+      },
+    }, 'de-CH');
+    expect(screen.getByText('Die YouTube-Sprache de wird mit diesem Beitrag gesendet')).toBeInTheDocument();
+  });
+
   it('an uncoded warning still falls back to its line', () => {
     renderBlockers({ x: { ready: false, problems: [], problemCodes: [], needsSetup: false, warnings: ['a plain warning'], warningCodes: [null] } });
     expect(screen.getByText('a plain warning')).toBeInTheDocument();

@@ -6,6 +6,9 @@
 //   (a) RSS 2.0 (incl. a Mastodon tag RSS item), Atom and JSON Feed parse into Signals: title +
 //       stripped body, link, author (Mastodon author from the status url), date, stable id;
 //       entities decode, CDATA unwraps, scripts are dropped;
+//   (a2) the item's platform comes from its own link host (subdomains yes, look-alikes no); a
+//       relay feed (RSSHub on localhost) drops its host as community, an ordinary feed keeps it;
+//       source stays 'feed'; normalizeSignal keeps only a known platform;
 //   (b) the address check is fail-closed: IPv4 private ranges and every IPv6 bypass form
 //       (::ffff:0:0/96 in dotted and hex, ::/96, 64:ff9b::/96 NAT64, 2002::/16 with a private
 //       embedded IPv4, 100::/64, ULA, link-local, Teredo, documentation) are private; public v4 and
@@ -76,6 +79,48 @@ try {
   ok(jf.format === 'json' && jf.items[0].author === 'Cleo' && jf.items[0].text === 'Which scheduler for Bluesky?\n\nasking for a friend', 'JSON Feed: title, content_html stripped, authors[0]');
   ok(F.parseFeed('<html>nope</html>').format === null && F.parseFeed('{"nope":1}').format === null, 'not a feed: format null, no items');
 
+  // ---- (a2) the platform behind an item (relay feeds such as RSSHub) ---------------------------
+  const P = F.feedLinkPlatform;
+  const hosts = {
+    threads: ['https://www.threads.com/@acme/post/C1', 'https://threads.net/@acme/post/C1'],
+    tiktok: ['https://www.tiktok.com/@acme/video/1', 'https://m.tiktok.com/v/1'],
+    youtube: ['https://www.youtube.com/post/Ugk', 'https://m.youtube.com/watch?v=x', 'https://youtu.be/abc'],
+    linkedin: ['https://www.linkedin.com/feed/update/urn:li:activity:1'],
+    pinterest: ['https://www.pinterest.com/pin/1/', 'https://pinterest.de/pin/1/', 'https://www.pinterest.co.uk/pin/1/', 'https://pinterest.com.au/pin/1/', 'https://pin.it/abc'],
+    instagram: ['https://www.instagram.com/p/abc/'],
+    facebook: ['https://www.facebook.com/acme/posts/1', 'https://m.facebook.com/story.php', 'https://fb.com/acme'],
+    bluesky: ['https://bsky.app/profile/acme.bsky.social/post/3k'],
+    x: ['https://x.com/acme/status/1', 'https://twitter.com/acme/status/1', 'https://mobile.twitter.com/acme/status/1'],
+    reddit: ['https://www.reddit.com/r/selfhosted/comments/abc/', 'https://old.reddit.com/r/x/'],
+    hackernews: ['https://news.ycombinator.com/item?id=1'],
+    github: ['https://github.com/o/r/issues/1'],
+  };
+  const wrong = Object.entries(hosts).flatMap(([id, urls]) => urls.filter((u) => P(u) !== id).map((u) => `${u} -> ${P(u)}`));
+  ok(wrong.length === 0, `every known host (and its www./m./old. subdomains) maps to its platform (${wrong.join(', ') || 'all'})`);
+  const lookalikes = ['https://evilthreads.com/x', 'https://threads.com.evil.example/x', 'https://notyoutube.com/x', 'https://x.com.example/x', 'https://ax.com/x', 'https://ycombinator.com/x', 'https://pinterest.xyz/x', 'https://mypinterest.com/x', 'https://github.io/x', 'https://bsky.social/x'];
+  ok(lookalikes.every((u) => P(u) === null), `look-alike and suffix-trick domains map to nothing (${lookalikes.filter((u) => P(u) !== null).join(', ') || 'none'})`);
+  ok(P(null) === null && P('') === null && P('not a url') === null && P('https://mastodon.social/@jane/1') === null && P('https://blog.example/fish') === null && P('ftp://x.com/a') === null, 'no link, an unknown host or a non-http link: platform null');
+  ok(F.FEED_PLATFORMS.length === Object.keys(hosts).length && Object.keys(hosts).every((id) => F.FEED_PLATFORMS.includes(id)), 'FEED_PLATFORMS lists exactly the mapped platforms');
+  // The relay rule: an RSSHub route on the owner's loopback serves Threads and TikTok items.
+  const RELAY = `<?xml version="1.0"?><rss version="2.0"><channel><title>Threads search: scheduler</title>
+<item><title>Any scheduler that posts to Threads?</title><link>https://www.threads.com/@acme_studio/post/DAbC123</link><guid>https://www.threads.com/@acme_studio/post/DAbC123</guid><author>acme_studio</author></item>
+<item><title>Batch tool for TikTok drafts</title><link>https://www.tiktok.com/@acme.shop/video/7400000000000000001</link></item>
+<item><title>A blog post the route links</title><link>https://blog.example/post</link></item>
+</channel></rss>`;
+  const relay = F.parseFeed(RELAY, 'http://localhost:1200/threads/search/scheduler').items;
+  ok(relay.length === 3 && relay.every((it) => it.source === 'feed'), 'relay items keep source feed');
+  ok(relay[0].platform === 'threads' && relay[0].community === null && relay[0].author === 'acme_studio', `a relayed Threads item: platform threads, no relay-host community (${relay[0].platform}, ${relay[0].community})`);
+  ok(relay[1].platform === 'tiktok' && relay[1].community === null, `a relayed TikTok item: platform tiktok, no community (${relay[1].platform}, ${relay[1].community})`);
+  ok(relay[2].platform === null && relay[2].community === 'localhost:1200', 'an item on an unknown host keeps the feed host as community, platform null');
+  ok(m.platform === null && m.community === 'mastodon.social', 'an ordinary Mastodon tag feed: community stays the feed host, platform null');
+  ok(atom.items[0].platform === 'github' && atom.items[0].community === 'github.com', `a GitHub atom feed is not a relay: platform github, community stays github.com (${atom.items[0].community})`);
+  ok(F.parseFeed(RSS.replace('https://mastodon.social/@jane/113</link>', 'https://www.reddit.com/r/selfhosted/comments/abc/</link>'), 'https://www.reddit.com/r/selfhosted/.rss').items[0].community === 'www.reddit.com', 'a platform\'s own feed (reddit.com RSS) keeps its host as community');
+  // The store whitelist: normalizeSignal keeps a known platform on a feed signal and drops anything else.
+  const { normalizeSignal } = await import('../lib/radar.mjs');
+  ok(normalizeSignal(relay[0], 'feed').platform === 'threads' && normalizeSignal(relay[0], 'feed').community === null, 'normalizeSignal keeps platform on a feed signal');
+  ok(!('platform' in normalizeSignal({ ...relay[0], platform: '<img onerror=x>' }, 'feed')) && !('platform' in normalizeSignal({ ...relay[0], platform: 'myspace' }, 'feed')), 'normalizeSignal drops a platform outside the known set');
+  ok(!('platform' in normalizeSignal({ ...relay[0], source: 'mastodon' }, 'mastodon')) && !('platform' in normalizeSignal(relay[2], 'feed')), 'normalizeSignal: platform only on feed signals, absent when null');
+
   // ---- (b) the address check ---------------------------------------------------------------------
   const priv = ['127.0.0.1', '10.1.2.3', '172.16.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '255.255.255.255',
     '::1', '::', '::ffff:127.0.0.1', '::ffff:7f00:1', '::ffff:0:7f00:1', '::127.0.0.1', '::7f00:1', '64:ff9b::7f00:1', '64:ff9b::808:808',
@@ -125,6 +170,40 @@ try {
   res = await F.fetchFeed(`http://rsshub.test:${port}/big`, { resolve: loopResolve, allowPrivate: [`rsshub.test:${port}`], timeoutMs: 5000 });
   ok(res.ok === false && res.error === 'too_large', 'a body past 2 MB is refused');
 
+  // ---- (e2) loopback aliases in feedAllowPrivate: localhost = 127.0.0.1 = [::1], ports unchanged ----
+  const allowed = (u, list) => F.feedHostAllowed(new URL(u), list);
+  for (const [entryHost, urlHost] of [['localhost', '127.0.0.1'], ['127.0.0.1', 'localhost'], ['localhost', '[::1]'], ['[::1]', 'localhost'], ['127.0.0.1', '[::1]'], ['[::1]', '127.0.0.1']]) {
+    ok(allowed(`http://${urlHost}:1200/x`, [`${entryHost}:1200`]), `loopback alias: entry ${entryHost}:1200 allows http://${urlHost}:1200`);
+  }
+  ok(allowed('http://[::1]:1200/x', ['::1']) && allowed('http://localhost:1200/x', ['::1']), 'a bare ::1 entry (no port) allows every loopback spelling');
+  ok(!allowed('http://127.0.0.1:1201/x', ['localhost:1200']) && !allowed('http://[::1]:80/x', ['127.0.0.1:1200']) && !allowed('http://localhost/x', ['[::1]:1200']), 'loopback alias: a port mismatch is refused');
+  ok(allowed('http://127.0.0.1:1201/x', ['localhost']) && allowed('http://[::1]/x', ['localhost']) && allowed('http://localhost:9/x', ['127.0.0.1']), 'loopback alias: a portless entry matches any port');
+  ok(allowed('http://rsshub.test:1200/x', ['rsshub.test']) && allowed('http://rsshub.test:1200/x', ['rsshub.test:1200']) && !allowed('http://rsshub.test:1201/x', ['rsshub.test:1200']) && !allowed('http://localhost:1200/x', ['rsshub.test:1200']) && !allowed('http://other.test/x', ['rsshub.test']), 'a non-loopback entry still matches only itself');
+  ok(['http://10.0.0.1:1200/', 'http://example.com:1200/', 'http://127.0.0.2:1200/', 'http://localhost.example.com:1200/', 'http://evil.localhost:1200/', 'http://[::2]:1200/', 'http://[::ffff:127.0.0.1]:1200/']
+    .every((u) => !allowed(u, ['localhost:1200', '127.0.0.1', '[::1]', '::1'])), 'a loopback entry never lets a non-loopback (or non-exact loopback) host through');
+  // End to end: the IP-literal and localhost paths really connect once allowed (an IP literal skips
+  // the lookup; localhost goes through the guarded lookup with allowPrivate on).
+  hits = 0;
+  res = await F.fetchFeed(`http://127.0.0.1:${port}/feed`, { resolve: loopResolve, allowPrivate: [`localhost:${port}`], timeoutMs: 5000 });
+  ok(res.ok === true && hits === 1, `entry localhost:${port} reaches http://127.0.0.1:${port} (${res.error || 'ok'}: ${res.detail || ''})`);
+  res = await F.fetchFeed(`http://localhost:${port}/feed`, { resolve: loopResolve, allowPrivate: [`127.0.0.1:${port}`], timeoutMs: 5000 });
+  ok(res.ok === true && hits === 2, `entry 127.0.0.1:${port} reaches http://localhost:${port} (${res.error || 'ok'}: ${res.detail || ''})`);
+  res = await F.fetchFeed(`http://127.0.0.1:${port}/feed`, { resolve: loopResolve, allowPrivate: [`localhost:${port + 1}`], timeoutMs: 5000 });
+  ok(res.ok === false && res.error === 'refused' && hits === 2, 'a loopback entry on another port does not reach this one');
+  // [::1]: only where this machine has IPv6 loopback (a CI container may not).
+  const server6 = http.createServer((req, r) => { hits += 1; r.writeHead(200, { 'content-type': 'application/rss+xml' }); r.end(RSS); });
+  const port6 = await new Promise((r) => { server6.once('error', () => r(null)); server6.listen(0, '::1', () => r(server6.address().port)); });
+  if (port6) {
+    hits = 0;
+    res = await F.fetchFeed(`http://[::1]:${port6}/feed`, { resolve: loopResolve, allowPrivate: [`localhost:${port6}`], timeoutMs: 5000 });
+    ok(res.ok === true && hits === 1, `entry localhost:${port6} reaches http://[::1]:${port6} (${res.error || 'ok'}: ${res.detail || ''})`);
+    res = await F.fetchFeed(`http://[::1]:${port6}/feed`, { resolve: loopResolve, allowPrivate: [], timeoutMs: 5000 });
+    ok(res.ok === false && res.error === 'refused' && hits === 1, 'http://[::1] without an entry stays refused');
+    server6.close();
+  } else {
+    console.log('  skip - no IPv6 loopback on this machine, [::1] connect proof skipped');
+  }
+
   // ---- (f) feedRadar aggregation (transport stubbed) ------------------------------------------------
   const get = (map) => async (url) => {
     const a = map[url.toString()] || { status: 404 };
@@ -156,6 +235,8 @@ try {
   ok((await set('agent', { feedAllowPrivate: ['localhost:1200'] })).code === 'invalid_input', 'feedAllowPrivate is owner-only');
   ok(!(await set('owner', { feedAllowPrivate: ['localhost:1200'] })).code, 'the owner may allow a private host');
   ok((await set('owner', { feedAllowPrivate: ['http://x/'] })).code === 'invalid_input', 'feedAllowPrivate takes host[:port] only');
+  ok(!(await set('owner', { feedAllowPrivate: ['[::1]:1200', '::1', '127.0.0.1:1200', 'localhost'] })).code, 'feedAllowPrivate accepts the loopback spellings ([::1]:1200, ::1, 127.0.0.1:1200, localhost)');
+  ok((await set('owner', { feedAllowPrivate: ['::1:1200'] })).code === 'invalid_input', 'an unbracketed IPv6 host with a port is refused (ambiguous)');
   ok(R.radarOptionalLanes(q(['https://a.example/rss']), {}).length === 0, 'the feed lane is opt-in: off without its switch');
   ok(R.radarOptionalLanes(q(['https://a.example/rss']), { sources: { feed: { scan: true } } }).join() === 'feed', 'switch on + feeds -> the feed lane');
   ok(R.radarOptionalLanes(q([]), { sources: { feed: { scan: true } } }).length === 0, 'switch on, no feeds on the query -> no feed lane');

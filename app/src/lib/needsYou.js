@@ -5,8 +5,8 @@
 //   - every post that needs the owner, grouped by root cause (lib/postIssue.js groupIssues);
 //   - the system rows the old Readiness panel carried, from the pendpost-health blocker codes
 //     (lib/writes.mjs pendpostHealth): the scheduler is off, a lane is halted, the manifest or
-//     the settings file cannot be read, a Meta action block, and an approved post that is past
-//     due and not out when no post fix already covers it;
+//     the settings file cannot be read, a Meta action block, an approved post that is past
+//     due and not out, and one held before its slot, when no post fix already covers it;
 //   - the cloud, when a project in view runs on it and it needs a look that a recheck can
 //     clear (unreachable, not publishing, plan unreadable, a paused flag).
 // Lanes that are simply not connected yet (blocker.lane.notConnected / unproven / failed) are
@@ -31,8 +31,10 @@ export function cloudRow(cloud) {
 
 // systemRows(health, { posts, groups, setupFor, activeClientId, cloud }) => [{ key, type, ... }]
 //   type: 'cloud' (health, reason, names) | 'scheduler' | 'resume' (lane) | 'manifest' (error)
-//       | 'config' (error) | 'actionBlock' (label) | 'post' (campaign, postId, post, reason)
-//       | 'atRisk' (lane, campaign, postId, post, count, reason)
+//       | 'config' (error) | 'actionBlock' (label)
+//       | 'post' (campaign, postId, post, lane, reason, diagnosis, held: true for a post held
+//         before its slot, blocker.publishHeld)
+//       | 'atRisk' (lane, campaign, postId, post, count, reason, code, at, diagnosis)
 //       | 'preflight' (lane, campaign, postId, post, problem: { code, params }, reason, count)
 // `groups` dedupes a lane-wide halt the post groups already resume; `posts` + `setupFor` decide
 // whether a stuck post is already covered by its own fix (or still retrying on its own).
@@ -80,7 +82,19 @@ export function systemRows(health, { posts = [], groups = [], setupFor = null, a
         // A post with its own fix already shows in its group; one pendpost still retries on
         // its own needs nothing from the owner yet.
         if (post && (postIssue(post, setupOf(post)) || postDisplayState(post) === 'publish-retrying')) break;
-        push({ key: `post:${campaign}/${postId}`, type: 'post', campaign, postId, post, reason: b.params?.reason || null });
+        push({ key: `post:${campaign}/${postId}`, type: 'post', campaign, postId, post, lane: post?.platforms?.[0] || null, reason: b.params?.reason || null, diagnosis: b.params?.diagnosis || null });
+        break;
+      }
+      case 'blocker.publishHeld': {
+        // A post held BEFORE its slot (owner, 12.12.2026): no overdue count names it, so the
+        // engine sends it as its own row. The same 'post' line as an overdue one, flagged held.
+        const campaign = b.params?.campaign;
+        const postId = b.params?.postId;
+        if (!campaign || !postId) break;
+        const post = posts.find((p) => p.campaign === campaign && p.id === postId
+          && (!p.clientId || !activeClientId || p.clientId === activeClientId)) || null;
+        if (post && postIssue(post, setupOf(post))) break;
+        push({ key: `post:${campaign}/${postId}`, type: 'post', held: true, campaign, postId, post, lane: b.params?.platform || post?.platforms?.[0] || null, reason: b.params?.reason || null, diagnosis: b.params?.diagnosis || null });
         break;
       }
       case 'blocker.preflight': {
@@ -106,7 +120,7 @@ export function systemRows(health, { posts = [], groups = [], setupFor = null, a
         const postId = b.params?.postId;
         const post = posts.find((p) => p.campaign === campaign && p.id === postId
           && (!p.clientId || !activeClientId || p.clientId === activeClientId)) || null;
-        push({ key: `risk:${lane}`, type: 'atRisk', lane, campaign, postId, post, count: Number(b.params?.count) || 0, reason: b.params?.reason || null });
+        push({ key: `risk:${lane}`, type: 'atRisk', lane, campaign, postId, post, count: Number(b.params?.count) || 0, reason: b.params?.reason || null, code: b.params?.code ?? null, at: b.params?.at || null, diagnosis: b.params?.diagnosis || null });
         break;
       }
       default:
@@ -144,4 +158,17 @@ export function splitByProject(groups = [], { activeClientId = null, allClients 
 // project's groups only (splitByProject `own`), so it counts what the tray lists first.
 export function needsYouCount(groups = [], rows = []) {
   return groups.reduce((n, g) => n + (g?.posts?.length || 0), 0) + rows.length;
+}
+
+// The rows the viewer put away with "Keep the plan" (format.js snoozeTrayLine) stay out of the
+// tray AND the count until their time, or until a NEW failure (another fingerprint) arrives on
+// them. `fingerprintOf(row)` is lib/needsYouLine.js lineFingerprint.
+export function withoutSnoozed(rows = [], snoozes = {}, fingerprintOf = () => null, now = Date.now()) {
+  if (!snoozes || !Object.keys(snoozes).length) return rows;
+  return rows.filter((row) => {
+    const s = snoozes[row?.key];
+    if (!s || !(Date.parse(s.until || '') > now)) return true;
+    const fp = fingerprintOf(row);
+    return Boolean(s.fingerprint && fp && s.fingerprint !== fp);
+  });
 }

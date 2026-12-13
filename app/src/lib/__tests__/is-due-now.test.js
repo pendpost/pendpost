@@ -99,4 +99,11 @@ describe('isYouTubeReleaseDue', () => {
     expect(isYouTubeReleaseDue({ ...releaseDue, verify: { platforms: { youtube: { state: 'public' } } } })).toBe(false);
     expect(isYouTubeReleaseDue(null)).toBe(false);
   });
+
+  it('false for a HELD failure before its slot (not due yet), true once the slot passed', () => {
+    const DAY = 24 * 3600 * 1000;
+    const held = { ...base, derivedState: 'publish-failed', publishHold: { lane: 'youtube' }, lastFailure: { terminal: true } };
+    expect(isDueNow({ ...held, scheduledAt: new Date(Date.now() + 30 * DAY).toISOString() })).toBe(false);
+    expect(isDueNow({ ...held, scheduledAt: new Date(Date.now() - DAY).toISOString() })).toBe(true);
+  });
 });

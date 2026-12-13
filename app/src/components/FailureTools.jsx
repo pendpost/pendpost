@@ -16,7 +16,7 @@ import { laneLabel } from '../lib/failureCopy.js';
 import { GlyphButton, COPY_CONFIRM_MS } from './ApprovalBlockerLine.jsx';
 import { Button } from './ui/Button.jsx';
 import ActionError from './ui/ActionError.jsx';
-import { TAP_TARGET } from './ui/recipes.js';
+import { TAP_TARGET, TAP_TARGET_Y } from './ui/recipes.js';
 
 export function CopyPromptButton({ prompt, labeled = false, size = 'sm', className = '' }) {
   const t = useT();
@@ -42,9 +42,10 @@ export function CopyPromptButton({ prompt, labeled = false, size = 'sm', classNa
   return (
     <span className={`inline-flex flex-col items-end ${className}`}>
       {labeled ? (
-        <Button size={size} variant="subtle" className={TAP_TARGET} onClick={copy} data-action="copy-prompt">
+        // Short words on the button ("Copy prompt"), the whole sentence as its name and title.
+        <Button size={size} variant="subtle" className={TAP_TARGET} onClick={copy} data-action="copy-prompt" aria-label={label} title={copied ? undefined : label}>
           {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-          {label}
+          {copied ? label : t('failure.prompt.copyShort')}
         </Button>
       ) : (
         <GlyphButton icon={copied ? Check : Copy} label={label} onClick={copy} data-action="copy-prompt" />
@@ -72,7 +73,9 @@ export function FailureDetails({ failure, code = null, lanes = null, attempts = 
   const raw = typeof f.message === 'string' && f.message.trim() ? f.message.trim() : null;
   return (
     <details className="group text-[11px] text-zinc-600 dark:text-zinc-300" data-failure-details="">
-      <summary className="inline-flex min-h-11 cursor-pointer list-none items-center gap-1 rounded font-bold text-zinc-500 hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-200">
+      {/* The summary is its own line of text with the 44px hit area around it (TAP_TARGET_Y), so
+          the banner's padding under "Details" matches the padding over its title. */}
+      <summary className={`${TAP_TARGET_Y} inline-flex cursor-pointer list-none items-center gap-1 rounded font-bold text-zinc-500 hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-200`}>
         {t('issue.details')}
       </summary>
       <div className="space-y-2 pb-1">

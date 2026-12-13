@@ -71,7 +71,7 @@ test('twin posts sharing one file: a posted reel keeps its file while the YouTub
       'knowledge-yt': [planned('yt-wythe', 'wythe.mp4')],
     },
   });
-  const plan = planCleanup({ graceDays: 7, now: NOW });
+  const plan = planCleanup({ graceDays: 7, now: NOW, allDone: true });
   assert.equal(plan.deletable.length, 0);
   assert.equal(keptReason(plan, 'wythe.mp4'), 'needed');
   assert.match(plan.kept[0].detail, /knowledge-yt\/yt-wythe/);
@@ -85,7 +85,7 @@ test('twin posts sharing one file: deletable once every twin is done and the gra
       'knowledge-yt': [posted('yt-wythe', 'wythe.mp4', 10, { platforms: ['youtube'], ytVideoId: 'abc' })],
     },
   });
-  const plan = planCleanup({ graceDays: 7, now: NOW });
+  const plan = planCleanup({ graceDays: 7, now: NOW, allDone: true });
   assert.deepEqual(names(plan.deletable), ['wythe.mp4']);
   assert.equal(plan.deletable[0].posts.length, 2);
 });
@@ -100,7 +100,7 @@ test('a pending post keeps the file, also in an inactive campaign and in a plan 
       // 'loose' is on disk but not listed: it still counts.
     ],
   });
-  const plan = planCleanup({ graceDays: 7, now: NOW });
+  const plan = planCleanup({ graceDays: 7, now: NOW, allDone: true });
   assert.equal(plan.deletable.length, 0);
   assert.equal(keptReason(plan, 'a.mp4'), 'needed');
   assert.equal(keptReason(plan, 'b.mp4'), 'needed');
@@ -117,7 +117,7 @@ test('a natively scheduled YouTube post (ytVideoId, scheduled) does not keep the
       ],
     },
   });
-  const plan = planCleanup({ graceDays: 7, now: NOW });
+  const plan = planCleanup({ graceDays: 7, now: NOW, allDone: true });
   assert.deepEqual(names(plan.deletable), ['native.mp4']);
   assert.equal(keptReason(plan, 'pending.mp4'), 'needed');
   // A multi-lane scheduled post is NOT handed off by its YouTube id alone.
@@ -131,13 +131,13 @@ test('the grace is respected: from the newest done post, and from the file mtime
     files: { 'recent.mp4': {}, 'old.mp4': {}, 'touched.mp4': { ageDays: 1 } },
     plans: { c: [posted('p1', 'recent.mp4', 30), posted('p2', 'recent.mp4', 3), posted('p3', 'old.mp4', 30), posted('p4', 'touched.mp4', 30)] },
   });
-  const seven = planCleanup({ graceDays: 7, now: NOW });
+  const seven = planCleanup({ graceDays: 7, now: NOW, allDone: true });
   assert.deepEqual(names(seven.deletable), ['old.mp4']);
   assert.equal(keptReason(seven, 'recent.mp4'), 'in-grace');
   assert.equal(keptReason(seven, 'touched.mp4'), 'recently-changed');
-  const two = planCleanup({ graceDays: 2, now: NOW });
+  const two = planCleanup({ graceDays: 2, now: NOW, allDone: true });
   assert.deepEqual(names(two.deletable), ['old.mp4', 'recent.mp4']);
-  const zero = planCleanup({ graceDays: 0, now: NOW });
+  const zero = planCleanup({ graceDays: 0, now: NOW, allDone: true });
   assert.deepEqual(names(zero.deletable), ['old.mp4', 'recent.mp4', 'touched.mp4']);
 });
 
@@ -153,7 +153,7 @@ test('references count by any field, -4x5 variants are separate files, unreferen
       ],
     },
   });
-  const plan = planCleanup({ graceDays: 7, now: NOW });
+  const plan = planCleanup({ graceDays: 7, now: NOW, allDone: true });
   assert.deepEqual(names(plan.deletable), ['x.mp4']);
   assert.equal(keptReason(plan, 'x-4x5.mp4'), 'needed');
   assert.equal(keptReason(plan, 'carousel.mp4'), 'needed');
@@ -175,7 +175,7 @@ test('deleted posts count from trashedAt; rejected posts are done; a done post w
       { post: planned('d2', 'trashed-new.mp4'), trashedAt: ago(1) },
     ] },
   });
-  const plan = planCleanup({ graceDays: 7, now: NOW });
+  const plan = planCleanup({ graceDays: 7, now: NOW, allDone: true });
   assert.deepEqual(names(plan.deletable), ['rejected.mp4', 'trashed-old.mp4']);
   assert.equal(keptReason(plan, 'trashed-new.mp4'), 'in-grace');
   assert.equal(keptReason(plan, 'timeless.mp4'), 'no-time');
@@ -185,10 +185,10 @@ test('an unreadable plan file aborts the run: nothing is deleted', async () => {
   setup({ files: { 'a.mp4': {} }, plans: { c: [posted('p', 'a.mp4', 30)] } });
   fs.mkdirSync(path.join(plansDir, 'broken'), { recursive: true });
   fs.writeFileSync(path.join(plansDir, 'broken', 'post-plan.json'), '{ not json');
-  const plan = planCleanup({ graceDays: 7, now: NOW });
+  const plan = planCleanup({ graceDays: 7, now: NOW, allDone: true });
   assert.equal(plan.ok, false);
   assert.equal(plan.deletable.length, 0);
-  const res = await mediaCleanup({ dryRun: false, actor: 'agent:test' });
+  const res = await mediaCleanup({ dryRun: false, allDone: true, actor: 'agent:test' });
   assert.equal(res.code, 'manifest_error');
   assert.ok(fs.existsSync(path.join(mediaDir, 'a.mp4')));
 });
@@ -204,7 +204,7 @@ test('dry run deletes nothing; a run deletes, logs bytes, keeps the sha256 and t
   st.assets[goneAbs] = { probe: {} };
   saveState();
 
-  const dry = await mediaCleanup({ actor: 'agent:test' });
+  const dry = await mediaCleanup({ actor: 'agent:test', allDone: true });
   assert.equal(dry.ok, true);
   assert.equal(dry.dryRun, true);
   assert.equal(dry.enabled, false); // works with the setting off
@@ -213,7 +213,7 @@ test('dry run deletes nothing; a run deletes, logs bytes, keeps the sha256 and t
   assert.ok(fs.existsSync(goneAbs), 'dry run must not delete');
   assert.equal(dry.deleted, undefined);
 
-  const run = await mediaCleanup({ dryRun: false, actor: 'agent:test', fetchMedia: async () => ({ present: false }) });
+  const run = await mediaCleanup({ dryRun: false, allDone: true, actor: 'agent:test', fetchMedia: async () => ({ present: false }) });
   assert.equal(run.ok, true);
   assert.equal(run.bytesFreed, 5000);
   assert.deepEqual(run.deleted.map((d) => d.file), ['gone.mp4']);
@@ -232,7 +232,7 @@ test('dry run deletes nothing; a run deletes, logs bytes, keeps the sha256 and t
 test('config: posting.mediaCleanup validates and shallow-merges', () => {
   setup({});
   let cfg = getConfig();
-  assert.deepEqual(cfg.posting.mediaCleanup, { enabled: false, graceDays: 7 });
+  assert.deepEqual(cfg.posting.mediaCleanup, { enabled: false, graceDays: 7, platforms: [], covers: false });
   const bad = setConfig({ ifRev: cfg.rev, actor: 'agent:test', set: { posting: { mediaCleanup: { graceDays: -1 } } } });
   assert.equal(bad.code, 'invalid_input');
   const bad2 = setConfig({ ifRev: cfg.rev, actor: 'agent:test', set: { posting: { mediaCleanup: { enabled: 'yes' } } } });
@@ -240,7 +240,7 @@ test('config: posting.mediaCleanup validates and shallow-merges', () => {
   cfg = setConfig({ ifRev: cfg.rev, actor: 'agent:test', set: { posting: { mediaCleanup: { graceDays: 3 } } } });
   assert.equal(cfg.ok, true);
   cfg = setConfig({ ifRev: cfg.rev, actor: 'agent:test', set: { posting: { mediaCleanup: { enabled: true } } } });
-  assert.deepEqual(cfg.posting.mediaCleanup, { enabled: true, graceDays: 3 });
+  assert.deepEqual(cfg.posting.mediaCleanup, { enabled: true, graceDays: 3, platforms: [], covers: false });
   fs.rmSync(path.join(WS, 'config.json'), { force: true });
 });
 

@@ -30,6 +30,8 @@ import { failureKey } from './failureCopy.js';
 const RETRY_KEYS = new Set([
   'failure.network', 'failure.server', 'failure.rateLimit', 'failure.processing',
   'failure.pendingCheck', 'failure.unconfirmed', 'failure.cloudUnanswered',
+  // YouTube's daily upload limit resets on its own: a retry after the reset lands it.
+  'failure.uploadLimit',
 ]);
 // The platform named the post's own media or size: an edit is the fix.
 const CONTENT_KEYS = new Set(['failure.media', 'failure.tooLarge']);
@@ -149,6 +151,7 @@ export function redactSecrets(value) {
 // What to look into first, per class. One sentence, for the agent.
 const INVESTIGATE = {
   retrying: 'pendpost is still retrying this on its own; check whether the cause is temporary (network, platform outage, rate limit) or will repeat.',
+  wait: 'The platform refused this for a limit that resets on its own (for example YouTube\'s daily upload limit) and pendpost tries again later; confirm that is the cause and whether waiting is enough.',
   retry: 'This looks temporary (network, platform outage, rate limit or a processing timeout); confirm the cause is gone, then tell me whether "Try again" in the pendpost Studio is safe.',
   content: 'The validator lists what the platform refuses; tell me which fields of the post to change and to what, without changing anything yourself.',
   reconnect: 'The platform refused the credential; check whether the lane\'s token expired, was revoked or lacks a permission, and tell me what to reconnect under Setup.',
@@ -165,7 +168,8 @@ const INVESTIGATE = {
 
 // The ready-to-paste brief for the owner's coding agent. English, like every agent brief in
 // this tree; house dash only (" - "), never an em or en dash.
-// `cls` is failureClass's answer, or `<recovery>Recovery` for an IssueCard failure.
+// `cls` is failureClass's answer, or `<recovery>Recovery` for an IssueCard failure. `findings`
+// null = the validator was not run (the Needs you tray copies the prompt without it).
 export function agentPrompt({ post, failure, cls = 'unknown', findings = [], attempts = [], failedCount = null, clientName = null, laneName = null }) {
   const f = failure || {};
   const clientId = post?.clientId || null;
@@ -205,7 +209,10 @@ export function agentPrompt({ post, failure, cls = 'unknown', findings = [], att
     }
   }
   lines.push('', 'VALIDATOR FINDINGS (platform_validate)');
-  if (findings.length) {
+  if (findings === null) {
+    // The tray copies the prompt without running the validator: say so, never "nothing wrong".
+    lines.push('- not checked yet: run platform_validate for this post');
+  } else if (findings.length) {
     for (const v of findings) lines.push(`- [${v.platform}] ${redactSecrets(v.text)}${v.code ? ` (${v.code})` : ''}`);
   } else {
     lines.push('- none: the validator finds nothing wrong with the post as authored');
