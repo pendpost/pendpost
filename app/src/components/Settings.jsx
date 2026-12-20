@@ -619,7 +619,7 @@ export default function Settings({ focus = null, onNavigate }) {
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <p id="set-media-cleanup" className="text-sm font-bold">{t('settings.mediaCleanup.label')}</p>
-                      <p id="set-media-cleanup-hint" className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('settings.mediaCleanup.hint', { days: data.posting.mediaCleanup?.graceDays ?? 7 })}</p>
+                      <p id="set-media-cleanup-hint" className="text-[11px] text-zinc-500 dark:text-zinc-400">{data.posting.mediaCleanup?.graceMinutes != null ? t('settings.mediaCleanup.hintMinutes', { minutes: data.posting.mediaCleanup.graceMinutes }) : t('settings.mediaCleanup.hint', { days: data.posting.mediaCleanup?.graceDays ?? 7 })}</p>
                     </div>
                     <Switch checked={mediaCleanup} onChange={onMediaCleanup} busy={mediaCleanupBusy} disabled={mediaCleanupBusy} ariaLabel={t('settings.mediaCleanup.label')} />
                   </div>

@@ -9,7 +9,7 @@ import { useWhatsNew } from '../lib/whatsNew.js';
 import { jumpToSpot } from '../lib/spotJump.js';
 import { useT } from '../lib/i18n.js';
 import { useBuildStatus } from '../lib/api.js';
-import { buildFeedbackTarget } from '../lib/feedback.js';
+import { buildFeedbackTarget, FEEDBACK_EMAIL } from '../lib/feedback.js';
 
 // In-app "Help & feedback" dialog. KISS + local-first: it stores and transmits
 // nothing itself (no telemetry). The user picks a type and writes a message, then
@@ -128,6 +128,14 @@ export default function FeedbackDialog({ onClose }) {
               />
             </dl>
           </div>
+        ) : null}
+
+        {/* A mailto: does nothing on machines without a mail app (webmail users), so the
+            address is always shown in plain text, selectable, as the fallback. */}
+        {!isGithub ? (
+          <p className="text-xs text-zinc-500 dark:text-zinc-400" data-testid="feedback-email-fallback">
+            {t('feedback.emailFallback', { email: FEEDBACK_EMAIL })}
+          </p>
         ) : null}
       </div>
 

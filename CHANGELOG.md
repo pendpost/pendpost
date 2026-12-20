@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Media cleanup can wait in minutes: `posting.mediaCleanup.graceMinutes` (0 to 525600, null clears it) wins over `graceDays`, and the automatic cleanup now runs hourly instead of daily, so a 12-hour wait is honoured within the hour.
+
 ## [2.16.1] - 2026-12-13
 
 A fix for agents that set what happens to local media after posting for many posts at once.

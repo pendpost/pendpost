@@ -200,14 +200,15 @@ test('a cover stays while its post still has a video that is not going', () => {
   assert.deepEqual(names(plan.deletable), ['a.mp4']);
 });
 
-test('the daily run works for every project: a post that says delete is enough, the switch can stay off', async () => {
+test('the hourly run works for every project: a post that says delete is enough, the switch can stay off', async () => {
   setup({ files: { 'a.mp4': {} }, plans: { c: [posted('p', 'a.mp4', 30, { mediaAfterPost: 'delete' })] } });
   assert.equal(cleanupConfig().enabled, false);
   const res = await mediaCleanupSweep({ now: NOW });
   assert.equal(res.ok, true);
   assert.ok(!exists('a.mp4'));
-  // and it runs at most once a day
-  assert.equal(await mediaCleanupSweep({ now: NOW + 3600 * 1000 }), null);
+  // and it runs at most once an hour
+  assert.equal(await mediaCleanupSweep({ now: NOW + 30 * 60 * 1000 }), null);
+  assert.equal((await mediaCleanupSweep({ now: NOW + 61 * 60 * 1000 })).ok, true);
 });
 
 test('update: the choice is not content - no re-approval, no failure reset, the hash stays (golden)', async () => {

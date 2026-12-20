@@ -7,8 +7,8 @@ contact_links:
     url: https://github.com/pendpost/pendpost/discussions
     about: Use Discussions for questions and ideas.
   - name: Send feedback without a GitHub account
-    url: https://pendpost.com
-    about: A short feedback form on the site forwards into GitHub for you.
+    url: https://pendpost.com/feedback
+    about: Every way to reach us, including email at hello@pendpost.com.
   - name: Read the documentation
     url: https://docs.pendpost.com
     about: The docs may already answer it.

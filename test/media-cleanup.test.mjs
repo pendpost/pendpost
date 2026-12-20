@@ -141,6 +141,40 @@ test('the grace is respected: from the newest done post, and from the file mtime
   assert.deepEqual(names(zero.deletable), ['old.mp4', 'recent.mp4', 'touched.mp4']);
 });
 
+test('graceMinutes: the project wait in minutes wins over graceDays, an explicit graceDays wins over both', () => {
+  const hoursAgo = (h) => new Date(NOW - h * 3600 * 1000).toISOString();
+  setup({
+    files: { 'six.mp4': {}, 'twenty.mp4': {} },
+    plans: { c: [posted('p1', 'six.mp4', 0, { postedAt: hoursAgo(6), scheduledAt: hoursAgo(6) }), posted('p2', 'twenty.mp4', 0, { postedAt: hoursAgo(20), scheduledAt: hoursAgo(20) })] },
+  });
+  const cfg = (graceMinutes) => ({ enabled: true, graceDays: 7, graceMinutes, platforms: [], covers: false });
+  // 12 hours: the 20-hour-old post goes, the 6-hour-old one waits.
+  const half = planCleanup({ now: NOW, config: cfg(720) });
+  assert.deepEqual(names(half.deletable), ['twenty.mp4']);
+  assert.equal(keptReason(half, 'six.mp4'), 'in-grace');
+  // null falls back to graceDays (7): nothing goes yet.
+  assert.deepEqual(planCleanup({ now: NOW, config: cfg(null) }).deletable, []);
+  // 0 minutes: both go.
+  assert.deepEqual(names(planCleanup({ now: NOW, config: cfg(0) }).deletable), ['six.mp4', 'twenty.mp4']);
+  // an explicit graceDays argument still wins over the project minutes.
+  assert.deepEqual(planCleanup({ now: NOW, config: cfg(0), graceDays: 7 }).deletable, []);
+});
+
+test('config: posting.mediaCleanup.graceMinutes validates and clears with null', () => {
+  setup({});
+  let cfg = getConfig();
+  for (const bad of [-1, 1.5, 525601, '30']) {
+    const r = setConfig({ ifRev: cfg.rev, actor: 'agent:test', set: { posting: { mediaCleanup: { graceMinutes: bad } } } });
+    assert.equal(r.code, 'invalid_input', String(bad));
+  }
+  cfg = setConfig({ ifRev: cfg.rev, actor: 'agent:test', set: { posting: { mediaCleanup: { graceMinutes: 720 } } } });
+  assert.equal(cfg.ok, true);
+  assert.equal(cfg.posting.mediaCleanup.graceMinutes, 720);
+  cfg = setConfig({ ifRev: cfg.rev, actor: 'agent:test', set: { posting: { mediaCleanup: { graceMinutes: null } } } });
+  assert.equal(cfg.ok, true);
+  fs.rmSync(path.join(WS, 'config.json'), { force: true });
+});
+
 test('references count by any field, -4x5 variants are separate files, unreferenced and non-video files are kept', () => {
   setup({
     files: { 'x.mp4': {}, 'x-4x5.mp4': {}, 'carousel.mp4': {}, 'odd.mp4': {}, 'stray.mp4': {}, 'x.jpg': {}, 'slide.png': {} },

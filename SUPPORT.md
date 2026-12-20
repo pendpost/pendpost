@@ -12,7 +12,7 @@ For usage questions, setup help, and ideas, use GitHub Discussions at https://gi
 
 ## Feedback
 
-To share quick feedback or a suggestion, use the **Share feedback** link in the dashboard (it opens a prefilled GitHub page in your browser and never sends your `.env` or any secret), open the feedback issue form, or post in Discussions under Ideas. If you do not have a GitHub account, a short feedback form on https://pendpost.com forwards into GitHub for you. For a deeper, design-level proposal, open an RFC (see docs/rfcs/README.md).
+To share quick feedback or a suggestion, use **Help & feedback** in the dashboard sidebar (it opens a prefilled GitHub issue or email draft and never sends your `.env` or any secret), open the feedback issue form, or post in Discussions under Ideas. If you do not have a GitHub account, see https://pendpost.com/feedback or email hello@pendpost.com, which the founder reads. For a deeper, design-level proposal, open an RFC (see docs/rfcs/README.md).
 
 ## Bugs and feature requests
 

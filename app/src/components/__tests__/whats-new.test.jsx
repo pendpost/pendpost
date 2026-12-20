@@ -194,3 +194,16 @@ describe('Help and feedback: the version line', () => {
     expect(within(dialog).getByRole('button', { name: 'Zurück' })).toBeInTheDocument();
   });
 });
+
+describe('Help and feedback: the email fallback', () => {
+  it('shows the address in plain text for general feedback, where the link is a mailto', () => {
+    wrap(<FeedbackDialog onClose={() => {}} />);
+    expect(screen.getByTestId('feedback-email-fallback')).toHaveTextContent('hello@pendpost.com');
+  });
+
+  it('hides it for a bug report, which goes to GitHub', async () => {
+    wrap(<FeedbackDialog onClose={() => {}} />);
+    await userEvent.selectOptions(screen.getByRole('combobox'), 'bug');
+    expect(screen.queryByTestId('feedback-email-fallback')).toBeNull();
+  });
+});
