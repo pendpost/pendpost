@@ -28,6 +28,12 @@ function ok(cond, msg) {
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = path.join(REPO, 'ops', 'radar-rejudge.mjs');
+// ops/ is private and not shipped to the public OSS repo, so this ops-script test is N/A there.
+// Only a missing ops/ folder skips: on the site repo a missing script still fails.
+if (!fs.existsSync(path.join(REPO, 'ops'))) {
+  console.log('  skip - ops/ absent (public checkout); the radar-rejudge test is site-only');
+  process.exit(0);
+}
 const WS = fs.mkdtempSync(path.join(os.tmpdir(), 'pendpost-radar-rejudge-'));
 const CLIENT = path.join(WS, 'data', 'clients', 'acme');
 fs.mkdirSync(CLIENT, { recursive: true });

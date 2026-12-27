@@ -241,11 +241,11 @@ The full policy is at [pendpost.com/privacy](https://pendpost.com/privacy).
 
 pendpost is built in the open and we want your feedback. There are three ways in, and none of them make the app phone home:
 
-- **Quick feedback or an idea:** use the **Share feedback** link in the dashboard (it opens a prefilled GitHub page in your browser and never sends your `.env` or any secret), post in [Discussions](https://github.com/pendpost/pendpost/discussions), or use the feedback issue form.
+- **Quick feedback or an idea:** use **Help & feedback** in the dashboard sidebar (it opens a prefilled GitHub issue or email draft and never sends your `.env` or any secret), post in [Discussions](https://github.com/pendpost/pendpost/discussions), or use the feedback issue form.
 - **A bug or a feature request:** open an issue and pick the matching form.
 - **A deeper proposal** (a new integration seam, a change to how the core works): open an RFC. See [`docs/rfcs/README.md`](docs/rfcs/README.md).
 
-No account? A short feedback form on [pendpost.com](https://pendpost.com/?utm_source=github&utm_medium=referral&utm_campaign=listing) forwards into GitHub for you. See [SUPPORT.md](SUPPORT.md) for where to get help and [CONTRIBUTING.md](CONTRIBUTING.md) for how feedback turns into issues and pull requests.
+No GitHub account? See [pendpost.com/feedback](https://pendpost.com/feedback) or email hello@pendpost.com, which the founder reads. See [SUPPORT.md](SUPPORT.md) for where to get help and [CONTRIBUTING.md](CONTRIBUTING.md) for how feedback turns into issues and pull requests.
 
 ## Status
 

@@ -10,9 +10,9 @@
 // No React, no DOM - just string building, so it is trivially unit-testable and
 // the single source of truth for the dialog (which stays a thin consumer).
 //
-// NOTE: the GitHub links 404 for anyone without repo access until the repo is
-// public. That is acceptable - the email path always works, and the repo goes
-// public at launch.
+// pendpost/pendpost is public, so the GitHub links work for anyone with a GitHub
+// account; the email path covers everyone else (the dialog also shows the address
+// in plain text for machines without a mail app).
 
 export const FEEDBACK_REPO = 'https://github.com/pendpost/pendpost';
 export const FEEDBACK_EMAIL = 'hello@pendpost.com';

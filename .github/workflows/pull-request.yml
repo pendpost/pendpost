@@ -1,0 +1,62 @@
+name: pull request
+
+# The test run every pull request on the public repository must pass before it can merge. The branch
+# ruleset on develop and main requires three job names: `tests` here, and `tests included` and
+# `sign-off` in pull-request-rules.yml. Keep the names stable, or every pull request stays blocked.
+#
+# No paths filter on purpose: a required check that never starts blocks the pull request forever.
+#
+# Security: `pull_request`, never `pull_request_target`. A fork's code runs with a read-only token and
+# no secrets, and a first-time contributor's run waits for a maintainer's approval (repo setting).
+#
+# Written in the private source repo (pendpost/site) and shipped by the mirror. The job is guarded to
+# the public repository, so it stays inert anywhere else.
+
+on:
+  pull_request:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pull-request-tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: tests
+    if: github.repository == 'pendpost/pendpost'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      # The engine has no dependencies and no TypeScript: this is the syntax check on every source
+      # file, the encoding and parity guards, and the engine suite.
+      - name: Engine (syntax, guards, tests)
+        run: npm run check
+      # The dashboard steps run even when the engine is red, so one push shows every failure.
+      - name: Install (dashboard)
+        id: install
+        if: ${{ !cancelled() }}
+        run: npm ci
+        working-directory: app
+      - name: Lint (dashboard)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run lint
+        working-directory: app
+      - name: Build (dashboard)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run build
+        working-directory: app
+      - name: Test (dashboard)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm test
+        working-directory: app

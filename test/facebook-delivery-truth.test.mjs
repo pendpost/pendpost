@@ -33,12 +33,16 @@ const FALSE_CLAIMS = [
   /name: "Facebook",[^}]*scheduling: "Native"/,
   /Native scheduling where the platform supports it \(Facebook/,
 ];
+// site-docs/ and web/ are private and not shipped to the public OSS repo, so only the README is
+// checked there. On the site repo a missing file still fails.
+const PUBLIC_CHECKOUT = !fs.existsSync(path.join(REPO, 'site-docs')) && !fs.existsSync(path.join(REPO, 'web'));
 // Critic finding 5: every public surface that repeated the claim.
-for (const rel of [
+const SURFACES = [
   'README.md', 'site-docs/introduction.mdx', 'web/src/pages/agents.astro',
   'site-docs/always-on.mdx', 'site-docs/scheduling.mdx', 'web/src/data/pricing.ts', 'web/src/data/faqs.ts',
   'web/src/components/Pricing.astro', 'web/src/data/brand.ts', 'web/src/pages/index.astro', 'web/src/pages/services.astro',
-]) {
+];
+for (const rel of PUBLIC_CHECKOUT ? ['README.md'] : SURFACES) {
   const src = read(rel);
   ok(!FALSE_CLAIMS.some((re) => re.test(src)), `${rel}: no claim that Facebook schedules natively`);
 }
