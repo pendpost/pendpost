@@ -1,6 +1,6 @@
 # Governance
 
-pendpost is maintained by the @pendpost/maintainers team under Nomadik GmbH, the copyright holder. The project is MIT-licensed and local-first. This document explains who does what, how decisions get made, and the lines we do not cross.
+pendpost is maintained by Nomadik GmbH, the copyright holder. The project is MIT-licensed and local-first. This document explains who does what, how decisions get made, and the lines we do not cross.
 
 It is short on purpose. pendpost is maintained part-time by a small team, so the process is lightweight by design.
 
@@ -8,13 +8,20 @@ It is short on purpose. pendpost is maintained part-time by a small team, so the
 
 **Users** run pendpost, file issues, ask questions, and report bugs. You do not need to write code to help: a clear bug report with reproduction steps, a documentation fix, or a well-scoped feature request all move the project forward.
 
-**Contributors** open pull requests. Anyone can become a contributor by sending a change. Work on a short-lived feature branch and open a pull request into `develop`, the default branch and integration trunk. See `CONTRIBUTING.md` for how to run the project and the rules a change has to satisfy.
+| Role | What they do | How you get there |
+|---|---|---|
+| Contributor | Opens issues, and pull requests from a fork | Send a change |
+| Triager | Labels, assigns and closes issues and pull requests | By invitation, after steady help on issues |
+| Committer | Reviews and merges pull requests in the areas `.github/CODEOWNERS` gives them | By invitation, after a run of merged, well-tested pull requests |
+| Maintainer | Everything a committer does, plus releases, direction and the non-negotiables below | Appointed by Nomadik GmbH and named here |
 
-**Maintainers** are the @pendpost/maintainers team. They review and merge pull requests, triage issues, cut releases, and uphold the non-negotiables below. Maintainers have commit access and the final say on what lands. Releases promote in one direction only: `develop` to `staging` to `main`, where releases are tagged.
+Outside changes land through a pull request into `develop` with green checks and a code owner's approval. `CONTRIBUTING.md` explains the checks. Releases move in one direction, `develop` to `staging` to `main`, and are tagged on `main`.
+
+Maintainer today: Nomadik GmbH (`@pendpost-admin`). Nobody holds the triager or committer role yet.
 
 ## How decisions are made
 
-Most decisions happen in the open on pull requests and issues, by lazy consensus. A change that has been reviewed, has no unresolved objections from a maintainer, and passes the test gate (`npm run check`) can be merged. If a maintainer raises a concern, it should be resolved or explicitly overruled before merge, not ignored.
+Most decisions happen in the open on pull requests and issues, by lazy consensus. A change that has been reviewed, has no unresolved objections from a maintainer, and passes the required checks can be merged. If a maintainer raises a concern, it should be resolved or explicitly overruled before merge, not ignored.
 
 When consensus is unclear or a change is contested, maintainers decide, and their decision is final. We aim to explain the reasoning rather than just rule.
 
@@ -32,9 +39,15 @@ Some properties of pendpost are not up for negotiation in a pull request. A chan
 
 pendpost is the local-first, MIT-licensed core. A separate hosted commercial cloud for agencies is out of scope for this repository and would be a separate product if it ever exists. See `ROADMAP.md` for where the project might go. The local-first, zero-telemetry core stays as it is.
 
-## Becoming a maintainer
+## Taking on a role
 
-Maintainers are added by invitation from the existing @pendpost/maintainers team. The path is sustained, high-quality contributions over time: good pull requests, helpful reviews, sound judgement on the non-negotiables, and care for other contributors. There is no application form. When the team sees that pattern, it invites.
+There is no application form. Maintainers invite people whose work they have come to rely on: good pull requests, helpful reviews, sound judgement on the non-negotiables, and care for other contributors.
+
+## Continuity
+
+If no maintainer responds to issues or pull requests for 90 days, Nomadik GmbH or its legal successor appoints a new maintainer and names them here. Nomadik GmbH will also name a second administrator for the pendpost organisation on GitHub, so that access does not depend on one account.
+
+The MIT licence is the last safeguard. Anyone may fork pendpost and carry it on.
 
 ## Code of conduct
 

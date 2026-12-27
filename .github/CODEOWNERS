@@ -1,7 +1,34 @@
 # Code review routing for pendpost.
 #
-# Every path in this repository is reviewed by the pendpost maintainers.
-# This file only takes effect once the @pendpost/maintainers team exists in
-# the pendpost org; until then GitHub silently ignores the rule below.
+# The branch ruleset on develop and main requires a code owner's approval. List only accounts or teams
+# with write access to this repository: GitHub silently ignores any other owner. The last matching
+# line wins, so the sensitive paths stay below the catch-all.
 
-* @pendpost/maintainers
+* @pendpost-admin
+
+# The approval gate and everything that publishes.
+/lib/writes.mjs @pendpost-admin
+/lib/auto-approve.mjs @pendpost-admin
+/lib/late-approval.mjs @pendpost-admin
+/lib/publish-*.mjs @pendpost-admin
+/lib/scheduler.mjs @pendpost-admin
+/lib/attest.mjs @pendpost-admin
+/scripts/attest.mjs @pendpost-admin
+
+# Sign-in, tokens and credentials.
+/lib/studio-token.mjs @pendpost-admin
+/lib/reviewers.mjs @pendpost-admin
+/lib/review-*.mjs @pendpost-admin
+/lib/setup.mjs @pendpost-admin
+/lib/x-oauth1.mjs @pendpost-admin
+/scripts/*-social.mjs @pendpost-admin
+
+# The cloud connection and its subscription.
+/lib/cloud-*.mjs @pendpost-admin
+/lib/cli-cloud-handoff.mjs @pendpost-admin
+
+# Workflows, ownership and releases.
+/.github/ @pendpost-admin
+/package.json @pendpost-admin
+/install.sh @pendpost-admin
+/Dockerfile @pendpost-admin

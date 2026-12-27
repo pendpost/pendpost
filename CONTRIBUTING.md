@@ -33,6 +33,16 @@ pendpost uses three long-lived branches:
 
 Work on a short-lived feature branch and open a pull request into `develop`. Changes promote in one direction only: `develop` to `staging` to `main`. Please do not open pull requests against `main` directly.
 
+## Checks on your pull request
+
+Three checks run on every pull request into `develop`, and all three must be green before it can merge. If this is your first pull request here, a maintainer has to approve the run before it starts.
+
+- `tests` runs `npm run check`, then the dashboard's lint, build and test suite. For the dashboard part on your machine: `cd app && npm ci && npm run lint && npm test`.
+- `tests included` fails when you change code in `server.mjs`, `lib/`, `scripts/`, `bin/` or `app/src/` without adding or changing a test, or when you delete or rename a test file. Some changes need no test, a reworded comment for example. Say so in the pull request, and a maintainer can set the label `no tests needed`.
+- `sign-off` looks for a `Signed-off-by: Your Name <you@example.com>` line on every commit. `git commit -s` adds it. With that line you certify the [Developer Certificate of Origin](https://developercertificate.org): you wrote the change, or you have the right to submit it under the MIT licence.
+
+Forgot to sign off? Run `git rebase --signoff` onto the latest `develop` and force-push your branch. Merge commits need the line as well, so rebase instead of using GitHub's "Update branch" merge button.
+
 ## Commit messages
 
 pendpost follows [Conventional Commits](https://www.conventionalcommits.org). Prefix the subject with a type (`feat`, `fix`, `docs`, `refactor`, `test`, `chore`, or `ci`) followed by a short imperative summary, for example `fix: stop the cadence cap from dropping bursts`. Keep the subject under about 72 characters. This keeps the history readable and lets the release notes group changes by type. For a user-facing change, add a line under `## [Unreleased]` in `CHANGELOG.md`.

@@ -1,0 +1,103 @@
+name: pull request rules
+
+# Two rules every pull request on the public repository must meet before it can merge. They live apart
+# from pull-request.yml so that a label change reruns them without cancelling a test run. The branch
+# ruleset requires both job names, so keep them stable:
+#
+# - tests included: a code change brings a test with it, and no test file is deleted. A maintainer can
+#                   waive this for one pull request with the label `no tests needed` (setting a label
+#                   needs triage rights, so a contributor cannot waive it alone).
+# - sign-off:       every commit carries a `Signed-off-by:` line (the Developer Certificate of Origin,
+#                   https://developercertificate.org). `git commit -s` adds it.
+#
+# Security: `pull_request`, never `pull_request_target`, and pull request data reaches the scripts only
+# through `env:`, never inline. The Dependabot exemption keys on the pull request's author, because
+# anyone can set a commit email.
+#
+# Written in the private source repo (pendpost/site) and shipped by the mirror. Both jobs are guarded
+# to the public repository, so they stay inert anywhere else.
+
+on:
+  pull_request:
+    branches: [develop, main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pull-request-rules-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  tests-included:
+    name: tests included
+    if: github.repository == 'pendpost/pendpost'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: A code change brings a test
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          WAIVED: ${{ contains(github.event.pull_request.labels.*.name, 'no tests needed') }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -euo pipefail
+          if [ "$WAIVED" = "true" ]; then echo "Waived by a maintainer (label: no tests needed)."; exit 0; fi
+          if [ "$AUTHOR" = "dependabot[bot]" ]; then echo "Dependabot pull request: not checked."; exit 0; fi
+          d() { local filter="$1"; shift; git -c core.quotePath=false diff --no-renames --name-only "--diff-filter=$filter" "$BASE...$HEAD" -- "$@"; }
+          # Code: the engine and the dashboard source, added, changed or deleted, tests left out.
+          code=$(d ACDMT server.mjs lib scripts bin app/src ':(exclude,glob)**/*.test.*')
+          # Tests: a real test file added or changed (deleting one never counts).
+          tests=$(d AM ':(glob)test/**/*.test.*' ':(glob)app/src/**/*.test.*')
+          removed=$(d D ':(glob)test/**/*.test.*' ':(glob)app/src/**/*.test.*')
+          if [ -n "$removed" ]; then
+            echo "::error::This pull request deletes or renames tests. If that is right, a maintainer sets the label 'no tests needed'."
+            printf '  %s\n' "$removed"; exit 1
+          fi
+          if [ -z "$code" ]; then echo "No engine or dashboard code changed."; exit 0; fi
+          if [ -n "$tests" ]; then echo "Code and tests changed:"; printf '  %s\n' "$tests"; exit 0; fi
+          echo "::error::This pull request changes code but adds or changes no test."
+          echo "Add a test that fails without your change: test/<name>.test.mjs for the engine, or a *.test.jsx in the nearest __tests__ folder for the dashboard."
+          echo "Changed code:"; printf '  %s\n' "$code"
+          exit 1
+
+  sign-off:
+    name: sign-off
+    if: github.repository == 'pendpost/pendpost'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Every commit is signed off (DCO)
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -euo pipefail
+          if [ "$AUTHOR" = "dependabot[bot]" ]; then echo "Dependabot pull request: not checked."; exit 0; fi
+          commits=$(git rev-list "$BASE..$HEAD")
+          if [ -z "$commits" ]; then echo "::error::No commits found between base and head."; exit 1; fi
+          missing=0
+          for c in $commits; do
+            body=$(git log -1 --format='%B' "$c")
+            if ! grep -qiE '^Signed-off-by: .+ <[^<>]+@[^<>]+>' <<<"$body"; then
+              echo "::error::Commit $(git log -1 --format='%h' "$c") has no Signed-off-by line."
+              missing=1
+            fi
+          done
+          if [ "$missing" = "1" ]; then
+            echo "Sign off with 'git commit -s' (a merge commit too: 'git merge --signoff')."
+            echo "To fix existing commits: git rebase --signoff $BASE, then force-push your branch."
+            exit 1
+          fi
+          echo "Every commit is signed off."
