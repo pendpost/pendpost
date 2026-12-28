@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react';
+import { openSelect } from '../../test-utils/select.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { axeClean } from '../../test-utils/axe.js';
@@ -67,7 +68,7 @@ beforeEach(() => {
 describe('Composer — Reddit image format (spec 16)', () => {
   it('offers the image format when reddit is targeted', () => {
     renderComposer(redditPost());
-    const select = screen.getByLabelText('Format');
+    const select = openSelect(screen.getByLabelText('Format'));
     expect(within(select).getByRole('option', { name: 'Image' })).toBeInTheDocument();
   });
 
@@ -76,7 +77,7 @@ describe('Composer — Reddit image format (spec 16)', () => {
       type: 'reel', platforms: ['instagram'],
       media: { file: 'r.mp4', exists: true, url: null, cover: null, path: '/tmp/assets/r.mp4', items: [] },
     }));
-    const select = screen.getByLabelText('Format');
+    const select = openSelect(screen.getByLabelText('Format'));
     expect(within(select).queryByRole('option', { name: 'Image' })).not.toBeInTheDocument();
   });
 });
@@ -85,7 +86,7 @@ describe('Composer — Reddit flair picker states (spec 16)', () => {
   it('shows a loading option while the flairs read is in flight', () => {
     useRedditFlairs.mockReturnValue({ data: undefined, isLoading: true });
     renderComposer(redditPost());
-    expect(screen.getByRole('option', { name: 'Loading flairs…' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Flair (Reddit)')).toHaveTextContent('Loading flairs…');
   });
 
   it('shows the empty affordance when the subreddit has no flairs', () => {
@@ -122,7 +123,7 @@ describe('Composer — Reddit flair picker states (spec 16)', () => {
   it('renders the flair templates as options when the read is populated', () => {
     useRedditFlairs.mockReturnValue({ data: { ok: true, items: [{ id: 'a1', text: 'News', editable: true }, { id: 'b2', text: 'Discussion', editable: false }] }, isLoading: false });
     renderComposer(redditPost());
-    const flair = screen.getByLabelText('Flair (Reddit)');
+    const flair = openSelect(screen.getByLabelText('Flair (Reddit)'));
     expect(within(flair).getByRole('option', { name: 'News' })).toBeInTheDocument();
     expect(within(flair).getByRole('option', { name: 'Discussion' })).toBeInTheDocument();
     expect(within(flair).getByRole('option', { name: 'No flair' })).toBeInTheDocument();

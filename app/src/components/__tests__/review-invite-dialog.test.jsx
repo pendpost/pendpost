@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import { chooseOption } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -46,7 +47,7 @@ describe('InviteReviewerDialog (V5)', () => {
 
     // The expiry control defaults to "No expiry".
     const expiry = screen.getByRole('combobox');
-    expect(expiry).toHaveValue('none');
+    expect(expiry).toHaveAttribute('data-value', 'none');
 
     await user.type(screen.getByLabelText('Reviewer name'), 'Martina');
     await user.click(screen.getByRole('button', { name: 'Create link' }));
@@ -60,7 +61,7 @@ describe('InviteReviewerDialog (V5)', () => {
     renderDialog();
 
     await user.type(screen.getByLabelText('Reviewer name'), 'Martina');
-    await user.selectOptions(screen.getByRole('combobox'), '30');
+    await chooseOption(user, screen.getByRole('combobox'), '30');
     await user.click(screen.getByRole('button', { name: 'Create link' }));
 
     expect(createReviewer).toHaveBeenCalledTimes(1);
@@ -116,14 +117,14 @@ describe('InviteReviewerDialog (V5)', () => {
 
     const nameField = screen.getByLabelText('Reviewer name');
     await user.type(nameField, 'Martina');
-    await user.selectOptions(screen.getByRole('combobox'), '7');
+    await chooseOption(user, screen.getByRole('combobox'), '7');
     await user.click(screen.getByRole('button', { name: 'Create link' }));
 
     // The inline error names the reason; the typed name and chosen expiry survive;
     // Create stays enabled so renaming in place is the recovery.
     expect(await screen.findByText('A reviewer with this name already exists for Acme Retail.')).toBeInTheDocument();
     expect(nameField).toHaveValue('Martina');
-    expect(screen.getByRole('combobox')).toHaveValue('7');
+    expect(screen.getByRole('combobox')).toHaveAttribute('data-value', '7');
     expect(screen.getByRole('button', { name: 'Create link' })).toBeEnabled();
     // Still on the FORM phase, not the link phase.
     expect(screen.queryByText('This full link is shown only once.')).not.toBeInTheDocument();

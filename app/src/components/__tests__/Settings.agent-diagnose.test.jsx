@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react';
+import { chooseOption, optionValues } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -52,22 +53,22 @@ describe('Settings: the agent looks at every new failure', () => {
     renderSettings();
     expect(screen.getByRole('switch', { name: SWITCH })).toHaveAttribute('aria-checked', 'true');
     const select = screen.getByLabelText(PER_DAY);
-    expect(select).toHaveValue('20');
-    expect([...select.options].map((o) => o.value)).toEqual(['5', '10', '20', '50']);
+    expect(select).toHaveAttribute('data-value', '20');
+    expect(optionValues(select)).toEqual(['5', '10', '20', '50']);
   });
 
   it('reads the saved values', () => {
     posting.agent = { autoDiagnose: false, diagnosePerDay: 50 };
     renderSettings();
     expect(screen.getByRole('switch', { name: SWITCH })).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByLabelText(PER_DAY)).toHaveValue('50');
+    expect(screen.getByLabelText(PER_DAY)).toHaveAttribute('data-value', '50');
     expect(screen.getByLabelText(PER_DAY)).toBeDisabled();
   });
 
   it('saves partial writes of posting.agent', async () => {
     const user = userEvent.setup();
     renderSettings();
-    await user.selectOptions(screen.getByLabelText(PER_DAY), '5');
+    await chooseOption(user, screen.getByLabelText(PER_DAY), '5');
     await waitFor(() => expect(saveConfigMock).toHaveBeenCalledWith('rev-1', { posting: { agent: { diagnosePerDay: 5 } } }));
     await user.click(screen.getByRole('switch', { name: SWITCH }));
     await waitFor(() => expect(saveConfigMock).toHaveBeenCalledWith('rev-1', { posting: { agent: { autoDiagnose: false } } }));
@@ -77,8 +78,8 @@ describe('Settings: the agent looks at every new failure', () => {
     const user = userEvent.setup();
     saveConfigMock.mockImplementation(() => Promise.reject(Object.assign(new Error('nope'), { code: 'invalid_input' })));
     renderSettings();
-    await user.selectOptions(screen.getByLabelText(PER_DAY), '50');
-    await waitFor(() => expect(screen.getByLabelText(PER_DAY)).toHaveValue('20'));
+    await chooseOption(user, screen.getByLabelText(PER_DAY), '50');
+    await waitFor(() => expect(screen.getByLabelText(PER_DAY)).toHaveAttribute('data-value', '20'));
   });
 
   it('the copy exists in both locales', () => {

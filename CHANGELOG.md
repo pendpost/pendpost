@@ -6,9 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.17.0] - 2026-12-28
+
+Scheduled YouTube videos are easier to manage: you can move one without uploading it again, and videos held by the daily upload limit go back on plan by themselves. The time in your plan and the time on the platform now stay the same.
+
 ### Changed
 
 - Media cleanup can wait in minutes: `posting.mediaCleanup.graceMinutes` (0 to 525600, null clears it) wins over `graceDays`, and the automatic cleanup now runs hourly instead of daily, so a 12-hour wait is honoured within the hour.
+- Moving a scheduled YouTube video to a new time now moves the same video on YouTube. It keeps its id, uses none of the channel's daily uploads, needs no confirmation and works when the local file was already cleaned up. If YouTube refuses the new time, the old one stays and you see why. A video whose content changed since its upload is still deleted and uploaded again, after a confirmation.
+- "Needs you" counts its lines, not the posts behind them, so the number matches what you see. Posts held for the same reason share one line with one button for all of them. A click anywhere on a line opens its post.
+- "Try again" on a YouTube post says what happened: uploaded, waiting for the next day's uploads, back on plan, or failed.
+- Every dropdown in the Studio looks and works the same, with a list that opens below its field.
+- General feedback from Help & feedback shows hello@pendpost.com as text, for computers without a mail app.
+
+### Fixed
+
+- YouTube: a video held because the daily upload limit was used up stayed held after the limit had reset. The hold now ends after 24 hours if the slot is still ahead. Once the slot has passed, the video stays held, because publishing late is your decision.
+- YouTube: a failed thumbnail, caption track or first comment no longer reports a successful upload as failed.
+- `reschedule` refuses with `only_copy_on_platform` when it would have to delete the only copy of a video, because the local file is gone.
+- A scheduled YouTube video whose local file was cleaned up shows a short note in place of the red "Local media file not found" error.
+- `plan_update_post` (REST `PATCH /api/plans/<campaign>/posts/<postId>`) accepted a new `scheduledAt` for a post that YouTube, Facebook, Mastodon, WordPress or Ghost already holds as scheduled. The plan showed the new time while the platform still published at the old one. It now refuses and points to `reschedule`, which moves the platform object too. Parking such a post with `executionMode` had the same problem and now points to `unschedule`. Sending the stored values back still works. Changing the time in the Studio editor now reschedules the post on the platform.
+- Approving a late post with `late: "next-slot"` (or `posting.lateApproval` set to it) moved only the time in the plan when a platform already held the post as scheduled, and may have published it by then. Such a post no longer moves on approval: `approve_post` answers `late_choice` with only `now` on offer and points to `verify_post` and `reschedule`. The Studio offers to approve it without moving it.
+- YouTube: when pendpost makes a scheduled video public because YouTube missed its slot, the video keeps its own embedding, public stats, license and made-for-kids settings. Before, that update reset the first three to YouTube's API defaults and always set "not made for kids".
 
 ## [2.16.1] - 2026-12-13
 

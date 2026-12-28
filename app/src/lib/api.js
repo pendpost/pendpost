@@ -707,6 +707,7 @@ async function sendJson(method, path, body, { timeoutMs } = {}) {
       if (data.inFlight) err.inFlight = data.inFlight;
       // P1 late_choice: the slot that passed, how late, and the next free slot to offer.
       if (typeof data.nextSlot === 'string') err.nextSlot = data.nextSlot;
+      if (Array.isArray(data.choices)) err.choices = data.choices;
       if (typeof data.scheduledAt === 'string') err.scheduledAt = data.scheduledAt;
       if (Number.isFinite(data.lateMinutes)) err.lateMinutes = data.lateMinutes;
       // in_flight (a publish run already under way) says when to come back, so the post detail

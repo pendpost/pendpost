@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import { chooseOption } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi } from 'vitest';
@@ -84,7 +85,7 @@ describe('TelegramCtaFields (spec 14 authoring)', () => {
   it('switches the format select to HTML', async () => {
     const user = userEvent.setup();
     const { onChange } = renderTgCta();
-    await user.selectOptions(screen.getByLabelText('Format'), 'html');
+    await chooseOption(user, screen.getByLabelText('Format'), 'html');
     expect(onChange).toHaveBeenCalledWith({ buttons: [], linkPreview: true, format: 'html' });
   });
 

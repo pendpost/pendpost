@@ -1,21 +1,26 @@
-// NeedsYouLine - one failure line of the Needs you tray (owner's pick 12.12.2026, placement V2,
-// docs/ux/failure-explain-pick.html). The words come from lib/needsYouLine.js:
+// The lines of the Needs you tray. TrayLine is the shape every line shares, NeedsYouLine the failure
+// line built on it (owner's pick 12.12.2026, placement V2, docs/ux/failure-explain-pick.html). The
+// words come from lib/needsYouLine.js:
 //   [lane glyph] **reason, never cut** · <grey: the agent's sentence | Agent is looking | post name>
-//                                                   [button] [copy-prompt glyph] [open chevron]
+//                                                          [button] [copy-prompt glyph]  >
+// The WHOLE line opens its post (owner, 28.12.2026) and ends in the same quiet arrow; a button
+// stands before the arrow only when it does something other than open the line.
 // The grey part yields first. Once the agent answered, its sentence takes the post name's place
 // (the name moves to the hover title) and its ONE proposed action takes the button; before that
 // the button is the deterministic fix of the failure's class, and Copy prompt when the platform
 // gave no reason. The viewer's tray gear (TrayGear below) moves the sentence onto a second line or
 // behind a neutral "Why" chip, and hides the copy glyph.
 // Phone: the reason and the button on line 1, the agent's sentence (or "Agent is looking") on a
-// line under it; no copy glyph and no chevron: the row itself opens the post.
-import { useState, useSyncExternalStore } from 'react';
+// line under it; no copy glyph.
+import { useId, useState, useSyncExternalStore } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, ChevronDown, ChevronRight, ChevronUp, Clock, Loader2, RotateCw, Settings as Cog } from 'lucide-react';
 import { useT } from '../lib/i18n.js';
 import { Tip } from './ui/Tooltip.jsx';
 import { Popover, PopoverTrigger, PopoverContent } from './ui/Popover.jsx';
 import { Button } from './ui/Button.jsx';
+import { Select } from './ui/Select.jsx';
+import { FIELD } from './ui/tokens.js';
 import { TAP_TARGET } from './ui/recipes.js';
 import { useConfirm } from './ui/confirm.jsx';
 import { showToast } from './AppToast.jsx';
@@ -24,7 +29,7 @@ import { CopyPromptButton } from './FailureTools.jsx';
 import { humanizeAction, humanizeFailure, laneLabel } from '../lib/failureCopy.js';
 import { agentPrompt, failureAttempts, failedAttemptCount } from '../lib/failurePrompt.js';
 import { diagnosisState } from '../lib/agentDiagnose.js';
-import { retryPost } from '../lib/retryPost.js';
+import { retryPost, retryToast } from '../lib/retryPost.js';
 import {
   lineFailure, lineLane, lineClass, lineReason, retryAtOf, agentAction, deterministicFix, lineFingerprint, snoozeUntil,
 } from '../lib/needsYouLine.js';
@@ -43,6 +48,47 @@ export function useTraySnoozes() {
 
 const ICON_BTN = `${TAP_TARGET} grid h-7 w-7 shrink-0 place-items-center rounded-xl text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-white`;
 
+// One tray line: glyph, the words, then the actions, on ONE line at every width (the words take
+// what is left and wrap or truncate inside their own column).
+// `onOpen` makes the whole line one button: it lies over the line as a SIBLING of the content, so no
+// button ever sits inside another, and the inner actions sit above it with their own clicks. Tab
+// stops on the line first, then on its actions. A line with nothing to open keeps the arrow's room,
+// so every action ends on the same edge. `expanded` (a line that unfolds) turns the arrow down or up.
+export function TrayLine({ glyph, children, action = null, under = null, indent = false, onOpen = null, openLabel, title, expanded, openProps = {}, ...li }) {
+  const wordsId = useId();
+  const Arrow = expanded === undefined ? ChevronRight : expanded ? ChevronUp : ChevronDown;
+  const pad = indent ? 'pl-7' : '';
+  return (
+    <li {...li} className="group relative">
+      {onOpen ? (
+        <button
+          type="button"
+          aria-label={openLabel}
+          aria-describedby={wordsId}
+          aria-expanded={expanded}
+          title={title}
+          onClick={onOpen}
+          data-open-post=""
+          {...openProps}
+          className="absolute -inset-x-2 inset-y-0 rounded-lg transition-colors hover:bg-zinc-900/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand dark:hover:bg-white/[0.04]"
+        />
+      ) : null}
+      <div className={`flex min-h-12 items-center gap-3 py-1 ${pad}`}>
+        <span className="grid w-5 shrink-0 place-items-center">{glyph}</span>
+        <div id={wordsId} className="min-w-0 flex-1 text-sm" title={onOpen ? undefined : title}>{children}</div>
+        {/* Only the controls take the pointer here: the gaps between them still open the line. */}
+        <div data-line-actions="" className="pointer-events-none relative z-[1] flex shrink-0 items-center gap-1.5 [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
+          {action}
+          <span data-line-arrow="" className="grid w-4 shrink-0 place-items-center text-zinc-500 transition-colors group-hover:text-zinc-900 dark:text-zinc-400 dark:group-hover:text-white">
+            {onOpen ? <Arrow size={14} aria-hidden="true" /> : null}
+          </span>
+        </div>
+      </div>
+      {under ? <div className={pad}>{under}</div> : null}
+    </li>
+  );
+}
+
 // The agent's words in a line of their own (phone, "second line", an open chip).
 function AgentSentence({ state, verdict }) {
   const t = useT();
@@ -60,7 +106,7 @@ function AgentSentence({ state, verdict }) {
 }
 
 // A button that runs an async action, spins while it runs and says a failure in a toast.
-function RunButton({ label, icon: Icon = null, onRun, ariaLabel }) {
+export function RunButton({ label, busyLabel = null, icon: Icon = null, onRun, ariaLabel }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
   const run = async () => {
@@ -77,19 +123,20 @@ function RunButton({ label, icon: Icon = null, onRun, ariaLabel }) {
   return (
     <Button size="sm" variant="subtle" className={TAP_TARGET} onClick={run} disabled={busy} aria-busy={busy || undefined} aria-label={ariaLabel}>
       {busy ? <Loader2 size={13} className="motion-safe:animate-spin" aria-hidden="true" /> : Icon ? <Icon size={13} aria-hidden="true" /> : null}
-      {label}
+      {busy && busyLabel ? busyLabel : label}
     </Button>
   );
 }
 
 // A cause group (lib/postIssue.js groupIssues) uses the same line (owner's pick, rows 3 to 5):
-// `reasonText` is its reason with the post count (`reasonShort` its phone form), `fallbackSlot`
-// the grey slot without an agent (else the post's title), `defaultAction` the group's own fix (Reconnect,
-// Fix with agent, Discard, Resume) until the agent answers, `extra` the project chip, `indent`
-// the nested other-project lines, `onOpen` what the row and the chevron open.
+// `reasonText` is its reason with the post count (`reasonShort` its phone form, `countText` the
+// count beside it there), `fallbackSlot` the grey slot without an agent (else the post's title),
+// `defaultAction` the group's own fix (Reconnect, Fix with agent, Discard, Resume) until the agent
+// answers, null when opening the line IS the fix, `extra` the project chip, `indent` the nested
+// other-project lines, `onOpen` what the line opens.
 export default function NeedsYouLine({
   row, diagnosis = null, glyph = null, phone = false, onOpenPost, onEdit, onNavigate,
-  reasonText = null, reasonShort = null, fallbackSlot = null, defaultAction = null, extra = null, indent = false, onOpen = null,
+  reasonText = null, reasonShort = null, countText = null, fallbackSlot = null, defaultAction, extra = null, indent = false, onOpen = null, openLabel = null,
 }) {
   const t = useT();
   const view = useTrayView();
@@ -122,7 +169,7 @@ export default function NeedsYouLine({
   const retry = async () => {
     const res = await retryPost(post, { confirm, t });
     refresh();
-    showToast({ text: t(res.fired ? 'tray.retry.fired' : 'tray.retry.cleared') });
+    showToast(retryToast(res, t));
   };
   const keepPlan = () => {
     const until = snoozeUntil(row);
@@ -135,17 +182,17 @@ export default function NeedsYouLine({
   });
   const openButton = (label) => <Button size="sm" variant="subtle" className={TAP_TARGET} onClick={open}>{label}</Button>;
 
-  // The one button, by kind. Without the post in hand only Open works (no dead end).
+  // The one button, by kind; none where it would only open the line.
   const button = (kind, label) => {
-    if (!post && (kind === 'retry' || kind === 'edit')) return openButton(t('tray.system.open'));
+    if (!post && (kind === 'retry' || kind === 'edit')) return null;
     switch (kind) {
-      case 'retry': return <RunButton label={label} icon={RotateCw} onRun={retry} />;
+      case 'retry': return <RunButton label={label} busyLabel={t('tray.retry.busy')} icon={RotateCw} onRun={retry} />;
       case 'wait': return <Button size="sm" variant="subtle" className={TAP_TARGET} onClick={keepPlan} data-action="keep-plan">{label}</Button>;
       case 'edit': return <Button size="sm" variant="subtle" className={TAP_TARGET} onClick={() => onEdit?.(post)}>{label}</Button>;
       case 'reconnect': return <IssueFixButton issue={issueFor('reconnect')} post={post} onNavigate={onNavigate} onEdit={onEdit} size="sm" />;
       case 'agentFix': return <IssueFixButton issue={issueFor('edit', true)} post={post} onNavigate={onNavigate} onEdit={onEdit} size="sm" />;
       case 'setup': return <Button size="sm" variant="subtle" className={TAP_TARGET} onClick={() => onNavigate?.('setup', setupIdOf(lane))}>{label}</Button>;
-      default: return openButton(label);
+      default: return label === t('tray.system.open') ? null : openButton(label);
     }
   };
 
@@ -155,16 +202,18 @@ export default function NeedsYouLine({
     attempts: failureAttempts(post, lane), failedCount: failedAttemptCount(post, lane),
   });
 
+  // A group hands over its own fix (null: opening the line is the fix).
+  const ownFix = defaultAction !== undefined;
   let action;
   // A group keeps its own fix for a wait (a snooze puts away one line, not a cause) and for
   // discard and none (its own fix is the better door than Open post).
   const agentKind = state === 'done'
     ? ({ try_again: 'retry', wait: 'wait', reconnect: 'reconnect', edit: 'edit', fix_with_agent: 'agentFix', open_setup: 'setup' }[agentAction(diagnosis, t).type] || 'open')
     : null;
-  const agentLeads = agentKind && !(defaultAction && ['wait', 'open'].includes(agentKind));
+  const agentLeads = agentKind && !(ownFix && ['wait', 'open'].includes(agentKind));
   if (agentLeads) {
     action = button(agentKind, agentAction(diagnosis, t).label);
-  } else if (defaultAction) {
+  } else if (ownFix) {
     action = defaultAction;
   } else if (cls === 'unknown') {
     action = <CopyPromptButton prompt={prompt} labeled />;
@@ -184,11 +233,11 @@ export default function NeedsYouLine({
     );
   }
   // The glyph steps back only where Copy prompt already IS the button.
-  const showGlyph = !phone && view.glyph && !(cls === 'unknown' && !agentLeads && !defaultAction);
+  const showGlyph = !phone && view.glyph && !(cls === 'unknown' && !agentLeads && !ownFix);
   const placement = phone ? 'line' : view.placement;
   const agentInPlace = placement === 'name' && state !== 'none';
   const verdict = diagnosis?.verdict || '';
-  const openLabel = row.type === 'atRisk' ? t('atRisk.openFailed') : t('tray.system.open');
+  const lineLabel = openLabel || (row.type === 'atRisk' ? t('atRisk.openFailed') : t('tray.system.open'));
 
   const chip = placement === 'chip' && state !== 'none' ? (
     state === 'running' ? (
@@ -216,12 +265,13 @@ export default function NeedsYouLine({
   const hover = state === 'done' ? name : humanizeFailure(failure, t).text;
 
   const words = phone ? (
-    <button type="button" onClick={open} data-open-line="" title={fullReason !== reason ? fullReason : undefined} className="min-w-0 flex-1 rounded text-left text-sm font-semibold leading-snug focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
+    <div className="font-semibold leading-snug">
       <span data-line-reason="">{reason}</span>
+      {countText ? <span className="font-normal text-zinc-500 dark:text-zinc-400"> · {countText}</span> : null}
       {extra}
-    </button>
+    </div>
   ) : (
-    <div className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden whitespace-nowrap text-sm" title={hover}>
+    <div className="flex items-baseline gap-1.5 overflow-hidden whitespace-nowrap">
       <span data-line-reason="" className="max-w-full shrink-0 truncate font-semibold">{reason}</span>
       <span className="shrink-0 text-zinc-500 dark:text-zinc-400" aria-hidden="true">·</span>
       <span data-line-slot={agentInPlace ? state : 'name'} className={`min-w-0 flex-1 truncate ${agentInPlace ? 'text-zinc-600 dark:text-zinc-300' : 'text-zinc-500 dark:text-zinc-400'}`}>
@@ -237,27 +287,26 @@ export default function NeedsYouLine({
   );
 
   return (
-    <li data-tray-line={row.key} data-line-class={cls} data-agent={state}>
-      <div className={`flex items-center gap-3 py-1 ${indent ? 'pl-7' : ''}`}>
-        <span className="grid w-5 shrink-0 place-items-center">{glyph}</span>
-        {words}
-        {/* min-h-10: the copy glyph's height, so a line without it (Copy prompt as the button, the
-            glyph turned off) stands as tall as its neighbours. */}
-        <div data-line-actions="" className="flex min-h-10 shrink-0 items-center gap-1.5">
+    <TrayLine
+      data-tray-line={row.key}
+      data-line-class={cls}
+      data-agent={state}
+      glyph={glyph}
+      indent={indent}
+      onOpen={open}
+      openLabel={lineLabel}
+      title={phone ? (fullReason !== reason ? fullReason : undefined) : hover}
+      under={under}
+      action={(
+        <>
           {chip}
           {action}
           {showGlyph ? <CopyPromptButton prompt={prompt} /> : null}
-          {phone ? null : (
-            <Tip label={openLabel}>
-              <button type="button" aria-label={openLabel} onClick={open} data-open-post="" className={ICON_BTN}>
-                <ChevronRight size={14} aria-hidden="true" />
-              </button>
-            </Tip>
-          )}
-        </div>
-      </div>
-      {under ? <div className={indent ? 'pl-7' : ''}>{under}</div> : null}
-    </li>
+        </>
+      )}
+    >
+      {words}
+    </TrayLine>
   );
 }
 
@@ -268,7 +317,6 @@ export function TrayGear({ onNavigate }) {
   const t = useT();
   const view = useTrayView();
   const [open, setOpen] = useState(false);
-  const select = 'rounded-lg border border-zinc-900/10 bg-white/70 px-1.5 py-1 text-sm text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:border-white/10 dark:bg-zinc-900/60 dark:text-zinc-100';
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Tip label={t('tray.gear.label')}>
@@ -278,21 +326,21 @@ export function TrayGear({ onNavigate }) {
           </button>
         </PopoverTrigger>
       </Tip>
-      <PopoverContent side="bottom" align="end" aria-label={t('tray.gear.title')} data-tray-gear-menu="" className="grid w-96 max-w-[calc(100vw-2rem)] gap-2 p-3 text-sm">
+      <PopoverContent side="bottom" align="end" aria-label={t('tray.gear.title')} data-tray-gear-menu="" className="grid w-96 max-w-[calc(100vw-2rem)] grid-cols-1 gap-2 p-3 text-sm">
         <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">{t('tray.gear.title')}</p>
-        <label className="flex items-center justify-between gap-3">
-          <span className="whitespace-nowrap">{t('tray.gear.placement')}</span>
-          <select className={select} value={view.placement} onChange={(e) => setTrayView({ placement: e.target.value })} data-gear-placement="">
+        <div className="flex items-center justify-between gap-3">
+          <label htmlFor="tray-gear-placement" className="whitespace-nowrap">{t('tray.gear.placement')}</label>
+          <Select id="tray-gear-placement" wrapClassName="w-auto" className={FIELD} value={view.placement} onChange={(e) => setTrayView({ placement: e.target.value })} data-gear-placement="">
             {TRAY_PLACEMENTS.map((p) => <option key={p} value={p}>{t(`tray.gear.placement.${p}`)}</option>)}
-          </select>
-        </label>
-        <label className="flex items-center justify-between gap-3">
-          <span className="whitespace-nowrap">{t('tray.gear.glyph')}</span>
-          <select className={select} value={view.glyph ? 'shown' : 'hidden'} onChange={(e) => setTrayView({ glyph: e.target.value === 'shown' })} data-gear-glyph="">
+          </Select>
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <label htmlFor="tray-gear-glyph" className="whitespace-nowrap">{t('tray.gear.glyph')}</label>
+          <Select id="tray-gear-glyph" wrapClassName="w-auto" className={FIELD} value={view.glyph ? 'shown' : 'hidden'} onChange={(e) => setTrayView({ glyph: e.target.value === 'shown' })} data-gear-glyph="">
             <option value="shown">{t('tray.gear.glyph.shown')}</option>
             <option value="hidden">{t('tray.gear.glyph.hidden')}</option>
-          </select>
-        </label>
+          </Select>
+        </div>
         <div className="flex items-center justify-between gap-2 pt-1">
           <Button size="sm" variant="subtle" className={TAP_TARGET} onClick={() => setTrayView(null)}>{t('tray.gear.reset')}</Button>
           {onNavigate ? (

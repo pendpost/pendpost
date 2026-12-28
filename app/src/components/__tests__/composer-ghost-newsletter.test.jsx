@@ -77,13 +77,13 @@ describe('Composer — Ghost newsletter fields (spec 01)', () => {
   it('reveals the three controls once ghostEmail is checked, and round-trips saved values', () => {
     renderEditComposer(basePost(['ghost'], { ghostEmail: true, newsletter: 'weekly', emailSegment: 'paid', emailOnly: true }));
     expect(screen.getByLabelText('Newsletter')).toHaveValue('weekly');
-    expect(screen.getByLabelText('Audience segment')).toHaveValue('paid');
+    expect(screen.getByLabelText('Audience segment')).toHaveAttribute('data-value', 'paid');
     expect(screen.getByLabelText('Email-only (no web version)')).toBeChecked();
   });
 
   it('defaults the audience segment to "All subscribers" when unset', () => {
     renderEditComposer(basePost(['ghost'], { ghostEmail: true }));
-    expect(screen.getByLabelText('Audience segment')).toHaveValue('');
+    expect(screen.getByLabelText('Audience segment')).toHaveAttribute('data-value', '');
     expect(screen.getByText('All subscribers')).toBeInTheDocument();
   });
 

@@ -1,11 +1,13 @@
 import { render, screen, within, act } from '@testing-library/react';
+import { chooseOption } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import NeedsYouTray from '../NeedsYouTray.jsx';
-import { I18nProvider } from '../../lib/i18n.js';
+import { I18nProvider, makeT } from '../../lib/i18n.js';
 import { TooltipProvider } from '../ui/Tooltip.jsx';
 import { ConfirmProvider } from '../ui/confirm.jsx';
+import { retryPost, retryToast } from '../../lib/retryPost.js';
 import { systemRows } from '../../lib/needsYou.js';
 import { groupIssues } from '../../lib/postIssue.js';
 import { failureFingerprint } from '../../lib/agentDiagnose.js';
@@ -58,6 +60,14 @@ const ytFailed = {
   lastFailure: ytFailure,
 };
 
+const en = makeT('en');
+// A video YouTube refused on its daily limit, parked before its slot (n days ahead).
+const heldYt = (n) => ({
+  ...ytFailed, id: `yt${n}`, title: `Video ${n}`, derivedState: 'publish-failed', publishRetry: null,
+  scheduledAt: new Date(Date.now() + n * 86_400_000).toISOString(),
+  publishHold: { at: ytFailure.at, lane: 'youtube', code: ytFailure.code, message: ytFailure.message },
+  lastFailure: { ...ytFailure, terminal: true },
+});
 const overdue = (post) => ({ code: 'blocker.overdueUnpublished', params: { campaign: post.campaign, postId: post.id, reason: post.lastFailure.message } });
 const atRisk = (post, count = 12) => ({ code: 'blocker.laneAtRisk', params: { platform: post.platforms[0], campaign: post.campaign, postId: post.id, count, reason: post.lastFailure.message, code: post.lastFailure.code, at: post.lastFailure.at } });
 const done = (post, action, extra = {}) => ({ diagnoses: [{ campaign: post.campaign, postId: post.id, clientId: 'acme', fingerprint: failureFingerprint(post.lastFailure), state: 'done', verdict: 'The Mac had no network all night; try again now.', action, finishedAt: '2026-11-29T05:28:00Z', ...extra }] });
@@ -96,7 +106,7 @@ afterEach(() => {
 });
 
 describe('agent states', () => {
-  it('none: bold reason, the post name in the grey slot, the class fix, copy glyph and chevron', async () => {
+  it('none: bold reason, the post name in the grey slot, the class fix, the copy glyph, and the whole line opens the post', async () => {
     const user = userEvent.setup();
     renderTray([overdue(heldX)], [heldX]);
     const l = line();
@@ -136,14 +146,13 @@ describe('agent states', () => {
 });
 
 describe('the button never wears the agent\'s own label', () => {
-  it('discard labelled "Try again" by the agent renders Open post and opens it, never retries or deletes', async () => {
+  it('discard labelled "Try again" by the agent leaves only the line, which opens the post; it never retries or deletes', async () => {
     const user = userEvent.setup();
     diagnoseData = done(heldX, { type: 'discard', label: 'Try again' });
     renderTray([overdue(heldX)], [heldX]);
     const l = line();
     expect(within(l).queryByRole('button', { name: 'Try again' })).toBeNull();
-    const open = within(l).getAllByRole('button', { name: 'Open post' }).find((b) => !b.hasAttribute('data-open-post'));
-    await user.click(open);
+    await user.click(within(l).getByRole('button', { name: 'Open post' }));
     expect(handlers.onOpenPost).toHaveBeenCalledWith(heldX);
     expect(reschedulePost).not.toHaveBeenCalled();
   });
@@ -156,6 +165,47 @@ describe('classes', () => {
     await user.click(within(line()).getByRole('button', { name: 'Try again' }));
     expect(reschedulePost).toHaveBeenCalledWith('demo', 'x-tip', heldX.scheduledAt, false, 'acme');
     expect(runPublishDue).toHaveBeenCalledWith({ campaign: 'demo', postId: 'x-tip', clientId: 'acme' });
+  });
+
+  it('Try again says what happened, never that pendpost tries on its own', async () => {
+    const day = 86_400_000;
+    const slot = new Date(Date.now() + 9 * day).toISOString();
+    const post = { ...heldYt(1), scheduledAt: slot };
+    const ran = (row) => runPublishDue.mockResolvedValueOnce({ ran: row ? [{ postId: post.id, lane: 'youtube', ...row }] : [] });
+    ran({ ok: true });
+    expect(await retryPost(post)).toMatchObject({ kind: 'uploaded', lane: 'youtube' });
+    ran({ ok: false, errorCode: 'upload_paced', cap: 6, retryAt: new Date(Date.now() + day).toISOString() });
+    const paced = await retryPost(post);
+    expect(paced.kind).toBe('paced');
+    expect(retryToast(paced, en).text).toMatch(/^Today's YouTube uploads are used up\. This one uploads tomorrow .* and still goes live /);
+    expect(retryToast({ ...paced, retryAt: new Date(Date.now() + 10 * day).toISOString() }, en).text).not.toMatch(/still goes live/);
+    ran({ ok: false, errorCode: 'engine_failure', errorMessage: 'HTTP 503' });
+    expect(retryToast(await retryPost(post), en).kind).toBe('error');
+    ran(null);
+    expect((await retryPost(post)).kind).toBe('planned');
+    runPublishDue.mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'in_flight' }));
+    expect((await retryPost(post)).kind).toBe('queued');
+  });
+
+  it('posts held on one cause fold into one line; Try all again releases each, one failure stops none', async () => {
+    const user = userEvent.setup();
+    const posts = [heldYt(3), heldYt(1), heldYt(2)];
+    const held = (p) => ({ code: 'blocker.publishHeld', params: { campaign: p.campaign, postId: p.id, platform: 'youtube', reason: p.lastFailure.message } });
+    renderTray(posts.map(held), posts);
+    expect(document.querySelectorAll('[data-tray-line]')).toHaveLength(1);
+    expect(line().querySelector('[data-line-reason]').textContent).toBe('YouTube: daily upload limit used up, 3 posts wait');
+    expect(document.querySelector('[data-needs-you-mark]').textContent).toBe('1');
+    await user.click(line().querySelector('[data-open-post]'));
+    expect(handlers.onOpenPost.mock.calls[0][1].map((p) => p.id)).toEqual(['yt1', 'yt2', 'yt3']);
+    reschedulePost.mockRejectedValueOnce(new Error('nope'));
+    await user.click(within(line()).getByRole('button', { name: 'Try all again' }));
+    expect(reschedulePost.mock.calls.map((c) => c[1])).toEqual(['yt1', 'yt2', 'yt3']);
+  });
+
+  it('a lone held post keeps its own line', () => {
+    const p = heldYt(1);
+    renderTray([{ code: 'blocker.publishHeld', params: { campaign: 'demo', postId: 'yt1', platform: 'youtube', reason: '' } }], [p]);
+    expect(within(line()).getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
   it('wait: the at-risk row says when it retries and offers Try now, with the at-risk count in the reason', () => {
@@ -214,17 +264,16 @@ describe('classes', () => {
 });
 
 describe('phone layout', () => {
-  it('reason and button on line 1, the agent\'s sentence under it, no glyph, no chevron, the row opens the post', async () => {
+  it('reason and button on line 1, the agent\'s sentence under it, no copy glyph, the line opens the post', async () => {
     const user = userEvent.setup();
     phone = true;
     diagnoseData = done(heldX, { type: 'try_again' });
     renderTray([overdue(heldX)], [heldX]);
     const l = line();
     expect(l.querySelector('[data-agent-sentence]').textContent).toMatch(/no network all night/);
-    expect(l.querySelector('[data-open-post]')).toBeNull();
     expect(within(l).queryByRole('button', { name: /copy prompt/i })).toBeNull();
     expect(within(l).getByRole('button', { name: 'Try again' })).toBeInTheDocument();
-    await user.click(l.querySelector('[data-open-line]'));
+    await user.click(l.querySelector('[data-open-post]'));
     expect(handlers.onOpenPost).toHaveBeenCalledWith(heldX);
   });
 
@@ -234,7 +283,7 @@ describe('phone layout', () => {
     renderTray([atRisk(ytFailed)], [ytFailed]);
     const l = line();
     expect(l.querySelector('[data-line-reason]').textContent).toBe('YouTube daily upload limit used up');
-    expect(l.querySelector('[data-open-line]').getAttribute('title')).toMatch(/^YouTube: daily upload limit used up, 12 posts wait, tries again /);
+    expect(l.querySelector('[data-open-post]').getAttribute('title')).toMatch(/^YouTube: daily upload limit used up, 12 posts wait, tries again /);
     expect(l.querySelector('[data-agent-sentence] span').className).toContain('text-brand');
   });
 });
@@ -246,10 +295,10 @@ describe('round 3 of the side-by-side', () => {
     expect(line().querySelector('[data-retries]').textContent).toMatch(/^retries /);
   });
 
-  it('every line reserves the copy glyph height, with or without the glyph', () => {
+  it('every line stands equally tall, with or without the copy glyph', () => {
     const post = { ...heldX, lastFailure: { ...lastFailure, message: 'X media upload: HTTP 400' } };
     renderTray([overdue(post)], [post]);
-    expect(line().querySelector('[data-line-actions]').className).toContain('min-h-10');
+    expect(line().querySelector('[data-line-actions]').parentElement.className).toContain('min-h-12');
   });
 });
 
@@ -287,10 +336,10 @@ describe('the tray gear', () => {
     await user.click(screen.getByRole('button', { name: 'Your view of this list' }));
     const menu = document.querySelector('[data-tray-gear-menu]');
     expect(menu.getAttribute('data-side')).toBe('bottom');
-    await user.selectOptions(menu.querySelector('[data-gear-placement]'), 'line');
+    await chooseOption(user, menu.querySelector('[data-gear-placement]'), 'line');
     expect(line().querySelector('[data-line-slot]').textContent).toBe('Tip of the week');
     expect(line().querySelector('[data-agent-sentence]')).not.toBeNull();
-    await user.selectOptions(menu.querySelector('[data-gear-placement]'), 'chip');
+    await chooseOption(user, menu.querySelector('[data-gear-placement]'), 'chip');
     expect(line().querySelector('[data-agent-sentence]')).toBeNull();
     // A click outside closes the menu (the chip here); the choice stays.
     await user.click(line().querySelector('[data-agent-chip]'));
@@ -298,7 +347,7 @@ describe('the tray gear', () => {
     expect(document.querySelector('[data-tray-gear-menu]')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Your view of this list' }));
     const again = document.querySelector('[data-tray-gear-menu]');
-    await user.selectOptions(again.querySelector('[data-gear-glyph]'), 'hidden');
+    await chooseOption(user, again.querySelector('[data-gear-glyph]'), 'hidden');
     expect(within(line()).queryByRole('button', { name: /copy prompt/i })).toBeNull();
     await user.click(within(again).getByRole('button', { name: 'Back to default' }));
     expect(line().querySelector('[data-line-slot]').textContent).toMatch(/no network all night/);
@@ -385,7 +434,7 @@ describe('cause groups as V2 lines', () => {
     expect(screen.queryByText(/sign-in expired/)).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Show Beta' }));
     const nested = [...document.querySelectorAll('[data-tray-line]')].find((n) => /sign-in expired/.test(n.textContent));
-    expect(nested.firstElementChild.className).toContain('pl-7');
+    expect(nested.querySelector('[data-line-actions]').parentElement.className).toContain('pl-7');
     expect(nested.textContent).not.toMatch(/Beta/);
   });
 

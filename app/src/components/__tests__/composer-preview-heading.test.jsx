@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import { chooseOption } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi } from 'vitest';
@@ -78,7 +79,7 @@ describe('Composer hides the preview label + toggle when there is nothing to pre
     const user = userEvent.setup();
     renderComposer();
     // Text is the default now (owner decision 9); a reel has something to preview.
-    await user.selectOptions(screen.getByLabelText('Format'), 'reel');
+    await chooseOption(user, screen.getByLabelText('Format'), 'reel');
     expect(previewHeading()).toBeInTheDocument();
     expect(previewToggle()).toBeInTheDocument();
   });
@@ -91,7 +92,7 @@ describe('Composer hides the preview label + toggle when there is nothing to pre
     // -> pure text, no link, no image -> nothing to preview.
     await user.click(screen.getByRole('button', { name: 'Instagram' }));
     await user.click(screen.getByRole('button', { name: 'X' }));
-    await user.selectOptions(screen.getByLabelText('Format'), 'text');
+    await chooseOption(user, screen.getByLabelText('Format'), 'text');
     expect(previewHeading()).not.toBeInTheDocument();
     expect(previewToggle()).not.toBeInTheDocument();
   });

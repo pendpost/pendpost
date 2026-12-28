@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { openSelect } from '../../test-utils/select.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { axeClean } from '../../test-utils/axe.js';
@@ -121,6 +122,7 @@ describe('PostDetail renders a healthy album once, with no error', () => {
 
   it('no longer offers a Format option that claims a 1:1 album', () => {
     renderDetail(albumPost(items));
+    openSelect(screen.getByRole('combobox', { name: 'Format' }));
     expect(screen.queryByRole('option', { name: 'Carousel (1:1)' })).not.toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Carousel' })).toBeInTheDocument();
   });

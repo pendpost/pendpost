@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react';
+import { chooseOption } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -62,7 +63,7 @@ function renderComposer(props = {}) {
 // Compose an IG-story draft with one mention sticker (mention is the only
 // API-supported kind; any kind works for the strand test).
 async function addStorySticker(user) {
-  await user.selectOptions(screen.getByLabelText('Format'), 'story');
+  await chooseOption(user, screen.getByLabelText('Format'), 'story');
   await user.click(screen.getByRole('button', { name: /add sticker/i }));
   await user.click(screen.getByRole('button', { name: 'Mention' }));
   // The mention field proves the sticker landed in state.
@@ -81,11 +82,11 @@ describe('Composer warns before dropping stranded interactive stickers (B10 Part
     await addStorySticker(user);
 
     const typeSelect = screen.getByLabelText('Format');
-    await user.selectOptions(typeSelect, 'reel');
+    await chooseOption(user, typeSelect, 'reel');
 
     await waitFor(() => expect(confirmFn).toHaveBeenCalledTimes(1));
     // Cancelled => type stays 'story' and the sticker survives.
-    expect(typeSelect).toHaveValue('story');
+    expect(typeSelect).toHaveAttribute('data-value', 'story');
     expect(screen.getByLabelText('Mention handle')).toBeInTheDocument();
   });
 
@@ -96,13 +97,13 @@ describe('Composer warns before dropping stranded interactive stickers (B10 Part
     await addStorySticker(user);
 
     const typeSelect = screen.getByLabelText('Format');
-    await user.selectOptions(typeSelect, 'reel');
+    await chooseOption(user, typeSelect, 'reel');
 
     await waitFor(() => expect(confirmFn).toHaveBeenCalledTimes(1));
-    expect(typeSelect).toHaveValue('reel');
+    expect(typeSelect).toHaveAttribute('data-value', 'reel');
     // Sticker surface is gone and the stickers were cleared: switching back to
     // a story shows no surviving sticker fields.
-    await user.selectOptions(typeSelect, 'story');
+    await chooseOption(user, typeSelect, 'story');
     expect(screen.queryByLabelText('Mention handle')).not.toBeInTheDocument();
   });
 
@@ -125,10 +126,10 @@ describe('Composer warns before dropping stranded interactive stickers (B10 Part
     confirmFn.mockResolvedValue(true);
     renderComposer();
     // IG story but no stickers added.
-    await user.selectOptions(screen.getByLabelText('Format'), 'story');
-    await user.selectOptions(screen.getByLabelText('Format'), 'reel');
+    await chooseOption(user, screen.getByLabelText('Format'), 'story');
+    await chooseOption(user, screen.getByLabelText('Format'), 'reel');
     expect(confirmFn).not.toHaveBeenCalled();
-    expect(screen.getByLabelText('Format')).toHaveValue('reel');
+    expect(screen.getByLabelText('Format')).toHaveAttribute('data-value', 'reel');
   });
 
   it('has no axe violations', async () => {

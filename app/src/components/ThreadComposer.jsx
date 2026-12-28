@@ -5,6 +5,7 @@ import { useAssets, useActiveClient, createPost } from '../lib/api.js';
 import { useT } from '../lib/i18n.js';
 import { prettyCampaign, fmtFull } from '../lib/format.js';
 import { INNER_SURFACE, EYEBROW, PLATFORM_META, DISABLED_PRIMARY, FIELD, FIELD_MULTILINE } from './ui.jsx';
+import { Select } from './ui/Select.jsx';
 import { CharCounter, useLint, LintPanel, VideoPicker } from './Composer.jsx';
 import ClientBand from './ClientBand.jsx';
 import { DateTimePicker } from './ui/DateTimePicker.jsx';
@@ -295,12 +296,12 @@ export default function ThreadComposer({ campaigns = [], seed, onClose, onSaved,
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="space-y-1.5">
             <label className={EYEBROW} htmlFor="thread-campaign">{t('composer.field.campaign')}</label>
-            <select id="thread-campaign" value={campaign} onChange={(e) => setCampaign(e.target.value)} disabled={Boolean(runState)} className={`${FIELD} w-full`}>
+            <Select id="thread-campaign" value={campaign} onChange={(e) => setCampaign(e.target.value)} disabled={Boolean(runState)} className={`${FIELD} w-full`}>
               <option value="" disabled>{t('composer.campaignPlaceholder')}</option>
               {campaigns.map((c) => (
                 <option key={c.id} value={c.id}>{prettyCampaign(c.id)}{c.active ? '' : t('composer.campaignArchivedSuffix')}</option>
               ))}
-            </select>
+            </Select>
           </div>
           <div className="space-y-1.5">
             <label className={EYEBROW}>{t('threadComposer.openerSchedule')}</label>

@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ListPlus, PlusCircle, ShieldAlert, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useYoutubePlaylists, createYoutubePlaylist, addToYoutubePlaylist } from '../lib/api.js';
 import { INNER_SURFACE, FIELD, EYEBROW, DISABLED_PRIMARY } from './ui.jsx';
+import { Select } from './ui/Select.jsx';
 import { useT } from '../lib/i18n.js';
 import { humanizeAction, humanizeCheck } from '../lib/failureCopy.js';
 import InfoTip from './ui/InfoTip.jsx';
@@ -130,12 +131,12 @@ export default function PlaylistPanel({ campaign, postId, enabled = true }) {
         <div className="space-y-2">
           {options.length ? (
             <div className="flex flex-wrap items-center gap-1.5">
-              <select value={selected} onChange={(e) => setSelected(e.target.value)} aria-label={t('postDetail.playlist.pick')} className={`${FIELD} w-full flex-1`}>
+              <Select value={selected} onChange={(e) => setSelected(e.target.value)} aria-label={t('postDetail.playlist.pick')} className={`${FIELD} w-full flex-1`}>
                 <option value="">{t('postDetail.playlist.pick')}</option>
                 {options.map((p) => (
                   <option key={p.id} value={p.id}>{p.title}</option>
                 ))}
-              </select>
+              </Select>
               <button
                 type="button"
                 onClick={onAddExisting}
@@ -160,11 +161,11 @@ export default function PlaylistPanel({ campaign, postId, enabled = true }) {
                 placeholder={t('postDetail.playlist.title')}
                 className={`${FIELD} w-full`}
               />
-              <select value={privacy} onChange={(e) => setPrivacy(e.target.value)} aria-label={t('postDetail.playlist.privacy')} className={`${FIELD} w-full`}>
+              <Select value={privacy} onChange={(e) => setPrivacy(e.target.value)} aria-label={t('postDetail.playlist.privacy')} className={`${FIELD} w-full`}>
                 {PRIVACY_OPTIONS.map((p) => (
                   <option key={p} value={p}>{t(`postDetail.playlist.privacy.${p}`)}</option>
                 ))}
-              </select>
+              </Select>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"

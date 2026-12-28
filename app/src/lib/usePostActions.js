@@ -7,10 +7,11 @@ import { approvePost, rejectPost, verifyPost, deletePost, unschedulePost, runPub
 import { patchPlanRemove } from './useReschedule.js';
 import { canApproveNow, canRejectPost, canParkPost, canVerifyPost, canPublishNowPost, isHeldRetry, postHasPublishEvidence } from './postActions.js';
 import { publishRunOutcome, unconnectedLanes } from './format.js';
+import { retryToast } from './retryPost.js';
 import { usePostSetup } from './setupByClient.js';
 import { humanizeAction, humanizeFailure } from './failureCopy.js';
 import { showApproveNotice } from './approveNotice.js';
-import { isLateChoice } from './lateChoice.js';
+import { isLateChoice, lateAskOf } from './lateChoice.js';
 import { askLateInToast } from '../components/LateApproveChoice.jsx';
 import { withMinBusy } from './useRecheck.js';
 
@@ -75,7 +76,7 @@ export function usePostActions(post, { onEdit, fix = null, setup } = {}) {
       // P1: a post past its slot asks first; the menu is gone, so the choice rides the toast.
       if (isLateChoice(err)) {
         askLateInToast({
-          late: [{ post, nextSlot: err.nextSlot || null }],
+          late: [{ post, ...lateAskOf(err) }],
           t,
           approve: (p, choice) => approvePost(p.campaign, p.id, undefined, clientId, choice),
           onDone: ({ results, failed, posts }) => {
@@ -226,9 +227,11 @@ export function usePostActions(post, { onEdit, fix = null, setup } = {}) {
         }
       }
       const res = await runPublishDue({ campaign: post.campaign, postId: post.id, clientId });
-      const { rows, fired, held, halted, cloudWait, failure } = publishRunOutcome(res, post.id);
+      const { rows, fired, held, halted, cloudWait, paced, failure } = publishRunOutcome(res, post.id);
       if (fired) {
         showToast({ kind: 'success', text: t('postActions.publishNow.toastSuccess') });
+      } else if (paced && !failure) {
+        showToast(retryToast({ kind: 'paced', lane: 'youtube', slot: post.scheduledAt, retryAt: paced.retryAt }, t));
       } else if (cloudWait && !failure) {
         // The fail-closed cloud hold: the cloud already has this post and cannot answer
         // the publish claim, so nothing goes out locally until it answers.

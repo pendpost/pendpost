@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
+import { chooseOption, openSelect } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi } from 'vitest';
@@ -96,7 +97,7 @@ describe('Composer — native poll block (spec 10)', () => {
     expect(screen.queryByLabelText('Option 4')).not.toBeInTheDocument();
 
     // Pick a 7-day duration.
-    await user.selectOptions(screen.getByLabelText('Duration'), '10080');
+    await chooseOption(user, screen.getByLabelText('Duration'), '10080');
 
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(updatePost).toHaveBeenCalled();
@@ -110,9 +111,9 @@ describe('Composer — native poll block (spec 10)', () => {
     // render "5 minutes") and round-trip it unchanged on save.
     renderEditComposer(pollPost(['x'], { poll: { options: ['Yes', 'No'], durationMinutes: 999 } }));
     const select = screen.getByLabelText('Duration');
-    expect(select).toHaveValue('999');
+    expect(select).toHaveAttribute('data-value', '999');
     // The synthesized option is labelled via the shared "<n> min" fallback.
-    expect(screen.getByRole('option', { name: '999 min' })).toBeInTheDocument();
+    expect(within(openSelect(select)).getByRole('option', { name: '999 min' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Save' }));
     const fields = updatePost.mock.calls.at(-1)[3];
     expect(fields.poll).toEqual({ options: ['Yes', 'No'], durationMinutes: 999 });

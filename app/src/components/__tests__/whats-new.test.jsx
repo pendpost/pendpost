@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react';
+import { chooseOption } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -203,7 +204,7 @@ describe('Help and feedback: the email fallback', () => {
 
   it('hides it for a bug report, which goes to GitHub', async () => {
     wrap(<FeedbackDialog onClose={() => {}} />);
-    await userEvent.selectOptions(screen.getByRole('combobox'), 'bug');
+    await chooseOption(userEvent, screen.getByRole('combobox'), 'bug');
     expect(screen.queryByTestId('feedback-email-fallback')).toBeNull();
   });
 });

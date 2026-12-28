@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import { chooseOption } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi } from 'vitest';
@@ -124,9 +125,9 @@ describe('Composer gates the sections on rel.ttInteraction / rel.spoilerText / r
     await user.click(screen.getByRole('button', { name: 'X' }));
     const select = screen.getByLabelText('Who can reply (X)');
     expect(select).toBeInTheDocument();
-    expect(select).toHaveValue('');
-    await user.selectOptions(select, 'following');
-    expect(select).toHaveValue('following');
+    expect(select).toHaveAttribute('data-value', '');
+    await chooseOption(user, select, 'following');
+    expect(select).toHaveAttribute('data-value', 'following');
   });
 
   it('renders the editor without throwing for a saved post with all three fields set', () => {
@@ -141,6 +142,6 @@ describe('Composer gates the sections on rel.ttInteraction / rel.spoilerText / r
     expect(screen.getByRole('checkbox', { name: /disable comments/i })).toBeChecked();
     expect(screen.getByLabelText('Cover frame (ms)')).toHaveValue(1500);
     expect(screen.getByLabelText('Content warning (Mastodon)')).toHaveValue('spoilers ahead');
-    expect(screen.getByLabelText('Who can reply (X)')).toHaveValue('following');
+    expect(screen.getByLabelText('Who can reply (X)')).toHaveAttribute('data-value', 'following');
   });
 });

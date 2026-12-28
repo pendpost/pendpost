@@ -6,8 +6,8 @@ import { groupIssues } from '../postIssue.js';
 import { systemRows, needsYouCount } from '../needsYou.js';
 
 // Studio fix flow, package C: ONE count everywhere. The header badge, the "Needs you" tray
-// title and the needs-you filter all count the same set: every post that needs the owner
-// (blocked + waiting on you, lib/postIssue.js) plus the system rows the tray shows
+// title and the Projects table count the LINES of the tray: one per root cause of the posts that
+// need the owner (blocked + waiting on you, lib/postIssue.js) plus the system rows it shows
 // (scheduler off, a halted lane, a manifest or config error, a stuck post no fix covers).
 // Before, the badge skipped Blocked posts entirely, so a post that could never go out until
 // a lane was connected was invisible in the count.
@@ -21,7 +21,7 @@ const needsYou = { id: 'n1', campaign: 'c', platforms: ['linkedin'], approval: '
 const calm = { id: 'k1', campaign: 'c', platforms: ['linkedin'], approval: 'approved', derivedState: 'waiting-due', scheduledAt: '2099-01-01T10:00:00Z' };
 const overdue = { id: 'o1', campaign: 'c', platforms: ['linkedin'], approval: 'approved', derivedState: 'overdue' };
 
-describe('attentionSummary: one count = blocked + needs-you posts + system rows', () => {
+describe('attentionSummary: one count = the tray\'s lines', () => {
   it('counts a Blocked post (it was skipped before)', () => {
     expect(attentionSummary([blocked, calm], { setup })).toEqual({ kind: 'needs-you', count: 1 });
   });
@@ -45,7 +45,13 @@ describe('attentionSummary: one count = blocked + needs-you posts + system rows'
     expect(attentionSummary([calm], { setup })).toBeNull();
   });
 
-  it('equals the tray: every grouped post plus every system row', () => {
+  it('posts on one cause are one line, and agent fixes to approve are one more', () => {
+    const posts = [blocked, { ...blocked, id: 'b2' }, { ...blocked, id: 'b3' }, needsYou];
+    expect(attentionSummary(posts, { setup })).toEqual({ kind: 'needs-you', count: 2 });
+    expect(needsYouCount(groupIssues(posts, setup), [], 4)).toBe(3);
+  });
+
+  it('equals the tray: every cause plus every system row', () => {
     const posts = [blocked, needsYou, calm, overdue];
     const groups = groupIssues(posts, setup);
     const rows = [{ key: 'scheduler', type: 'scheduler' }];

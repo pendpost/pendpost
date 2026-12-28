@@ -21,6 +21,7 @@ import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Rocket, Inbox } from 'lucide-react';
 import { runPublishDue } from '../lib/api.js';
+import { retryToast } from '../lib/retryPost.js';
 import { fmtFull, campaignBaseLabel, isDueNow, isYouTubeReleaseDue, publishRunOutcome, postDisplayState } from '../lib/format.js';
 import { useT } from '../lib/i18n.js';
 import { useConfirm } from './ui/confirm.jsx';
@@ -160,10 +161,11 @@ export default function PlannerRunNowDialog({ campaigns, clientName = '', onClos
     // An HTTP 200 is NOT a publish: read the per-lane truth from `ran`. A post
     // whose lanes all refused (or are cloud-held) stays selected and reports
     // WHY, instead of flashing success and falling back to overdue.
-    const { fired, held, halted, cloudWait, failure, rows } = publishRunOutcome(res, p.id);
+    const { fired, held, halted, cloudWait, paced, failure, rows } = publishRunOutcome(res, p.id);
     if (fired) return;
     // The cloud has this post and cannot answer the publish claim: nothing goes out
     // locally until it answers (checked before `held`, whose copy promises a backstop).
+    if (paced && !failure) throw plainError(retryToast({ kind: 'paced', lane: 'youtube', slot: p.scheduledAt, retryAt: paced.retryAt }, t).text);
     if (cloudWait && !failure) throw plainError(t('planner.runDialog.cloudClaimWait'));
     if (held) throw plainError(t('planner.runDialog.cloudHeld'));
     // A genuine per-lane failure (failure) wins over the halt marker so its actionable

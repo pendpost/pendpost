@@ -2,7 +2,7 @@ import { AlertTriangle, BadgeCheck, CalendarClock, Check, CheckCircle, Clock, Co
 import { getActiveLocale, makeT } from './i18n.js';
 // Circular on purpose: postIssue reads format.js helpers and format.js counts postIssue, both
 // only inside function bodies (never at module evaluation), which ESM resolves fine.
-import { postIssue } from './postIssue.js';
+import { groupIssues, postIssue } from './postIssue.js';
 
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -377,6 +377,15 @@ export function fmtRelative(iso) {
   return rtf.format(Math.round(ms / DAY), 'day');
 }
 
+// A platform already holds this post as scheduled and publishes it by itself. Mirrors
+// nativeHandoffs in lib/writes.mjs: status 'scheduled' plus a native id.
+export function isNativelyScheduled(post) {
+  const ids = post?.ids || {};
+  return post?.status === 'scheduled' && Boolean(
+    ids.ytVideoId || ids.fbPostId || (ids.mastodonScheduledId && !ids.mastodonStatusId) || ids.wordpressPostId || ids.ghostPostId,
+  );
+}
+
 // #43: when an approved post's approval ages out (posting.approvalExpiryHours, config
 // and MCP only). Mirrors the skips in lib/writes.mjs sweepApprovalExpiry so the line
 // never promises an expiry the sweep would not carry out: off unless the hours are a
@@ -389,11 +398,7 @@ export function approvalExpiresAt(post, hours, now = Date.now()) {
   if (!post || post.approval !== 'approved' || post.status === 'posted' || post.derivedState === 'posted') return null;
   const at = Date.parse(post.approvalAt || '');
   if (Number.isNaN(at)) return null;
-  const ids = post.ids || {};
-  const handedOff = post.status === 'scheduled' && Boolean(
-    ids.ytVideoId || ids.fbPostId || (ids.mastodonScheduledId && !ids.mastodonStatusId) || ids.wordpressPostId || ids.ghostPostId,
-  );
-  if (handedOff) return null;
+  if (isNativelyScheduled(post)) return null;
   const expires = at + hours * 3600 * 1000;
   return expires > now ? new Date(expires).toISOString() : null;
 }
@@ -2475,25 +2480,20 @@ function slotAhead(post) {
   return Number.isFinite(due) && due > Date.now();
 }
 
-// What the ONE attention slot says (the header badge). Studio fix flow (2026-11-01, package
-// C): ONE count everywhere. While anything needs the owner the badge reads that count, and it
-// is exactly what the planner's "Needs you" tray lists:
-//   every post that needs the owner (lib/postIssue.js: Blocked AND Waiting on you; Blocked
-//   was skipped before, so a post that can never go out until a lane is connected was not
-//   counted) + the tray's system rows (lib/needsYou.js systemRows; pass their number).
-// Its click opens the planner List with the tray in view and the 'needs-you' filter, which
-// contains every counted post.
+// What the ONE attention slot of a project says (the Projects table). ONE count everywhere: while
+// anything needs the owner it is the number of lines the planner's "Needs you" tray draws for that
+// project (lib/needsYou.js needsYouCount): one per root cause, however many posts wait on it, plus
+// `system`, the tray's other lines (system rows, agent fixes to approve).
 // Only when nothing needs the owner does it fall back to the late posts ("Überfällig: n",
 // the 'overdue' filter): a post pendpost will still catch up, never one it is retrying on
 // its own (publish-retrying, its next actor is pendpost).
 // `setup`: the pendpost-health setup, or a function post -> setup so each project's posts are
 // judged against their own project's setup (all-projects counting). Without it no lane reads
-// Blocked, as before.
+// Blocked.
 // Returns { kind: 'needs-you' | 'overdue', count } or null when nothing needs attention.
 export function attentionSummary(posts, { setup = null, system = 0 } = {}) {
   const list = posts || [];
-  const issues = list.filter((p) => postIssue(p, setupFor(setup, p))).length;
-  const count = issues + (Number(system) || 0);
+  const count = groupIssues(list, setup).length + (Number(system) || 0);
   if (count) return { kind: 'needs-you', count };
   const late = list.filter((p) => isLate(p) && postDisplayState(p) !== 'publish-retrying');
   return late.length ? { kind: 'overdue', count: late.length } : null;
@@ -2784,18 +2784,22 @@ export function publishRunOutcome(res, postId) {
   // locally until it answers. Its own flag, not `held`: the held copy promises a local
   // backstop within 20 minutes, which is exactly what does not happen here.
   const cloudWait = !fired && rows.some((r) => r.errorCode === 'cloud_claim_wait');
+  // `paced` = YouTube's uploads for today are used (lib/youtube-pacing.mjs): the video keeps its
+  // slot and uploads at `retryAt`. A wait with a time, never a failure.
+  const pacedRow = fired ? null : rows.find((r) => r.errorCode === 'upload_paced');
+  const paced = pacedRow ? { lane: pacedRow.lane, retryAt: pacedRow.retryAt || null, cap: pacedRow.cap || null } : null;
   const fail = rows.find((r) => !r.ok && !RUN_MARKER_CODES.has(r.errorCode));
   // A failing row that carries neither a message nor a code has nothing to say: callers
   // then fall back to their own "{lane} did not go out" line (rows.length).
   const failure = fail && (fail.errorMessage || fail.errorCode)
     ? { lane: fail.lane, message: fail.errorMessage || null, code: fail.errorCode || null }
     : null;
-  return { rows, fired, held, halted, cloudWait, failure };
+  return { rows, fired, held, halted, cloudWait, paced, failure };
 }
 
 // The informational per-run markers the scheduler writes into `ran` for a lane it
 // deliberately did not dispatch. None of them is a failure.
-const RUN_MARKER_CODES = new Set(['cloud_held', 'lane_halted', 'cloud_claim_wait']);
+const RUN_MARKER_CODES = new Set(['cloud_held', 'lane_halted', 'cloud_claim_wait', 'upload_paced']);
 
 // P8 (owner, 19.11.2026): a full UTM link filled three lines of the post text. The editor shows
 // each link as a compact chip (domain and path) until the owner clicks in; the stored text, and

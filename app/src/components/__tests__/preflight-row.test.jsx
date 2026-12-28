@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import { chooseOption } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -101,8 +102,8 @@ describe('Settings: the pre-flight lead time', () => {
     const user = userEvent.setup();
     wrap(<Settings />);
     const select = screen.getByRole('combobox', { name: 'Check before each post' });
-    expect(select).toHaveValue('120');
-    await user.selectOptions(select, '0');
+    expect(select).toHaveAttribute('data-value', '120');
+    await chooseOption(user, select, '0');
     expect(saveConfig).toHaveBeenCalledWith('rev-1', { posting: { preflightLeadMinutes: 0 } });
   });
 });

@@ -26,32 +26,34 @@
 // it is folded puts a dot on that icon; the tray itself stays put away until the owner opens
 // it. useTrayFold holds the choice per viewer (format.js getTrayCollapsed); with no choice yet
 // a phone starts folded, so the first post starts in the first half of the screen.
-// Every line keeps its action on the same line, right-aligned, on a phone too.
+// Every line has ONE shape (NeedsYouLine.jsx TrayLine): the whole line opens its post or its page
+// and ends in the same quiet arrow; a button before it does something else.
 // Another project's causes do not mix into the list (P9, 19.11.2026): the project in view
 // leads, and every other project folds into ONE line, "pendpost · 2 posts", that opens its own
 // lines in place (lib/needsYou.js splitByProject). In All-projects mode every project is in view
 // and each line wears its project chip instead.
-// The title count is the header badge's count: every grouped post of the project in view plus
-// every system row, worn in the SAME needs-you mark as the badge (format.js
+// The title count is the folded icon's count: the LINES of the project in view (lib/needsYou.js
+// needsYouCount), also those behind "n more"; how many posts wait is said in each line. It is worn
+// in the SAME needs-you mark in both places (format.js
 // NEEDS_YOU_MARK: the halted rose stop + TriangleAlert). The groups and rows arrive as props
 // from App, which computes them once for both, so the badge and the tray can never disagree.
 import { useCallback, useState } from 'react';
 import { useIsPhone } from '../lib/useIsPhone.js';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, Bot, ChevronDown, ChevronRight, ChevronUp, CloudAlert, Cloud as CloudIcon, FileWarning, Loader2, PauseCircle, Play, ShieldAlert, Trash2, TriangleAlert } from 'lucide-react';
+import { AlertCircle, Bot, ChevronDown, ChevronUp, CloudAlert, Cloud as CloudIcon, FileWarning, Loader2, PauseCircle, Play, RotateCw, ShieldAlert, Trash2, TriangleAlert } from 'lucide-react';
 import { Tip } from './ui/Tooltip.jsx';
 import { setSchedulerRunning, deletePost } from '../lib/api.js';
 import { useT } from '../lib/i18n.js';
 import { laneLabel, humanizeAction } from '../lib/failureCopy.js';
 import { postDisplayTitle, NEEDS_YOU_MARK, getTrayCollapsed, setTrayCollapsed } from '../lib/format.js';
-import { needsYouCount, splitByProject } from '../lib/needsYou.js';
+import { needsYouCount, splitByProject, systemLines } from '../lib/needsYou.js';
 import { problemCodeText } from '../lib/blockerText.js';
-import { useAgentFixes, doneFixes } from '../lib/agentFix.js';
-import { canApprovePost } from '../lib/postActions.js';
+import { useFixesToApprove } from '../lib/useFixesToApprove.js';
 import IssueFixButton from './IssueFixButton.jsx';
-import NeedsYouLine, { TrayGear } from './NeedsYouLine.jsx';
+import NeedsYouLine, { TrayGear, TrayLine, RunButton } from './NeedsYouLine.jsx';
+import { releasePosts } from '../lib/retryPost.js';
 import { useAgentDiagnoses, diagnosisFor, diagnosisState } from '../lib/agentDiagnose.js';
-import { lineFailure, groupFailure, groupReason } from '../lib/needsYouLine.js';
+import { lineFailure, lineReason, groupFailure, groupReason } from '../lib/needsYouLine.js';
 import { FixButton, reasonGone } from './CloudIssues.jsx';
 import { PLATFORM_META } from './ui.jsx';
 import { Button } from './ui/Button.jsx';
@@ -91,23 +93,10 @@ function causeLabel(group, t) {
   return t(`tray.cause.${group.fix?.type || 'connect'}`, { lane });
 }
 
-// One tray line: glyph, the words, then the action pushed right, on ONE line at every width
-// (the words take what is left and wrap or truncate inside their own column; the action never
-// drops under them).
-function Row({ glyph, children, action, indent = false }) {
-  return (
-    <li className={`flex items-center gap-3 py-2 ${indent ? 'pl-7' : ''}`}>
-      <span className="grid w-5 shrink-0 place-items-center">{glyph}</span>
-      <div className="min-w-0 flex-1 text-sm">{children}</div>
-      {action ? <div className="flex shrink-0 items-center">{action}</div> : null}
-    </li>
-  );
-}
-
-// A discard in the tray: Open is the line's action, and the trash glyph beside it stays neutral
+// A discard in the tray: the line opens the post, and the trash glyph before the arrow stays neutral
 // zinc (the List row and the post keep the red "Discard draft"). One tap asks in the line
 // itself, Cancel or Discard draft, never a window.confirm; a failure says so in a toast.
-function DiscardAction({ post, openButton }) {
+function DiscardAction({ post }) {
   const t = useT();
   const queryClient = useQueryClient();
   const [asking, setAsking] = useState(false);
@@ -142,31 +131,17 @@ function DiscardAction({ post, openButton }) {
     );
   }
   return (
-    <div className="flex items-center gap-2">
-      <Tip label={label}>
-        <button
-          type="button"
-          aria-label={label}
-          onClick={() => setAsking(true)}
-          className={`${TAP_TARGET} grid h-7 w-7 place-items-center rounded-xl text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-white`}
-        >
-          <Trash2 size={14} aria-hidden="true" />
-        </button>
-      </Tip>
-      {openButton}
-    </div>
+    <Tip label={label}>
+      <button
+        type="button"
+        aria-label={label}
+        onClick={() => setAsking(true)}
+        className={`${TAP_TARGET} grid h-7 w-7 place-items-center rounded-xl text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-white`}
+      >
+        <Trash2 size={14} aria-hidden="true" />
+      </button>
+    </Tip>
   );
-}
-
-// The agent changed these posts and they wait for a fresh approval. A fix the owner already
-// approved (or a post that is gone) no longer asks for anything. Shared by the tray and the
-// header icon, so both see the same lines (one query: react-query shares it).
-function useTrayFixed(posts, allClients) {
-  const { data: fixData } = useAgentFixes({ all: allClients });
-  return doneFixes(fixData).filter((f) => {
-    const post = posts.find((p) => p.campaign === f.campaign && p.id === f.postId && (!f.clientId || !p.clientId || p.clientId === f.clientId));
-    return post && canApprovePost(post);
-  });
 }
 
 // One stable key per tray line (the same keys the lines render with), so the folded icon can
@@ -196,11 +171,11 @@ export function useTrayFold() {
 // after the owner folded it. Nothing at all when nothing needs the owner.
 export function NeedsYouToggle({ groups = [], system = [], posts = [], allClients = false, activeClientId = null, seen = null, onOpen }) {
   const t = useT();
-  const fixed = useTrayFixed(posts, allClients);
+  const fixed = useFixesToApprove(posts, allClients);
   const keys = trayKeys(groups, system, fixed);
   if (!keys.length) return null;
   // The project in view only: another project's causes wait on their own line in the tray.
-  const count = needsYouCount(splitByProject(groups, { activeClientId, allClients }).own, system);
+  const count = needsYouCount(splitByProject(groups, { activeClientId, allClients }).own, system, fixed.length);
   const fresh = Array.isArray(seen) && keys.some((k) => !seen.includes(k));
   const base = count ? t('tray.open', { count }) : t('tray.title');
   const label = fresh ? t('tray.openNew', { label: base }) : base;
@@ -234,7 +209,7 @@ export default function NeedsYouTray({
   const [expanded, setExpanded] = useState(false);
   // Which other projects' lines are open (by client id), each folded by default.
   const [openProjects, setOpenProjects] = useState(() => new Set());
-  const fixed = useTrayFixed(posts, allClients);
+  const fixed = useFixesToApprove(posts, allClients);
   const phone = useIsPhone();
   // The agent's first look at each failure line (lib/agentDiagnose.js): read only while a line
   // could show one.
@@ -245,7 +220,7 @@ export default function NeedsYouTray({
   const { data: diagnoseData } = useAgentDiagnoses({ all: allClients, enabled: hasFailureLines });
   const { data: hostHealth } = useQuery({ queryKey: ['health'], enabled: false });
   const { own, others } = splitByProject(groups, { activeClientId, allClients });
-  const count = needsYouCount(own, system);
+  const count = needsYouCount(own, system, fixed.length);
   if (!groups.length && !system.length && !fixed.length) return null;
 
   const startScheduler = async () => {
@@ -270,28 +245,24 @@ export default function NeedsYouTray({
     </span>
   ) : null);
 
-  const reviewButton = (label, aria, onClick) => (
-    <Button size="sm" variant="subtle" className={TAP_TARGET} onClick={onClick} aria-label={aria}>
-      {label}
-      <ChevronRight size={13} aria-hidden="true" />
-    </Button>
-  );
-
   // The same fix component and variant as the List row's status line (IssueFixButton, its
-  // default subtle look, size sm), so a fix looks the same wherever it sits.
+  // default subtle look, size sm), so a fix looks the same wherever it sits. A per-post fix over
+  // several posts has no button: opening the line walks them one by one.
   const groupAction = (group) => {
     const issue = { ...group, lanes: group.lanes || [group.lane], code: null };
     if (group.fix?.type === 'discard' && group.posts.length === 1) {
-      const post = group.posts[0];
-      return <DiscardAction post={post} openButton={reviewButton(t('tray.openPost'), undefined, () => onOpenPost?.(post))} />;
+      return <DiscardAction post={group.posts[0]} />;
     }
     if (GROUP_FIXES.has(group.fix?.type) || group.posts.length === 1) {
       // The group's project rides along, so App re-scopes before Setup opens for it.
       const nav = group.clientId ? (p, platform, opts) => onNavigate?.(p, platform, opts, group.clientId) : onNavigate;
       return <IssueFixButton issue={issue} post={group.posts[0]} onNavigate={nav} onEdit={onEdit} size="sm" />;
     }
-    return reviewButton(t('tray.review'), t('tray.reviewAria', { count: group.posts.length }), () => onOpenPost?.(group.posts[0], group.posts));
+    return null;
   };
+  // What a cause's line opens: its post, or all of them one after the other.
+  const openGroup = ({ posts: list }) => (list.length > 1 ? onOpenPost?.(list[0], list) : onOpenPost?.(list[0]));
+  const openGroupLabel = ({ posts: list }) => (list.length > 1 ? t('tray.reviewAria', { count: list.length }) : t('tray.system.open'));
 
   const systemRow = (row) => {
     switch (row.type) {
@@ -301,7 +272,7 @@ export default function NeedsYouTray({
         const reasonKey = `delivery.reason.${row.reason}`;
         const reasonText = t(reasonKey) !== reasonKey ? t(reasonKey) : t(row.health === 'red' ? 'delivery.reason.red' : 'delivery.reason.amber');
         return (
-          <Row
+          <TrayLine
             key={row.key}
             glyph={<CloudAlert size={15} className={SYSTEM_GLYPH} aria-hidden="true" />}
             action={<FixButton action="recheck" gone={reasonGone(row.reason)} />}
@@ -312,7 +283,7 @@ export default function NeedsYouTray({
                 <span className="text-zinc-500 dark:text-zinc-400"> · {t('tray.cloud.affects', { names: row.names.join(', ') })}</span>
               ) : null}
             </span>
-          </Row>
+          </TrayLine>
         );
       }
       case 'scheduler': {
@@ -320,17 +291,18 @@ export default function NeedsYouTray({
         // waits, so the row's one step is Setup, said in words, never a greyed-out Start.
         if (setupReady === false) {
           return (
-            <Row
+            <TrayLine
               key={row.key}
               glyph={<PauseCircle size={15} className={SYSTEM_GLYPH} aria-hidden="true" />}
-              action={reviewButton(t('tray.system.openSetup'), undefined, () => onNavigate?.('setup'))}
+              onOpen={() => onNavigate?.('setup')}
+              openLabel={t('tray.system.openSetup')}
             >
               {t('tray.system.schedulerWaiting')}
-            </Row>
+            </TrayLine>
           );
         }
         return (
-          <Row
+          <TrayLine
             key={row.key}
             glyph={<PauseCircle size={15} className={SYSTEM_GLYPH} aria-hidden="true" />}
             action={(
@@ -341,33 +313,34 @@ export default function NeedsYouTray({
             )}
           >
             {t('tray.system.scheduler')}
-          </Row>
+          </TrayLine>
         );
       }
       case 'resume': {
         const issue = { kind: 'needs-you', lane: row.lane, lanes: [row.lane], clientId: null, cause: `resume:${row.lane}`, code: null, fix: { type: 'resume', lane: row.lane, agent: false } };
         return (
-          <Row key={row.key} glyph={<LaneGlyph lane={row.lane} />} action={<IssueFixButton issue={issue} post={null} onNavigate={onNavigate} size="sm" />}>
+          <TrayLine key={row.key} glyph={<LaneGlyph lane={row.lane} />} action={<IssueFixButton issue={issue} post={null} onNavigate={onNavigate} size="sm" />}>
             {t('tray.cause.resume', { lane: laneLabel(row.lane) })}
-          </Row>
+          </TrayLine>
         );
       }
       case 'actionBlock':
         return (
-          <Row
+          <TrayLine
             key={row.key}
             glyph={<ShieldAlert size={15} className={SYSTEM_GLYPH} aria-hidden="true" />}
-            action={reviewButton(t('tray.system.openSetup'), undefined, () => onNavigate?.('setup', 'meta'))}
+            onOpen={() => onNavigate?.('setup', 'meta')}
+            openLabel={t('tray.system.openSetup')}
           >
             {t('tray.system.actionBlock', { label: row.label })}
-          </Row>
+          </TrayLine>
         );
       case 'manifest':
       case 'config':
         return (
-          <Row key={row.key} glyph={<FileWarning size={15} className="shrink-0 text-red-700 dark:text-red-300" aria-hidden="true" />}>
+          <TrayLine key={row.key} glyph={<FileWarning size={15} className="shrink-0 text-red-700 dark:text-red-300" aria-hidden="true" />}>
             {t(`tray.system.${row.type}`)}
-          </Row>
+          </TrayLine>
         );
       case 'preflight': {
         // P10: due soon and likely to fail: the post, the first reason in plain words (the
@@ -375,16 +348,18 @@ export default function NeedsYouTray({
         const post = row.post || { campaign: row.campaign, id: row.postId };
         const reason = problemCodeText(t, row.problem) || t('tray.preflight.generic');
         return (
-          <Row
+          <TrayLine
             key={row.key}
             glyph={<LaneGlyph lane={row.lane} fallback={ShieldAlert} />}
-            action={reviewButton(t('tray.system.open'), undefined, () => onOpenPost?.(post))}
+            onOpen={() => onOpenPost?.(post)}
+            openLabel={t('tray.system.open')}
+            title={reason}
           >
-            <span className="block truncate" title={reason}>
+            <span className="block truncate">
               <span className="font-medium">{postDisplayTitle(row.post, row.postId)}</span>
               <span className="text-zinc-500 dark:text-zinc-400"> · {reason}</span>
             </span>
-          </Row>
+          </TrayLine>
         );
       }
       case 'atRisk':
@@ -401,6 +376,40 @@ export default function NeedsYouTray({
             phone={phone}
             glyph={<LaneGlyph lane={row.lane || row.post?.platforms?.[0]} fallback={ShieldAlert} />}
             onOpenPost={onOpenPost}
+            onEdit={onEdit}
+            onNavigate={onNavigate}
+          />
+        );
+      }
+      case 'heldGroup': {
+        // Several posts held before their slots on one cause: one sentence with the count, one
+        // Try again for all of them. The line opens them one by one.
+        const heldPosts = row.rows.map((r) => r.post);
+        const lead = row.rows[0];
+        const hostOs = hostHealth?.os || null;
+        const releaseAll = async () => {
+          try {
+            const res = await releasePosts(heldPosts);
+            showToast(res.left
+              ? { kind: 'error', ...humanizeAction(res.error, t, { fallbackKey: 'issue.error.generic' }), text: t('tray.retry.releasedSome', { count: res.released, left: res.left }) }
+              : { kind: 'success', text: t('tray.retry.released', { count: res.released }), duration: 8000 });
+          } finally {
+            queryClient.invalidateQueries({ queryKey: ['plans'] });
+            queryClient.invalidateQueries({ queryKey: ['pendpost-health'] });
+          }
+        };
+        return (
+          <NeedsYouLine
+            key={row.key}
+            row={{ ...lead, key: row.key }}
+            phone={phone}
+            glyph={<LaneGlyph lane={row.lane} fallback={ShieldAlert} />}
+            reasonText={lineReason(t, lead, { hostOs, count: heldPosts.length })}
+            reasonShort={lineReason(t, lead, { hostOs, short: true })}
+            countText={countLabel(heldPosts, t)}
+            openLabel={t('tray.reviewAria', { count: heldPosts.length })}
+            defaultAction={<RunButton label={t('tray.action.tryAllAgain')} busyLabel={t('tray.retry.busy')} icon={RotateCw} onRun={releaseAll} />}
+            onOpen={() => onOpenPost?.(heldPosts[0], heldPosts)}
             onEdit={onEdit}
             onNavigate={onNavigate}
           />
@@ -428,7 +437,6 @@ export default function NeedsYouTray({
       // The pick's V2 line for a cause: the newest failure's reason with the count, the agent's
       // sentence (or the newest failing post's title: the count is in the reason already), the
       // group's own fix until the agent answers.
-      const many = group.posts.length > 1;
       return (
         <NeedsYouLine
           key={groupKey(group)}
@@ -438,21 +446,25 @@ export default function NeedsYouTray({
           glyph={group.fix?.type === 'cloud' ? <CloudIcon size={15} className={SYSTEM_GLYPH} aria-hidden="true" /> : <LaneGlyph lane={group.lane} />}
           reasonText={groupReason(t, group, { hostOs: hostHealth?.os || null })}
           reasonShort={groupReason(t, group, { hostOs: hostHealth?.os || null, short: true })}
+          countText={group.posts.length > 1 ? countLabel(group.posts, t) : null}
           defaultAction={groupAction(group)}
           extra={nested ? null : projectChip(group.posts[0])}
           indent={nested}
-          onOpen={() => (many ? onOpenPost?.(group.posts[0], group.posts) : onOpenPost?.(group.posts[0]))}
+          onOpen={() => openGroup(group)}
+          openLabel={openGroupLabel(group)}
           onEdit={onEdit}
           onNavigate={group.clientId ? (p, platform, opts) => onNavigate?.(p, platform, opts, group.clientId) : onNavigate}
         />
       );
     }
     return (
-      <Row
+      <TrayLine
         key={groupKey(group)}
         indent={nested}
         glyph={group.fix?.type === 'cloud' ? <CloudIcon size={15} className={SYSTEM_GLYPH} aria-hidden="true" /> : <LaneGlyph lane={group.lane} />}
         action={groupAction(group)}
+        onOpen={() => openGroup(group)}
+        openLabel={openGroupLabel(group)}
       >
         <span className="block truncate">
           {/* On a phone a connect cause reads "LinkedIn · 4 posts": the button beside it says
@@ -462,7 +474,7 @@ export default function NeedsYouTray({
           <span className="text-zinc-500 dark:text-zinc-400"> · {countLabel(group.posts, t)}</span>
           {nested ? null : projectChip(group.posts[0])}
         </span>
-      </Row>
+      </TrayLine>
     );
   };
 
@@ -478,44 +490,35 @@ export default function NeedsYouTray({
     });
     const label = t(open ? 'tray.project.hide' : 'tray.project.show', { name: project.clientName });
     return [
-      <Row
+      <TrayLine
         key={`project:${project.clientId}`}
         glyph={<ClientAvatar client={{ displayName: project.clientName, accent: project.accent, logo: null }} size={16} />}
-        action={(
-          <Tip label={label}>
-            <button
-              type="button"
-              aria-label={label}
-              aria-expanded={open}
-              data-tray-project={project.clientId}
-              onClick={toggle}
-              className={`${TAP_TARGET} grid h-7 w-7 place-items-center rounded-xl text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-white`}
-            >
-              {open ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}
-            </button>
-          </Tip>
-        )}
+        onOpen={toggle}
+        openLabel={label}
+        expanded={open}
+        openProps={{ 'data-tray-project': project.clientId }}
       >
         <span className="block truncate">
           <span className="font-medium">{project.clientName}</span>
           <span className="text-zinc-500 dark:text-zinc-400"> · {countLabel(projectPosts, t)}</span>
         </span>
-      </Row>,
+      </TrayLine>,
       ...(open ? project.groups.map((g) => groupRow(g, true)) : []),
     ];
   };
 
   const lines = [
-    ...system.map(systemRow).filter(Boolean),
+    ...systemLines(system).map(systemRow).filter(Boolean),
     ...own.map((g) => groupRow(g)),
     fixed.length ? (
-      <Row
+      <TrayLine
         key="agent-done"
         glyph={<Bot size={15} className="shrink-0 text-brand dark:text-brand-light" aria-hidden="true" />}
-        action={reviewButton(t('tray.review'), undefined, () => onReview?.())}
+        onOpen={() => onReview?.()}
+        openLabel={t('tray.review')}
       >
         {fixed.length === 1 ? t('tray.agent.done.one') : t('tray.agent.done', { count: fixed.length })}
-      </Row>
+      </TrayLine>
     ) : null,
   ].filter(Boolean);
   const foldable = lines.length > TRAY_CAP;

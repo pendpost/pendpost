@@ -1,4 +1,5 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import { chooseOption, openSelect } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -52,12 +53,12 @@ beforeEach(() => saveConfig.mockClear());
 describe('Settings preferences', () => {
   it('renders the four preference controls, each keeping its accessible name', () => {
     renderSettings();
-    expect(screen.getByRole('combobox', { name: 'Language' })).toHaveValue('en');
+    expect(screen.getByRole('combobox', { name: 'Language' })).toHaveAttribute('data-value', 'en');
     // The time zone is now a constrained region-grouped dropdown, not a free-text field:
     // a typo can no longer be saved. The device-zone option is pinned on top.
-    expect(screen.getByRole('combobox', { name: 'Time zone' })).toHaveValue('Europe/Zurich');
+    expect(screen.getByRole('combobox', { name: 'Time zone' })).toHaveAttribute('data-value', 'Europe/Zurich');
     expect(screen.queryByRole('textbox', { name: 'Time zone' })).not.toBeInTheDocument();
-    expect(screen.getByRole('option', { name: /device zone/i })).toBeInTheDocument();
+    expect(within(openSelect(screen.getByRole('combobox', { name: 'Time zone' }))).getByRole('option', { name: /device zone/i })).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Date and time' })).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Planner card accent' })).toBeInTheDocument();
   });
@@ -85,7 +86,7 @@ describe('Settings language', () => {
   it('persists set.posting.locale when the language select changes', async () => {
     const user = userEvent.setup();
     renderSettings();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Language' }), 'de-CH');
+    await chooseOption(user, screen.getByRole('combobox', { name: 'Language' }), 'de-CH');
     await waitFor(() => expect(saveConfig).toHaveBeenCalledWith('rev-1', { posting: { locale: 'de-CH' } }));
   });
 
@@ -94,8 +95,8 @@ describe('Settings language', () => {
     const user = userEvent.setup();
     renderSettings();
     const select = screen.getByRole('combobox', { name: 'Language' });
-    await user.selectOptions(select, 'de-CH');
-    await waitFor(() => expect(select).toHaveValue('en'));
+    await chooseOption(user, select, 'de-CH');
+    await waitFor(() => expect(select).toHaveAttribute('data-value', 'en'));
     expect(screen.getByRole('alert')).toBeInTheDocument();
   });
 });
@@ -150,7 +151,7 @@ describe('Settings save failures speak a plain sentence', () => {
     saveConfig.mockRejectedValueOnce(new Error());
     const user = userEvent.setup();
     renderSettings();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Language' }), 'de-CH');
+    await chooseOption(user, screen.getByRole('combobox', { name: 'Language' }), 'de-CH');
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not save. Reload and try again.');
   });
 
@@ -158,7 +159,7 @@ describe('Settings save failures speak a plain sentence', () => {
     saveConfig.mockRejectedValueOnce(new Error('HTTP 500 internal'));
     const user = userEvent.setup();
     renderSettings();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Language' }), 'de-CH');
+    await chooseOption(user, screen.getByRole('combobox', { name: 'Language' }), 'de-CH');
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Could not save. Reload and try again.');
     expect(alert).not.toHaveTextContent(/HTTP 500/);
@@ -169,7 +170,7 @@ describe('Settings save failures speak a plain sentence', () => {
     saveConfig.mockRejectedValueOnce(Object.assign(new Error('defaultTimezone must be a valid IANA timezone'), { code: 'invalid_input' }));
     const user = userEvent.setup();
     renderSettings();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Time zone' }), 'America/New_York');
+    await chooseOption(user, screen.getByRole('combobox', { name: 'Time zone' }), 'America/New_York');
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Not a valid timezone. Use an IANA name like Europe/Zurich.');
     expect(alert).not.toHaveTextContent(/defaultTimezone/);

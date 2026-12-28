@@ -48,6 +48,8 @@ import { RowMenu } from './components/ui/RowMenu.jsx';
 import ActivityCheckNow from './components/ActivityCheckNow.jsx';
 import ConnectionStatus from './components/ConnectionStatus.jsx';
 import { TAP_TARGET, TAP_TARGET_Y } from './components/ui/recipes.js';
+import { FIELD_SURFACE } from './components/ui/tokens.js';
+import { Select } from './components/ui/Select.jsx';
 
 // Routable pages (hash-synced); composer/assets are still contextual overlays.
 const PAGES = ['planner', 'freigaben', 'activity', 'published', 'insights', 'radar', 'assets', 'setup', 'settings', 'clients', 'cloud'];
@@ -648,10 +650,10 @@ export default function App() {
   // fan-out loads (or with one project) crossPosts is empty and the chip falls back to
   // the viewed project's posts, so it never flickers to zero.
   const crossPosts = useMemo(() => mergedCampaigns.filter((c) => !c.internal).flatMap((c) => c.posts || []), [mergedCampaigns]);
-  // Studio fix flow (package C): ONE count everywhere. The "Needs you" tray and the header
-  // badge read the same groups (lib/postIssue.js groupIssues) and system rows
-  // (lib/needsYou.js systemRows), computed once here: blocked + waiting-on-you posts across
-  // every project, plus the active project's system rows.
+  // Studio fix flow (package C): ONE count everywhere. The "Needs you" tray, its folded header
+  // icon and the Projects table read the same groups (lib/postIssue.js groupIssues) and system
+  // rows (lib/needsYou.js systemRows), computed once here, and count the LINES they make
+  // (needsYouCount).
   const trayPosts = crossPosts.length ? crossPosts : activePosts;
   const trayGroups = useMemo(() => groupIssues(trayPosts, issueSetup), [trayPosts, issueSetup]);
   // The planner's tray follows the platform + type filter (planner bulk round 2), so its counts
@@ -1174,19 +1176,13 @@ export default function App() {
                     <label className="sr-only" htmlFor="campaign-filter">
                       {t('app.campaign.label')}
                     </label>
-                    {/* A native select cannot carry the ::after TAP_TARGET box, so the select
-                        itself is the 44px target (transparent, pulled back into the 32px row by
-                        -my-1.5) and this span paints the 32px pill and its focus ring. */}
-                    <span className="flex h-8 min-w-0 max-w-[10rem] max-sm:max-w-[7.5rem] items-center rounded-xl bg-zinc-200/60 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand dark:bg-zinc-800/60">
-                    <select
+                    <Select
                       id="campaign-filter"
                       value={campaignFilter}
                       onChange={(e) => setCampaignFilter(e.target.value)}
-                      className="-my-1.5 h-11 min-w-11 max-w-full border-0 bg-transparent px-2.5 text-xs font-bold text-zinc-700 focus-visible:outline-none dark:text-zinc-200"
+                      wrapClassName="max-w-[10rem] max-sm:max-w-[7.5rem]"
+                      className={`${TAP_TARGET} h-8 rounded-xl px-2.5 text-xs font-bold ${FIELD_SURFACE} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`}
                     >
-                      {/* Native <option> ignores the dark: utilities below in some
-                          browsers (the OS renders the popup list) - a known
-                          limitation to revisit with a Radix Select. */}
                       <option value="active">{t('app.campaign.active')}</option>
                       <option value="all">{t('app.campaign.all')}</option>
                       {/* Mandate F: only ACTIVE campaigns are listed by name here;
@@ -1198,8 +1194,7 @@ export default function App() {
                           {prettyCampaign(c.id)}
                         </option>
                       ))}
-                    </select>
-                    </span>
+                    </Select>
                     {/* Per-campaign internal flag: hide a scoped validation/test
                         campaign from the operator views (or bring it back). */}
                     {pickedCampaign ? (
@@ -1377,7 +1372,7 @@ export default function App() {
               ) : page === 'settings' ? (
                 <Settings focus={settingsFocus} onNavigate={navigateTo} />
               ) : page === 'clients' ? (
-                <Clients createIntent={clientsCreateIntent} onCreateIntentConsumed={() => setClientsCreateIntent(false)} />
+                <Clients createIntent={clientsCreateIntent} onCreateIntentConsumed={() => setClientsCreateIntent(false)} setupFor={issueSetup} system={traySystem} />
               ) : page === 'cloud' ? (
                 <Cloud
                   checkoutReturn={cloudReturn}

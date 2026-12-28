@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react';
+import { chooseOption } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -143,7 +144,7 @@ describe('Setup — GBP location media + attributes controls (spec 19)', () => {
     const user = await expandGbpCard();
     await user.type(screen.getByLabelText('Public URL'), 'https://example.com/new.jpg');
     // The option shows the humane label; the submitted value stays the API enum.
-    await user.selectOptions(screen.getByLabelText('Category'), screen.getByRole('option', { name: 'Exterior' }));
+    await chooseOption(user, screen.getByLabelText('Category'), 'Exterior');
     await user.click(screen.getByRole('button', { name: 'Add photo' }));
     await waitFor(() => expect(gbpMediaAddMock).toHaveBeenCalledWith({ sourceUrl: 'https://example.com/new.jpg', category: 'EXTERIOR' }));
   });
@@ -151,7 +152,7 @@ describe('Setup — GBP location media + attributes controls (spec 19)', () => {
   it('"Add photo" calls gbp_media_add with { filePath, category } for the local-file mode', async () => {
     renderSetup();
     const user = await expandGbpCard();
-    await user.selectOptions(screen.getByLabelText('Photo source'), 'file');
+    await chooseOption(user, screen.getByLabelText('Photo source'), 'file');
     await user.type(screen.getByLabelText('Local file path'), 'media/render.jpg');
     await user.click(screen.getByRole('button', { name: 'Add photo' }));
     await waitFor(() => expect(gbpMediaAddMock).toHaveBeenCalledWith({ filePath: 'media/render.jpg', category: 'COVER' }));

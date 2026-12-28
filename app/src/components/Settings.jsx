@@ -38,7 +38,7 @@ const DEVICE_TZ = (() => {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
 })();
 // Every IANA zone, built ONCE at module load and grouped by region for a scannable
-// <select>. This replaces the old free-text field: a select cannot emit a non-IANA
+// Select. This replaces the old free-text field: a select cannot emit a non-IANA
 // value, so a typo can no longer be saved (the inline validation below is now a net,
 // not the first line of defence). A short segment label reads under its region optgroup
 // (e.g. "Zurich" under Europe); bare ids (UTC) fall into an "Other" group.

@@ -73,6 +73,14 @@ export function lineClass(post, failure) {
   return cls === 'retrying' ? 'retry' : cls;
 }
 
+// The cause a held post folds on (lib/needsYou.js foldHeldRows): only one whose fix is Try again,
+// since that button can act for all of them at once. An edit or a reconnect keeps its own line.
+export function retryCause(row) {
+  const failure = lineFailure(row);
+  if (lineClass(row.post, failure) !== 'retry') return null;
+  return failureKey({ message: failure.message, code: failure.code, haltCode: failure.haltCode }) || null;
+}
+
 // failureKey -> the short reason key (tray.reason.*), for the keys the tray can say in a few words.
 const SHORT = {
   'failure.server': 'tray.reason.server',

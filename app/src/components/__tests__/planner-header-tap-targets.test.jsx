@@ -103,20 +103,12 @@ describe('planner header controls: 44px hit area, painted box unchanged', () => 
     expect(tok(cluster, 'max-sm:gap-y-3')).toBe(true);
   });
 
-  // final-a7: the campaign <select> was 32px tall. A native select cannot carry a ::after box
-  // (replaced element), and a wrapping <label> only focuses a select, it does not open it. So
-  // the select ITSELF is 44px tall (h-11, a 44px width floor) and transparent, pulled back to
-  // the 32px row by -my-1.5; a wrapper paints the familiar 32px pill and its focus ring.
-  it('the campaign select is a real 44px target inside the unchanged 32px painted pill', () => {
+  // The campaign filter is the house Select now: a button, so it carries the same TAP_TARGET box
+  // as its neighbours, and it wears the text fields' surface at the header's 32px.
+  it('the campaign select paints 32px with the field outline and carries the 44px hit area', () => {
     renderApp();
     const select = screen.getByRole('combobox', { name: /campaign|kampagne/i });
-    for (const t of ['h-11', 'min-w-11', '-my-1.5', 'bg-transparent']) expect(tok(select, t), t).toBe(true);
-    expect(tok(select, 'h-8')).toBe(false);
-    // Square like the ::after box: browsers hit-test through border-radius, so rounded corners
-    // would cut the 44px target's corners out (measured in verify-shell-scroll.cjs H2).
-    expect((select.getAttribute('class') || '').split(/\s+/).some((c) => c.startsWith('rounded'))).toBe(false);
-    const pill = select.parentElement;
-    for (const t of ['h-8', 'rounded-xl', 'bg-zinc-200/60', 'has-[:focus-visible]:ring-2']) expect(tok(pill, t), t).toBe(true);
+    for (const t of ['h-8', 'after:h-11', 'after:min-w-11', 'ring-1', 'ring-zinc-900/10', 'dark:ring-white/10']) expect(tok(select, t), t).toBe(true);
   });
 
   it('the header holds about six controls: back, today, next, the view pill, campaign, More', () => {

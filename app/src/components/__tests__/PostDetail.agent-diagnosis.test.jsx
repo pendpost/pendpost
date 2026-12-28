@@ -227,6 +227,13 @@ describe('the wait banner (YouTube upload limit, riding out)', () => {
     expect(within(document.querySelector('[data-wait-banner]')).getAllByRole('button', { name: /Try now/ })).toHaveLength(1);
   });
 
+  it('held by the upload limit with the slot days ahead: pendpost tries again itself, the post stays on time', () => {
+    const at = new Date().toISOString();
+    renderDetail({ ...yt, scheduledAt: new Date(Date.now() + 5 * 86_400_000).toISOString(), derivedState: 'publish-failed', publishRetry: null, publishHold: { at, lane: 'youtube', code: 'engine_failure', message: ytFailure.message }, lastFailure: { ...ytFailure, at, terminal: true } });
+    expect(banner().textContent).toMatch(/tries again on its own once the limit resets, around .*still goes live at its planned time/);
+    expect(banner().textContent).not.toMatch(/stopped trying/);
+  });
+
   it('round 2: held by the upload limit, the banner says it once and names the reset time', () => {
     const held = { ...yt, derivedState: 'publish-failed', publishRetry: null, publishHold: { at: ytFailure.at, lane: 'youtube', code: 'engine_failure', message: ytFailure.message }, lastFailure: { ...ytFailure, terminal: true } };
     renderDetail(held);

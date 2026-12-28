@@ -1,4 +1,5 @@
 import { render, screen, waitFor, within, fireEvent } from '@testing-library/react';
+import { chooseOption } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -691,7 +692,7 @@ describe('RadarSearches "Daily run" block (one global cadence switch)', () => {
     // input[type=time] carries no ARIA role testing-library recognizes (role "generic" in
     // jsdom), so it is queried by type rather than getByRole/getByLabelText.
     expect(container.querySelector('input[type="time"]')).toHaveValue('14:00');
-    expect(screen.getByRole('combobox', { name: /paid jobs per day/i })).toHaveValue('2');
+    expect(screen.getByRole('combobox', { name: /paid jobs per day/i })).toHaveAttribute('data-value', '2');
   });
 
   it('persists posting.radar.dailyAt when the time picker changes', async () => {
@@ -705,7 +706,7 @@ describe('RadarSearches "Daily run" block (one global cadence switch)', () => {
     const user = userEvent.setup();
     configData = radarDaily([Q1], { agent: { provider: 'claude-code', dailyBudget: 1 } });
     renderSearches();
-    await user.selectOptions(screen.getByRole('combobox', { name: /paid jobs per day/i }), '3');
+    await chooseOption(user, screen.getByRole('combobox', { name: /paid jobs per day/i }), '3');
     await waitFor(() => expect(saveConfigMock).toHaveBeenCalledWith('r1', { posting: { radar: { agent: expect.objectContaining({ provider: 'claude-code', dailyBudget: 3 }) } } }));
   });
 

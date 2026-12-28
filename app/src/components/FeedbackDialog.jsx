@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
-import { Modal, CloseButton, EYEBROW, INNER_SURFACE } from './ui.jsx';
+import { Modal, CloseButton, EYEBROW, INNER_SURFACE, FIELD, FIELD_MULTILINE } from './ui.jsx';
 import { TAP_TARGET } from './ui/recipes.js';
+import { Select } from './ui/Select.jsx';
 import { Tip } from './ui/Tooltip.jsx';
 import { WhatsNewList } from './WhatsNew.jsx';
 import { useWhatsNew } from '../lib/whatsNew.js';
@@ -25,7 +26,6 @@ const BTN = 'rounded-xl px-3 py-1.5 text-sm font-bold transition focus-visible:o
 const BTN_GHOST = `${BTN} text-zinc-600 hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60`;
 const BTN_BRAND = `${BTN} bg-brand text-white dark:bg-brand-light dark:text-zinc-900`;
 const BTN_DISABLED = `${BTN} cursor-not-allowed bg-zinc-200 text-zinc-500 dark:bg-zinc-700 dark:text-zinc-400`;
-const FIELD = 'w-full rounded-xl border-0 bg-white/70 px-3 py-2 text-sm ring-1 ring-zinc-900/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-zinc-800/60 dark:ring-white/10';
 
 function DiagRow({ label, value }) {
   return (
@@ -95,14 +95,14 @@ export default function FeedbackDialog({ onClose }) {
       </div>
 
       <div className="space-y-3">
-        <label className="block">
-          <span className={EYEBROW}>{t('feedback.type.label')}</span>
-          <select value={type} onChange={(e) => setType(e.target.value)} className={`mt-1 ${FIELD}`}>
+        <div>
+          <label htmlFor="feedback-type" className={EYEBROW}>{t('feedback.type.label')}</label>
+          <Select id="feedback-type" value={type} onChange={(e) => setType(e.target.value)} wrapClassName="mt-1 w-full" className={`${FIELD} w-full`}>
             <option value="feedback">{t('feedback.type.feedback')}</option>
             <option value="bug">{t('feedback.type.bug')}</option>
             <option value="feature">{t('feedback.type.feature')}</option>
-          </select>
-        </label>
+          </Select>
+        </div>
 
         <label className="block">
           <span className={EYEBROW}>{t('feedback.message.label')}</span>
@@ -111,7 +111,7 @@ export default function FeedbackDialog({ onClose }) {
             onChange={(e) => setMessage(e.target.value)}
             placeholder={t('feedback.message.placeholder')}
             rows={5}
-            className={`mt-1 resize-y ${FIELD}`}
+            className={`mt-1 w-full resize-y ${FIELD_MULTILINE}`}
           />
         </label>
 

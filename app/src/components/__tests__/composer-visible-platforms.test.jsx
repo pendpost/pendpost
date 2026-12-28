@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import { chooseOption, optionValues } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -52,7 +53,7 @@ function renderComposer(props) {
 }
 
 function formatOptions() {
-  return [...screen.getByLabelText('Format').querySelectorAll('option')].map((o) => o.value);
+  return optionValues(screen.getByLabelText('Format'));
 }
 
 // The post id is generated and never shown (owner decision 9, Nov 2026), so saving needs a date only.
@@ -76,7 +77,7 @@ describe('Composer starts on a visible platform (#41)', () => {
     expect(opts).toEqual(expect.arrayContaining(['youtube-short', 'youtube-longform']));
     for (const igOnly of ['story', 'carousel', 'image']) expect(opts).not.toContain(igOnly);
     // The format starts on a YouTube format, never on a reel YouTube refuses.
-    expect(screen.getByLabelText('Format')).toHaveValue('youtube-short');
+    expect(screen.getByLabelText('Format')).toHaveAttribute('data-value', 'youtube-short');
     expect(opts).not.toContain('reel');
     // One visible platform, no choice to make: the multi-platform hint is not shown at all.
     expect(screen.queryByText(/Pick one or more/)).toBeNull();
@@ -97,13 +98,13 @@ describe('Composer starts on a visible platform (#41)', () => {
     expect(screen.queryByRole('button', { name: 'Select all' })).toBeNull();
     expect(screen.getByRole('status')).toHaveAttribute('aria-busy', 'true');
     expect(screen.getByLabelText('Format')).toBeDisabled();
-    expect(screen.getByLabelText('Format')).toHaveValue('');
+    expect(screen.getByLabelText('Format')).toHaveAttribute('data-value', '');
     expect(screen.queryByText(/Pick one or more/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Create draft' })).toBeDisabled();
     rerenderWith({ onDirtyChange, accounts: YOUTUBE_ONLY, accountsLoading: false });
     expect(await screen.findByRole('button', { name: 'YouTube', pressed: true })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Instagram' })).toBeNull();
-    expect(screen.getByLabelText('Format')).toHaveValue('youtube-short');
+    expect(screen.getByLabelText('Format')).toHaveAttribute('data-value', 'youtube-short');
     // A machine default is not an edit: the fresh composer still reads clean.
     expect(onDirtyChange).toHaveBeenLastCalledWith(false);
     expect(onDirtyChange).not.toHaveBeenCalledWith(true);
@@ -131,18 +132,18 @@ describe('Composer starts on a visible platform (#41)', () => {
     const user = userEvent.setup();
     const { rerenderWith } = renderComposer({});
     // Owner decision 9: Text by default, so the caption leads the first screen.
-    expect(screen.getByLabelText('Format')).toHaveValue('text');
+    expect(screen.getByLabelText('Format')).toHaveAttribute('data-value', 'text');
     expect(screen.getByLabelText('Post text')).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText('Format'), 'video');
+    await chooseOption(user, screen.getByLabelText('Format'), 'video');
     rerenderWith({ accounts: YOUTUBE_ONLY });
     expect(await screen.findByRole('button', { name: 'YouTube', pressed: true })).toBeInTheDocument();
-    expect(screen.getByLabelText('Format')).toHaveValue('video');
+    expect(screen.getByLabelText('Format')).toHaveAttribute('data-value', 'video');
   });
 
   it('an Instagram-connected brand starts on Instagram with a reel', () => {
     renderComposer({ accounts: { meta: { configured: true } } });
     expect(screen.getByRole('button', { name: 'Instagram', pressed: true })).toBeInTheDocument();
-    expect(screen.getByLabelText('Format')).toHaveValue('reel');
+    expect(screen.getByLabelText('Format')).toHaveAttribute('data-value', 'reel');
   });
 
   // Round 2: a brand with nothing connected (every lane skipped or unconnected) used to see
@@ -225,6 +226,6 @@ describe('Composer chrome', () => {
     expect(screen.queryByLabelText('Campaign')).toBeNull();
     unmount();
     renderComposer({ accounts: { meta: { configured: true } }, campaigns: [...CAMPAIGNS, { id: 'autumn', active: true, posts: [] }] });
-    expect(screen.getByLabelText('Campaign')).toHaveValue('launch');
+    expect(screen.getByLabelText('Campaign')).toHaveAttribute('data-value', 'launch');
   });
 });

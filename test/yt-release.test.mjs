@@ -8,7 +8,8 @@
 //   - the youtube-release lane is registered (ENGINES, LANE_PLATFORMS) and owed by
 //     lanesFor ONLY for a private-overdue id (never racing the upload lane);
 //   - buildPublishJob accepts the lane (KNOWN_LANES) so local dispatch can run it;
-//   - mock release returns a public envelope with no network.
+//   - mock release returns a public envelope with no network;
+//   - the PUT body sends the video's current status settings back (stubbed fetch).
 import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -22,6 +23,11 @@ const ok = (c, m) => { assert.ok(c, m); console.log(`  ok - ${m}`); pass += 1; }
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ytSrc = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'yt-social.mjs'), 'utf8');
 const schedulerSrc = fs.readFileSync(path.join(REPO_ROOT, 'lib', 'scheduler.mjs'), 'utf8');
+
+// The workspace root is resolved at import time, so it is set before any engine module loads.
+const WS = fs.mkdtempSync(path.join(os.tmpdir(), 'pendpost-ytrel-'));
+process.env.PENDPOST_ROOT = WS;
+delete process.env.PENDPOST_MODE;
 
 const { buildPublishJob } = await import('../lib/publish-job.mjs');
 
@@ -53,7 +59,6 @@ try {
     'buildPublishJob describes a youtube-release job (lane is in KNOWN_LANES)');
 
   // ===== (4) mock release returns a public envelope, no network =====
-  const WS = fs.mkdtempSync(path.join(os.tmpdir(), 'pendpost-ytrel-'));
   fs.mkdirSync(path.join(WS, 'data', 'plans', 'c'), { recursive: true });
   const plan = path.join(WS, 'data', 'plans', 'c', 'post-plan.json');
   fs.writeFileSync(plan, JSON.stringify({
@@ -66,6 +71,45 @@ try {
   const env = JSON.parse(out.trim().split('\n').pop());
   ok(env.ok && env.results.some((r) => r.action === 'release' && r.ok && r.state === 'public'),
     'mock release returns a public release result (no network)');
+
+  // ===== (5) the PUT keeps the video's own settings (part=status resets omitted ones) =====
+  fs.writeFileSync(path.join(WS, '.env'), 'YT_CLIENT_ID=cid\nYT_CLIENT_SECRET=csec\nYT_REFRESH_TOKEN=rtok\n');
+  const past = '2026-06-29T07:00:00Z';
+  const entry = (id, ytVideoId, extra = {}) => ({ id, type: 'youtube-short', platforms: ['youtube'], scheduledAt: past, ytVideoId, status: 'scheduled', approval: 'approved', ...extra });
+  fs.writeFileSync(plan, JSON.stringify({
+    campaign: 'c', timezone: 'UTC',
+    posts: [entry('k1', 'VK1', { containsSyntheticMedia: true }), entry('k2', 'VK2'), entry('k3', 'VK3')],
+  }));
+  const settings = {
+    VK1: { license: 'creativeCommon', embeddable: true, publicStatsViewable: true, selfDeclaredMadeForKids: true },
+    VK2: { license: 'youtube', embeddable: false, publicStatsViewable: false, selfDeclaredMadeForKids: false },
+    VK3: { license: 'youtube', embeddable: true, publicStatsViewable: true }, // no made-for-kids answer
+  };
+  const items = Object.entries(settings).map(([id, own]) => ({ id, status: { ...own, privacyStatus: 'private', publishAt: past, uploadStatus: 'processed', madeForKids: own.selfDeclaredMadeForKids === true } }));
+  const puts = {};
+  const res = (body, status = 200) => Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)), json: () => Promise.resolve(body) });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (url, init = {}) => {
+    const u = String(url);
+    if (u.includes('oauth2.googleapis.com/token')) return res({ access_token: 'tok', expires_in: 3600 });
+    if (u.includes('/videos') && init.method === 'PUT') { const b = JSON.parse(init.body); puts[b.id] = b.status; return res({}); }
+    if (u.includes('/videos')) return res({ items });
+    return res({ error: { message: `unexpected ${u}` } }, 500);
+  };
+  try {
+    const yt = await import('../scripts/yt-social.mjs');
+    await yt.cmdRelease({ plan });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  // Exact bodies: this also proves publishAt and the read-only fields are never sent.
+  assert.deepStrictEqual(puts.VK1, { ...settings.VK1, privacyStatus: 'public', containsSyntheticMedia: true });
+  ok(true, 'release PUT carries the current embeddable, publicStatsViewable, license and selfDeclaredMadeForKids, plus the plan disclosure');
+  assert.deepStrictEqual(puts.VK2, { ...settings.VK2, privacyStatus: 'public' });
+  ok(true, 'release PUT keeps settings that are off, and leaves the disclosure out when the plan does not set it');
+  assert.deepStrictEqual(puts.VK3, { ...settings.VK3, privacyStatus: 'public', selfDeclaredMadeForKids: false });
+  ok(true, 'release PUT falls back to selfDeclaredMadeForKids false when the video has no value');
+  fs.rmSync(WS, { recursive: true, force: true });
 
   console.log(`\n${pass} assertions passed.`);
 } catch (e) {
