@@ -8,6 +8,7 @@ import { TooltipProvider } from '../ui/Tooltip.jsx';
 import { ConfirmProvider } from '../ui/confirm.jsx';
 import { groupIssues } from '../../lib/postIssue.js';
 import { systemRows } from '../../lib/needsYou.js';
+import { axeClean } from '../../test-utils/axe.js';
 
 // Studio fix flow, package C: the "Needs you" tray replaces the Readiness panel at the top of
 // the planner. One line per root cause (lib/postIssue.js groupIssues) with the group's ONE fix,
@@ -83,11 +84,11 @@ describe('NeedsYouTray', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('one line per cause, with the count in the title', () => {
+  it('one line per cause; the title counts the lines, each line says how many posts wait', () => {
     renderTray({ posts: [bsky('r1'), bsky('r2'), bsky('r3'), bsky('r4'), li('l1'), tgBlocked] });
     const tray = screen.getByRole('region', { name: /Needs you/ });
     expect(within(tray).getByRole('heading')).toHaveTextContent('Needs you');
-    expect(within(tray).getByRole('heading')).toHaveTextContent('6');
+    expect(within(tray).getByRole('heading')).toHaveTextContent(/^Needs you3$/);
     const rows = within(tray).getAllByRole('listitem');
     expect(rows).toHaveLength(3);
     // Needs-you before blocked, most posts first. A cause whose posts failed leads with the real
@@ -121,7 +122,11 @@ describe('NeedsYouTray', () => {
     const user = userEvent.setup();
     const posts = [xEdit('x1'), xEdit('x2')];
     const { onOpenPost } = renderTray({ posts });
-    await user.click(screen.getByRole('button', { name: /Review/ }));
+    const row = screen.getAllByRole('listitem')[0];
+    // Opening the line IS the fix: no second button that does the same.
+    expect(within(row).getAllByRole('button')).toHaveLength(2);
+    expect(within(row).getByRole('button', { name: /copy prompt/i })).toBeInTheDocument();
+    await user.click(within(row).getByRole('button', { name: 'Review 2 posts' }));
     expect(onOpenPost).toHaveBeenCalledWith(posts[0], posts);
   });
 
@@ -168,6 +173,7 @@ describe('NeedsYouTray', () => {
     const { onReview } = renderTray({ posts: [fixed, fixed2, approvedAgain] });
     const tray = screen.getByRole('region', { name: /Needs you/ });
     expect(tray).toHaveTextContent('Agent fixed 2 posts, ready to approve');
+    expect(within(tray).getByRole('heading')).toHaveTextContent(/^Needs you1$/);
     await user.click(within(tray).getByRole('button', { name: 'Review' }));
     expect(onReview).toHaveBeenCalled();
   });
@@ -251,10 +257,8 @@ describe('NeedsYouTray polish', () => {
     const tray = screen.getByRole('region', { name: /Needs you/ });
     for (const row of within(tray).getAllByRole('listitem')) {
       expect(row.className).not.toMatch(/flex-wrap/);
-      // A failure line (NeedsYouLine) holds its row one level down.
-      const line = row.hasAttribute('data-tray-line') ? row.firstElementChild : row;
-      expect(line.className).not.toMatch(/flex-wrap/);
-      const action = line.lastElementChild;
+      const action = row.querySelector('[data-line-actions]');
+      expect(action.parentElement.className).not.toMatch(/flex-wrap/);
       expect(action.className).toContain('shrink-0');
       expect(action.className).not.toMatch(/ml-8/);
     }
@@ -376,18 +380,18 @@ describe('NeedsYouTray fold', () => {
     const user = userEvent.setup();
     const { rerenderWith } = renderFolding([li('l1')]);
     await user.click(screen.getByRole('button', { name: 'Hide' }));
-    // More posts on a cause the owner already put away: no dot.
+    // More posts on a cause the owner already put away: the same one line, no dot.
     rerenderWith([li('l1'), li('l2')]);
-    expect(screen.getByRole('button', { name: 'Needs you, 2' }).querySelector('[data-tray-new]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Needs you, 1' }).querySelector('[data-tray-new]')).toBeNull();
     // A new cause: the dot, and "new" in the name. The tray stays put away.
     rerenderWith([li('l1'), li('l2'), tgBlocked]);
-    const icon = screen.getByRole('button', { name: 'Needs you, 3, new' });
+    const icon = screen.getByRole('button', { name: 'Needs you, 2, new' });
     expect(icon.querySelector('[data-tray-new]')).not.toBeNull();
     expect(screen.queryByRole('region', { name: /Needs you/ })).toBeNull();
     // Opening clears it: folding again takes the new cause as seen.
     await user.click(icon);
     await user.click(screen.getByRole('button', { name: 'Hide' }));
-    expect(screen.getByRole('button', { name: 'Needs you, 3' }).querySelector('[data-tray-new]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Needs you, 2' }).querySelector('[data-tray-new]')).toBeNull();
   });
 
   it('nothing to show: neither the tray nor the icon', async () => {
@@ -440,7 +444,7 @@ describe('NeedsYouTray: the project in view first', () => {
     rows = within(tray).getAllByRole('listitem');
     expect(rows).toHaveLength(4);
     expect(rows[2]).toHaveTextContent('Bluesky: not connected');
-    expect(rows[2].firstElementChild.className).toContain('pl-7');
+    expect(rows[2].querySelector('[data-line-actions]').parentElement.className).toContain('pl-7');
     // Under its project's line the cause does not repeat the project chip.
     expect(rows[2]).not.toHaveTextContent(/pendpost/);
     await user.click(within(tray).getByRole('button', { name: 'Hide pendpost' }));
@@ -468,5 +472,70 @@ describe('NeedsYouTray: the project in view first', () => {
       </QueryClientProvider>,
     );
     expect(screen.getByRole('button', { name: 'Needs you, 1' })).toHaveTextContent('1');
+  });
+});
+
+// Owner, 28.12.2026: the badge said 7 over two lines, and some lines ended in "Open >" while others
+// ended in an arrow alone. The count is the lines; every line opens as a whole.
+describe('NeedsYouTray: the count is the lines, and a line is one target', () => {
+  const six = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6'].map(bsky);
+
+  it('seven posts behind two causes count 2, and the six are named in their line', () => {
+    renderTray({ posts: [...six, li('l1')] });
+    expect(screen.getByRole('heading')).toHaveTextContent(/^Needs you2$/);
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('6 posts wait');
+  });
+
+  it('lines behind "n more" count too', () => {
+    renderTray({ posts: FIVE_CAUSES });
+    expect(screen.getByRole('heading')).toHaveTextContent(/^Needs you5$/);
+    expect(screen.getByRole('button', { name: '2 more' })).toBeInTheDocument();
+  });
+
+  it('a click on the line opens its post; an inner button only does its own job', async () => {
+    const user = userEvent.setup();
+    const post = li('l1');
+    const { onOpenPost, onNavigate } = renderTray({ posts: [post, tgBlocked] });
+    const [first, second] = screen.getAllByRole('listitem');
+    await user.click(within(first).getByRole('button', { name: 'Reconnect LinkedIn' }));
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect(onOpenPost).not.toHaveBeenCalled();
+    await user.click(within(first).getByRole('button', { name: 'Open post' }));
+    expect(onOpenPost).toHaveBeenLastCalledWith(post);
+    // A blocked cause (nothing failed yet) opens its post the same way.
+    await user.click(within(second).getByRole('button', { name: 'Open post' }));
+    expect(onOpenPost).toHaveBeenLastCalledWith(tgBlocked);
+  });
+
+  it('the line is the first Tab stop and opens on Enter; what it is about is its description', async () => {
+    const user = userEvent.setup();
+    const { onOpenPost } = renderTray({ posts: [li('l1')] });
+    const open = screen.getByRole('button', { name: 'Open post' });
+    expect(open).toHaveAccessibleDescription(/LinkedIn: a permission is missing/);
+    expect(open.className).toContain('focus-visible:ring-2');
+    open.focus();
+    await user.keyboard('{Enter}');
+    expect(onOpenPost).toHaveBeenCalledTimes(1);
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'Reconnect LinkedIn' })).toHaveFocus();
+  });
+
+  it('every line that opens ends in the same arrow, no button sits inside another, and axe is clean', async () => {
+    const { container } = renderTray({
+      posts: [li('l1'), tgBlocked],
+      health: { ready: false, setup, blockerCodes: [{ code: 'blocker.schedulerOff' }, { code: 'blocker.config', params: { error: 'EACCES' } }] },
+      onNavigate: vi.fn(),
+    });
+    await userEvent.setup().click(screen.getByRole('button', { name: '1 more' }));
+    const rows = screen.getAllByRole('listitem').filter((r) => r.querySelector('[data-line-actions]'));
+    expect(rows).toHaveLength(4);
+    for (const row of rows) {
+      const arrow = row.querySelector('[data-line-actions]').lastElementChild;
+      expect(arrow).toHaveAttribute('data-line-arrow');
+      expect(Boolean(arrow.querySelector('svg'))).toBe(Boolean(row.querySelector('[data-open-post]')));
+    }
+    expect(container.querySelector('button button')).toBeNull();
+    expect(await axeClean(container)).toHaveNoViolations();
   });
 });

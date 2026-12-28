@@ -17,6 +17,7 @@
 import { PLATFORM_META } from '../components/ui.jsx';
 import { problemCodeText, recoveryFor, lintRuleName } from './blockerText.js';
 import { isNotConnectedFailure } from './postIssue.js';
+import { lateAskOf } from './lateChoice.js';
 
 // A lane's human name. `meta` is the one cloud lane that is not a single platform.
 export function laneLabel(lane) {
@@ -290,7 +291,7 @@ function approveRefusal(err, t) {
   }
   // P1: a post past its slot is asked about (send now / next free slot). Every approve surface
   // shows that choice instead; this sentence only reads if one ever lets the refusal through.
-  if (code === 'late_choice') return { text: t('approve.error.lateChoice') };
+  if (code === 'late_choice') return { text: t(lateAskOf(err).canMove ? 'approve.error.lateChoice' : 'approve.error.lateHeld') };
   if (code === 'unknown_post') return { text: t('action.error.unknownPost') };
   if (code === 'unknown_campaign') return { text: t('action.error.unknownCampaign') };
   if (code === 'dev_readonly') return { text: t('action.error.devReadonly') };
@@ -335,7 +336,9 @@ export function humanizeAction(err, t, { fallbackKey = 'setup.writeError', lane 
     return { text: refusal.text, raw: detail, known: true, recovery: refusal.recovery || null, lane: refusal.lane || null, blocking };
   }
   let text = null;
-  if (err instanceof TypeError) text = t('error.network');
+  // Moving a scheduled video whose local file is gone would delete the only copy.
+  if (err?.error === 'only_copy_on_platform') text = t('reschedule.error.onlyCopy');
+  else if (err instanceof TypeError) text = t('error.network');
   else if (lane && raw) text = humanizeCheck({ message: raw, code: err?.code, lane }, t).text;
   const known = Boolean(text);
   if (!text) text = t(fallbackKey);

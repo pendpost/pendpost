@@ -1,4 +1,5 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
+import { optionValues } from '../../test-utils/select.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi } from 'vitest';
 import Composer from '../Composer.jsx';
@@ -47,19 +48,19 @@ function renderComposer(post, locale) {
   );
 }
 
-const optionValues = () => within(document.getElementById('composer-type')).getAllByRole('option').map((o) => o.value);
+const formatValues = () => optionValues(document.getElementById('composer-type'));
 
 describe('Composer: Facebook photo formats (issue #7)', () => {
   it('offers Reel, Carousel and Image for a Facebook post', () => {
     renderComposer(fbPost('image'), 'en');
-    const values = optionValues();
+    const values = formatValues();
     expect(values).toEqual(expect.arrayContaining(['reel', 'carousel', 'image']));
     expect(values).not.toContain('text');
   });
 
   it('keeps the offer in de-CH', () => {
     renderComposer(fbPost('carousel', { media: { file: null, exists: true, url: null, cover: null, path: null, items: [] }, mediaItems: [{ path: '/tmp/assets/a.jpg' }, { path: '/tmp/assets/b.jpg' }], path: undefined }), 'de-CH');
-    expect(optionValues()).toEqual(expect.arrayContaining(['reel', 'carousel', 'image']));
+    expect(formatValues()).toEqual(expect.arrayContaining(['reel', 'carousel', 'image']));
     expect(screen.getByLabelText(/Format/i)).toBeInTheDocument();
   });
 });

@@ -1825,9 +1825,9 @@ function BoardManager({ configRev }) {
         </label>
         <label className="space-y-1">
           <span className="block text-[11px] text-zinc-500 dark:text-zinc-400">{t('postDetail.playlist.privacy')}</span>
-          <select value={privacy} onChange={(e) => setPrivacy(e.target.value)} aria-label={t('postDetail.playlist.privacy')} className={`${FIELD} py-1.5 text-xs`}>
+          <Select value={privacy} onChange={(e) => setPrivacy(e.target.value)} aria-label={t('postDetail.playlist.privacy')} wrapClassName="w-auto" className={`${FIELD} py-1.5 text-xs`}>
             {BOARD_PRIVACY_OPTIONS.map((p) => <option key={p} value={p}>{t(`setup.boards.privacy.${p.toLowerCase()}`)}</option>)}
-          </select>
+          </Select>
         </label>
         <button type="button" onClick={submitBoard} disabled={creating || !name.trim()} className={BTN_OUTLINE}>
           {creating ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : t('setup.boards.new')}
@@ -2041,23 +2041,23 @@ function GbpGalleryPanel({ t }) {
       {body}
       {!data?.needsScope ? (
         <div className="flex flex-wrap items-end gap-1.5">
-          <label className="space-y-1">
-            <span className="block text-[11px] text-zinc-500 dark:text-zinc-400">{t('setup.gbp.media.mode')}</span>
-            <select value={mode} onChange={(e) => setMode(e.target.value)} className={GBP_SELECT_CLS}>
+          <div className="space-y-1">
+            <label htmlFor="gbp-media-mode" className="block text-[11px] text-zinc-500 dark:text-zinc-400">{t('setup.gbp.media.mode')}</label>
+            <Select id="gbp-media-mode" wrapClassName="w-auto" value={mode} onChange={(e) => setMode(e.target.value)} className={GBP_SELECT_CLS}>
               <option value="url">{t('setup.gbp.media.sourceUrl')}</option>
               <option value="file">{t('setup.gbp.media.file')}</option>
-            </select>
-          </label>
+            </Select>
+          </div>
           <label className="space-y-1">
             <span className="block text-[11px] text-zinc-500 dark:text-zinc-400">{mode === 'url' ? t('setup.gbp.media.sourceUrl') : t('setup.gbp.media.file')}</span>
             <input value={value} onChange={(e) => setValue(e.target.value)} className={GBP_INPUT_CLS} />
           </label>
-          <label className="space-y-1">
-            <span className="block text-[11px] text-zinc-500 dark:text-zinc-400">{t('setup.gbp.gallery.category')}</span>
-            <select value={category} onChange={(e) => setCategory(e.target.value)} className={GBP_SELECT_CLS}>
+          <div className="space-y-1">
+            <label htmlFor="gbp-media-category" className="block text-[11px] text-zinc-500 dark:text-zinc-400">{t('setup.gbp.gallery.category')}</label>
+            <Select id="gbp-media-category" wrapClassName="w-auto" value={category} onChange={(e) => setCategory(e.target.value)} className={GBP_SELECT_CLS}>
               {GBP_MEDIA_CATEGORIES.map((c) => <option key={c} value={c}>{gbpCategoryLabel(t, c)}</option>)}
-            </select>
-          </label>
+            </Select>
+          </div>
           <button type="button" onClick={submit} disabled={busy || !value.trim()} className={BTN_GHOST}>
             {t('setup.gbp.gallery.add')}
           </button>

@@ -1,4 +1,5 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
+import { chooseOption } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -228,7 +229,7 @@ describe('S7 drafting rows on the Radar-replies row', () => {
     const user = userEvent.setup();
     renderLedger();
     await openRow(user, /respond for me/i);
-    expect(screen.getByRole('combobox', { name: /drafts from score/i })).toHaveValue('30');
+    expect(screen.getByRole('combobox', { name: /drafts from score/i })).toHaveAttribute('data-value', '30');
     expect(screen.getByRole('spinbutton', { name: /drafts per scan/i })).toHaveValue(20);
     // No relation line under the knobs: it repeated the tips and pointed at an off-screen
     // heading. Its one unique fact (drafting never posts) lives in the "Drafts from score" tip.
@@ -241,7 +242,7 @@ describe('S7 drafting rows on the Radar-replies row', () => {
     posting.radar.drafting = { minScore: 30, maxPerRun: 20 };
     renderLedger();
     await openRow(user, /respond for me/i);
-    await user.selectOptions(screen.getByRole('combobox', { name: /drafts from score/i }), '40');
+    await chooseOption(user, screen.getByRole('combobox', { name: /drafts from score/i }), '40');
     await waitFor(() => expect(saveConfigMock).toHaveBeenCalledWith(CONFIG_REV, { posting: { radar: { drafting: { enabled: true, minScore: 40, maxPerRun: 20 } } } }));
   });
 
@@ -264,7 +265,7 @@ describe('S7 drafting rows on the Radar-replies row', () => {
     posting.radar.drafting = { minScore: 30, maxPerRun: 20 };
     renderLedger();
     await openRow(user, /respond for me/i);
-    await user.selectOptions(screen.getByRole('combobox', { name: /drafts from score/i }), '50');
+    await chooseOption(user, screen.getByRole('combobox', { name: /drafts from score/i }), '50');
     await waitFor(() => expect(saveConfigMock).toHaveBeenCalledTimes(1));
     expect(saveConfigMock.mock.calls[0][1].posting.radar.drafting).toHaveProperty('enabled', true);
   });

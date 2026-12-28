@@ -14,7 +14,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { UserPlus, Copy, Check, Ban, Clock, ShieldCheck, Loader2, Send, Info } from 'lucide-react';
 import { useReviewers, createReviewer, revokeReviewer, useConfig, saveConfig } from '../lib/api.js';
 import { useT } from '../lib/i18n.js';
-import { INNER_SURFACE, EYEBROW } from './ui.jsx';
+import { INNER_SURFACE, FIELD, EYEBROW } from './ui.jsx';
 import { PILL_TONES } from './ui/recipes.js';
 import { Modal, CloseButton } from './ui.jsx';
 import { ToggleRow } from './ui/Switch.jsx';
@@ -181,18 +181,19 @@ export default function InviteReviewerDialog({ clientId, clientName, hasContact 
           <InfoTip label={error?.raw && error.raw !== error.text ? error.raw : null} />
           {/* Expiry is an OPTIONAL advanced field defaulting to no expiry (O3):
               revoke is the kill path; expiry is a belt-and-braces opt-in. */}
-          <label className="block space-y-1">
-            <span className={EYEBROW}>{t('review.invite.expiryLabel')}</span>
+          <div className="space-y-1">
+            <label htmlFor="review-invite-expiry" className={EYEBROW}>{t('review.invite.expiryLabel')}</label>
             <Select
+              id="review-invite-expiry"
               value={expiry}
               onChange={(e) => setExpiry(e.target.value)}
-              className="rounded-xl border-0 bg-zinc-100 px-3 py-2 text-sm dark:bg-zinc-800"
+              className={`${FIELD} w-full`}
             >
               {EXPIRY_CHOICES.map((c) => (
                 <option key={c} value={c}>{t(`review.invite.expiry.${c}`)}</option>
               ))}
             </Select>
-          </label>
+          </div>
           <div className="flex items-center gap-2">
             <button type="submit" disabled={busy} aria-busy={busy} className={BTN_BRAND}>
               {busy ? <Loader2 size={14} className="mr-1.5 inline animate-spin" aria-hidden="true" /> : null}

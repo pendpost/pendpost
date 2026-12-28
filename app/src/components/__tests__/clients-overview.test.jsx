@@ -33,13 +33,13 @@ vi.mock('../../lib/api.js', () => ({
   revokeReviewer: vi.fn(() => Promise.resolve({ ok: true })),
 }));
 
-function renderClients() {
+function renderClients(props = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
       <TooltipProvider>
         <ConfirmProvider>
-          <Clients />
+          <Clients {...props} />
         </ConfirmProvider>
       </TooltipProvider>
     </QueryClientProvider>,
@@ -113,6 +113,14 @@ describe('Clients row speaks the app\'s words', () => {
     const row = screen.getByRole('row', { name: /acme retail/i });
     expect(within(row).getByText('Waiting on you: 1')).toBeInTheDocument();
     expect(within(row).queryByText(/overdue/i)).not.toBeInTheDocument();
+  });
+
+  it('counts the lines of that project\'s tray: causes, not posts, plus the active project\'s system rows', () => {
+    const again = ['n2', 'n3'].map((id) => ({ ...needsYou, id }));
+    plansByClient = { acme: { campaigns: [{ id: 'c', active: true, posts: [needsYou, ...again] }] }, globex: { campaigns: [{ id: 'c', active: true, posts: again }] } };
+    renderClients({ system: [{ key: 'scheduler', type: 'scheduler' }] });
+    expect(within(screen.getByRole('row', { name: /acme retail/i })).getByText('Waiting on you: 2')).toBeInTheDocument();
+    expect(within(screen.getByRole('row', { name: /globex inc/i })).getByText('Waiting on you: 1')).toBeInTheDocument();
   });
 
   it('plain late posts read "Overdue: n"; a post pendpost is retrying is not counted', () => {

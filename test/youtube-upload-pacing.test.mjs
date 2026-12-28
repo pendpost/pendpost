@@ -38,8 +38,8 @@ const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
 
 const pacing = await import('../lib/youtube-pacing.mjs');
-const { createCampaign, createPost, approvePost, pendpostHealth } = await import('../lib/writes.mjs');
-const { runDueExclusive } = await import('../lib/scheduler.mjs');
+const { createCampaign, createPost, approvePost, reschedulePost, pendpostHealth } = await import('../lib/writes.mjs');
+const { runDueExclusive, laneOutcomeRows } = await import('../lib/scheduler.mjs');
 const { loadPlanStore } = await import('../lib/plans.mjs');
 const { loadState } = await import('../lib/state.mjs');
 const { getConfig, setConfig, getPosting } = await import('../lib/config.mjs');
@@ -142,6 +142,47 @@ try {
   ok(h2.blockers.some((b) => /urgent\/soon/.test(b) && /dailyUploadCap/.test(b)), 'the English blocker names the post and the setting to raise');
   ok(h2.ready === false, 'a video that would miss its slot makes health not ready');
   ok(!(h2.blockerCodes || []).some((b) => b.code === 'blocker.youtubeUploadPacing' && b.params?.campaign === 'video-series'), 'the daily-slot videos are not flagged');
+
+  // ============================ (E) a click on a paced video says when it uploads ============================
+  const click = await runDueExclusive('ui', { campaign: 'video-series', postId: 'ep07' });
+  const mark = (click.ran || []).find((r) => r.postId === 'ep07');
+  ok(mark && mark.ok === false && mark.errorCode === 'upload_paced' && mark.cap === 6, 'Publish now on a paced video returns the upload_paced marker, not an empty run');
+  ok(Date.parse(mark.retryAt) > Date.now(), 'the marker carries the projected upload time');
+
+  // ============================ (F) stale upload-limit holds release themselves ============================
+  const planAbs = path.join(WS, 'data', 'plans', 'video-series', 'post-plan.json');
+  const edit = (fn) => { const d = JSON.parse(fs.readFileSync(planAbs, 'utf8')); fn(d.posts); fs.writeFileSync(planAbs, JSON.stringify(d, null, 2)); };
+  const LIMIT = 'videos.insert (start session): HTTP 400 {"error":{"message":"The user has exceeded the number of videos they may upload."}}';
+  edit((posts) => {
+    posts.find((p) => p.id === 'ep08').publishHold = { at: iso(Date.now() - 16 * DAY), lane: 'youtube', code: 'engine_failure', message: LIMIT };
+    posts.find((p) => p.id === 'ep09').publishHold = { at: iso(Date.now() - 16 * DAY), lane: 'youtube', code: 'engine_failure', message: 'HTTP 400 Bad request' };
+    // Yesterday's uploads left the window, so there is room for the released one.
+    for (const p of posts) for (const a of p.attempts || []) a.ts = iso(Date.now() - 2 * DAY);
+  });
+  await runDueExclusive('scheduler');
+  ok(uploaded().includes('ep08'), 'a video held 16 days by the reset limit is released and uploads on the next tick');
+  const ep09 = JSON.parse(fs.readFileSync(planAbs, 'utf8')).posts.find((p) => p.id === 'ep09');
+  ok(ep09.publishHold && !ep09.ytVideoId, 'a hold with another cause stays for the owner');
+
+  // ============================ (G) the only copy of a video is never deleted ============================
+  const clip = path.join(WS, 'data', 'media', 'clip.mp4');
+  fs.renameSync(clip, `${clip}.away`);
+  const before = JSON.parse(fs.readFileSync(planAbs, 'utf8')).posts.find((p) => p.id === 'ep01');
+  ok(before.status === 'scheduled' && before.ytVideoId, 'fixture: ep01 is on YouTube and its local file is gone');
+  // Content that changed since the upload has to go up again, so this move would delete the video.
+  edit((posts) => { posts.find((p) => p.id === 'ep01').editedSinceApproval = true; });
+  for (const confirm of [false, true]) {
+    const r = await reschedulePost({ campaign: 'video-series', postId: 'ep01', scheduledAt: iso(Date.now() + 40 * DAY), confirm, actor: 'owner' });
+    ok(r.code === 'media_missing' && r.error === 'only_copy_on_platform', `reschedule (confirm ${confirm}) is refused`);
+  }
+  const after = JSON.parse(fs.readFileSync(planAbs, 'utf8')).posts.find((p) => p.id === 'ep01');
+  ok(after.ytVideoId === before.ytVideoId && after.scheduledAt === before.scheduledAt, 'and nothing changed: same video, same slot');
+  fs.renameSync(`${clip}.away`, clip);
+
+  // ============================ (H) a failed extra never fails the publish ============================
+  const rowsOf = (...a) => laneOutcomeRows(a).map((r) => r.action);
+  ok(rowsOf({ action: 'schedule-native', ok: true }, { action: 'set-thumbnail', ok: false }, { action: 'set-caption', ok: true }).join() === 'schedule-native', 'the upload decides the outcome, not the thumbnail');
+  ok(rowsOf({ action: 'post-comment', ok: false }).join() === 'post-comment', 'a run of only extras keeps its own outcome');
 
   console.log(`\n${pass} passed`);
 } finally {

@@ -28,7 +28,7 @@ fs.mkdirSync(path.join(WS, 'data', 'plans'), { recursive: true });
 fs.writeFileSync(path.join(WS, 'data', 'plans', 'active-plans.json'), JSON.stringify({ plans: [] }, null, 2));
 
 const {
-  recordAttempt, isUploadLimitFailure, isTransientFailure, isTerminalRefusal, failureRecovery,
+  recordAttempt, uploadLimitHoldExpired, isUploadLimitFailure, isTransientFailure, isTerminalRefusal, failureRecovery,
   UPLOAD_LIMIT_RETRY_MS, UPLOAD_LIMIT_WINDOW_MS, MAX_PUBLISH_ATTEMPTS,
 } = await import('../lib/publish-hold.mjs');
 const { lanesFor } = await import('../lib/scheduler.mjs');
@@ -104,6 +104,14 @@ try {
   ok(lanesFor(norm, T0 + 60_000).length === 0, 'lanesFor does not re-fire 1 minute later');
   ok(lanesFor(norm, T0 + 23 * H).length === 0, 'lanesFor does not re-fire 23 h later');
   ok(lanesFor(norm, T0 + 24 * H + 60_000).includes('youtube'), 'lanesFor fires the native youtube lane once nextAt passed (still ahead of the slot)');
+
+  // ===== (f) a hold the limit left behind expires with the limit (2026-12-28: 13 videos held 16 days) =====
+  const heldPost = { scheduledAt: new Date(T0 + 30 * 24 * H).toISOString(), publishHold: { at: new Date(T0).toISOString(), lane: 'youtube', code: 'engine_failure', message: MSG } };
+  ok(uploadLimitHoldExpired(heldPost, T0 + 23 * H) === false, 'a hold younger than one reset stays');
+  ok(uploadLimitHoldExpired(heldPost, T0 + 24 * H) === true, 'a day later the hold is stale');
+  ok(uploadLimitHoldExpired(heldPost, T0 + 31 * 24 * H) === false, 'past the slot it stays: publishing late is the owner\'s call');
+  ok(uploadLimitHoldExpired({ ...heldPost, publishHold: { ...heldPost.publishHold, message: 'HTTP 400 Bad request' } }, T0 + 48 * H) === false, 'any other hold is never released');
+  ok(uploadLimitHoldExpired({ scheduledAt: heldPost.scheduledAt }, T0 + 48 * H) === false, 'no hold, nothing to release');
 
   console.log(`[publish-hold-upload-limit] OK (${pass} assertions).`);
 } finally {

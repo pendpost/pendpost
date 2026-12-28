@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import { chooseOption } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi } from 'vitest';
@@ -130,7 +131,7 @@ describe('Composer wires globalHashtags from config (B10 Part A)', () => {
     const user = userEvent.setup();
     renderComposer();
     // Default IG is selected; switch the type to story so InteractiveFields shows.
-    await user.selectOptions(screen.getByLabelText('Format'), 'story');
+    await chooseOption(user, screen.getByLabelText('Format'), 'story');
     // Global mode is the default; the panel must show the real presets, not the
     // composer.hashtags.noGlobal fallback (which Composer.jsx hardcoded [] today).
     expect(await screen.findByText('#brand #launch')).toBeInTheDocument();

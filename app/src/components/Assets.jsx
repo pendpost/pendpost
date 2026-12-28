@@ -5,7 +5,9 @@ import { useAssets, deleteAsset, renameAsset } from '../lib/api.js';
 import { useAssetUpload } from '../lib/useAssetUpload.js';
 import { useT } from '../lib/i18n.js';
 import { fmtBytes, prettyCampaign, fmtFull, RES_ASPECT } from '../lib/format.js';
-import { Skeleton, INNER_SURFACE, CoverThumb, FilterChip, SelectAllControl } from './ui.jsx';
+import { Skeleton, INNER_SURFACE, FIELD_SURFACE, CoverThumb, FilterChip, SelectAllControl } from './ui.jsx';
+import { Select } from './ui/Select.jsx';
+import { TAP_TARGET } from './ui/recipes.js';
 import { Checkbox } from './ui/Checkbox.jsx';
 import { IconBadge } from './ui/IconBadge.jsx';
 import { HdBadge } from './ui/HdBadge.jsx';
@@ -570,21 +572,22 @@ export default function Assets({ onAttach }) {
           <FilterChip active={mediaType === 'video'} onClick={() => setMediaType('video')} icon={Film} label={t('assets.filter.video')} />
         </div>
         <span className="flex-1" />
-        {/* A4: sort control. A native <select> for KISS + free keyboard/a11y. */}
+        {/* A4: sort control. */}
         <label className="flex items-center gap-1.5 text-[11px] font-bold text-zinc-500 dark:text-zinc-400">
           <ArrowDownUp size={12} aria-hidden="true" />
           <span className="sr-only">{t('assets.sort.label')}</span>
-          <select
+          <Select
             value={sort}
             onChange={(e) => setSort(e.target.value)}
             aria-label={t('assets.sort.label')}
-            className={`rounded-lg border-0 py-1 pl-2 pr-6 text-[11px] font-bold ${INNER_SURFACE} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`}
+            wrapClassName="w-auto"
+            className={`${TAP_TARGET} rounded-lg px-2 py-1 text-[11px] font-bold ${FIELD_SURFACE} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`}
           >
             <option value="newest">{t('assets.sort.newest')}</option>
             <option value="oldest">{t('assets.sort.oldest')}</option>
             <option value="largest">{t('assets.sort.largest')}</option>
             <option value="smallest">{t('assets.sort.smallest')}</option>
-          </select>
+          </Select>
         </label>
       </div>
 

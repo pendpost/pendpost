@@ -127,6 +127,17 @@ describe('PostDetail asks before approving a late post', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('a post a platform already holds offers only approving without a move', async () => {
+    approvePostMock.mockRejectedValueOnce(Object.assign(lateErr(), { nextSlot: undefined, choices: ['now'] })).mockResolvedValueOnce({ ok: true });
+    const user = userEvent.setup();
+    wrap(<PostDetail post={latePost} onClose={() => {}} onEdit={() => {}} />);
+    await user.click(screen.getByRole('button', { name: /^approve$/i }));
+    const keep = await screen.findByRole('button', { name: /^Approve without moving/ });
+    expect(screen.queryByRole('button', { name: /^Next free slot/ })).not.toBeInTheDocument();
+    await user.click(keep);
+    await waitFor(() => expect(approvePostMock).toHaveBeenLastCalledWith('launch', 'p1', undefined, undefined, 'now'));
+  });
+
   it('"Next free slot" re-approves with late next-slot and closes', async () => {
     approvePostMock.mockRejectedValueOnce(lateErr()).mockResolvedValueOnce({ ok: true, late: { choice: 'next-slot', scheduledAt: NEXT, lateMinutes: 227 } });
     const user = userEvent.setup();
@@ -176,6 +187,19 @@ describe('askLateInToast (bulk approve and the row menu)', () => {
     expect(approve.mock.calls.map((c) => c[1])).toEqual(['next-slot', 'next-slot']);
     expect(onDone.mock.calls[0][0].results).toHaveLength(2);
     await waitFor(() => expect(screen.queryByText('2 past their slot')).not.toBeInTheDocument());
+  });
+
+  it('asks about posts a platform holds first, without a next slot, then about the rest', async () => {
+    const t = makeT('en');
+    const approve = vi.fn((p, choice) => Promise.resolve({ ok: true, late: { choice, scheduledAt: NEXT } }));
+    const user = userEvent.setup();
+    wrap(<div />);
+    act(() => askLateInToast({ late: [{ post: { id: 'a' }, nextSlot: NEXT, canMove: true }, { post: { id: 'h' }, nextSlot: null, canMove: false }], approve, onDone: vi.fn(), t }));
+    expect(await screen.findByText('Past its slot, already on the platform')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Next free slot/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Approve without moving/ }));
+    await user.click(await screen.findByRole('button', { name: /^Next free slot: / }));
+    await waitFor(() => expect(approve.mock.calls.map((c) => [c[0].id, c[1]])).toEqual([['h', 'now'], ['a', 'next-slot']]));
   });
 
   it('does nothing when no post was late', () => {

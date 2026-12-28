@@ -23,6 +23,7 @@
  *   publish   --file <path> [--title --description --tags --unlisted] immediate upload, PUBLIC (or unlisted)
  *   schedule  --plan <post-plan.json> [--only <id>] [--dry-run]     natively schedule (private + publishAt)
  *   release   --plan <post-plan.json> [--only <id>]                 make a private-overdue scheduled video public now (no re-upload)
+ *   reschedule --plan <post-plan.json> --only <id> --publish-at <iso>  move a scheduled video to a new time (same video, no re-upload)
  *   status    --plan <post-plan.json>                               per-entry live state
  *   demographics --plan <post-plan.json>                            account-scoped viewer age/gender breakdown (needs yt-analytics.readonly)
  *   delete    --id <videoId>                                        delete a video (cleanup / unschedule)
@@ -480,10 +481,10 @@ function ytCategoryFor(post, defaultCategoryId = YT_DEFAULT_CATEGORY_ID) {
   return YT_CATEGORY_IDS.includes(defaultCategoryId) ? defaultCategoryId : YT_DEFAULT_CATEGORY_ID;
 }
 
-// The status fields every write of the status part must carry. part=status REPLACES the
-// whole status part, so schedule (videos.insert) and release (videos.update) build it from
-// this one place: selfDeclaredMadeForKids always, and the altered/synthetic disclosure
-// (issue #39) only when the post says true (unset = not sent, as before).
+// The status fields a NEW video starts with (videos.insert, via buildMeta):
+// selfDeclaredMadeForKids always, and the altered/synthetic disclosure (issue #39) only when
+// the post says true (unset = not sent, as before). An update of a video YouTube already
+// holds sends that video's own settings back instead (writableStatus).
 function ytStatusBase(post) {
   const status = { selfDeclaredMadeForKids: false };
   if (post.containsSyntheticMedia === true) status.containsSyntheticMedia = true;
@@ -1652,11 +1653,9 @@ async function cmdRelease(args) {
       continue;
     }
     // private-overdue: YouTube did NOT auto-publish at publishAt. Make it public now.
-    // part=status REPLACES the status part, so selfDeclaredMadeForKids and the
-    // altered/synthetic disclosure must be re-sent (ytStatusBase, shared with buildMeta)
-    // and publishAt is omitted to clear the (passed) schedule.
+    // part=status REPLACES the status part, so the video's own settings go back with it.
     try {
-      await api('PUT', '/videos', { query: { part: 'status' }, body: { id: post.ytVideoId, status: { privacyStatus: 'public', ...ytStatusBase(post) } }, token });
+      await api('PUT', '/videos', { query: { part: 'status' }, body: { id: post.ytVideoId, status: { ...releaseStatus(post, v.status), privacyStatus: 'public' } }, token });
       appendAttempt(post, { ts: new Date().toISOString(), platform: 'youtube', action: 'release', ok: true, errorCode: null, errorMessage: null, lateMin: 0, actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
       RUN.results.push({ postId: post.id, platform: 'youtube', action: 'release', ok: true, id: post.ytVideoId, live: true, state: 'public', permalink });
@@ -1669,6 +1668,61 @@ async function cmdRelease(args) {
     }
   }
   console.log('[done] release complete.');
+}
+
+// The video's current writable status for a release. An omitted embeddable or
+// publicStatsViewable would reset to false and license to "youtube", so all are sent back,
+// plus the plan's disclosure. publishAt is left out to clear the passed schedule.
+function releaseStatus(post, current) {
+  const { publishAt, ...status } = writableStatus(current);
+  if (post.containsSyntheticMedia === true) status.containsSyntheticMedia = true;
+  return status;
+}
+
+// Move ONE natively-scheduled video to a new publishAt IN PLACE (videos.update part=status):
+// same video id, no upload, no local file needed. Writes nothing to the plan - the caller
+// (lib/writes.mjs reschedulePost) owns the slot and records it only once this succeeded.
+// part=status REPLACES the writable status fields (an omitted embeddable or
+// publicStatsViewable resets to false, license to "youtube"), so the video's current ones are
+// read first and sent back. An omitted containsSyntheticMedia or selfDeclaredMadeForKids is
+// kept by YouTube; videos.list never returns the former, so the plan's disclosure rides along.
+// Any failure THROWS (main() turns it into an ok:false envelope). Never deletes, never uploads.
+const PUBLISH_AT_TOLERANCE_MS = 60_000;
+export async function cmdReschedule(args) {
+  const { plan } = loadPlan(args.plan);
+  const post = (plan.posts || []).find((p) => p.id === args.only);
+  if (!post || !isYouTube(post) || !post.ytVideoId) throw new Error(`reschedule: no YouTube video on post ${args.only}`);
+  const wanted = Date.parse(args['publish-at']);
+  if (Number.isNaN(wanted)) throw new Error(`reschedule: --publish-at must be an ISO datetime (got "${args['publish-at']}")`);
+  // A past publishAt gets the same clamp as an overdue upload (cmdSchedule).
+  const publishAtMs = wanted <= Date.now() ? Date.now() + 2 * 60_000 : wanted;
+  const id = post.ytVideoId;
+  const token = await getAccessToken();
+  const readStatus = async () => (await api('GET', '/videos', { query: { part: 'status', id }, token })).items?.[0]?.status || null;
+
+  const current = await readStatus();
+  if (!current) throw new Error(`video ${id} is not on YouTube any more (deleted there?) - unschedule the post, then schedule it again`);
+  // publishAt is valid only on a private video. A public or unlisted one is already out:
+  // making it private again to "move" it would take a live video down.
+  if (current.privacyStatus !== 'private') throw new Error(`video ${id} is already ${current.privacyStatus} on YouTube, so it cannot be scheduled again`);
+
+  const status = { ...writableStatus(current), publishAt: new Date(publishAtMs).toISOString() };
+  if (current.selfDeclaredMadeForKids === undefined) delete status.selfDeclaredMadeForKids;
+  if (post.containsSyntheticMedia === true) status.containsSyntheticMedia = true;
+  const landed = (s) => Math.abs(Date.parse(s?.publishAt || '') - publishAtMs) <= PUBLISH_AT_TOLERANCE_MS;
+  let after;
+  try {
+    after = (await api('PUT', '/videos', { query: { part: 'status' }, body: { id, status }, token })).status;
+  } catch (err) {
+    // A refusal (err.status) changed nothing. A lost response may hide a move that worked:
+    // read the video back before calling it a failure.
+    if (err.status) throw err;
+    after = await readStatus().catch(() => null);
+    if (!landed(after)) throw err;
+  }
+  if (!landed(after)) throw new Error(`YouTube did not take the new time for video ${id} (it reports ${after?.publishAt || 'no publish time'})`);
+  RUN.results.push({ postId: post.id, platform: 'youtube', action: 'reschedule', ok: true, id, publishAt: after.publishAt });
+  console.log(`[ok] ${post.id}: video ${id} now publishes at ${after.publishAt} (same video, no upload).`);
 }
 
 // ---------- edit (spec 12, Pattern P3+P9): push a metadata edit to an already-
@@ -1974,6 +2028,7 @@ const COMMANDS = {
   schedule: cmdSchedule,
   'publish-radar': cmdPublishRadar,
   release: cmdRelease,
+  reschedule: cmdReschedule,
   edit: cmdEdit,
   status: cmdStatus,
   verify: cmdVerify,
@@ -2021,6 +2076,7 @@ async function main() {
       // spec 28 review: the profile verb's --probe flag, so mock mode can
       // distinguish a probe (read-only tier check) from an apply.
       probe: args.probe === true,
+      publishAt: typeof args['publish-at'] === 'string' ? args['publish-at'] : null,
     });
     if (JSON_MODE) process.stdout.write(`${JSON.stringify(envelope)}\n`);
     else console.error(`[mock] youtube ${commandName}: ${envelope.results.length} result(s)`);
@@ -2031,7 +2087,7 @@ async function main() {
     console.error(`Usage: node scripts/yt-social.mjs <${Object.keys(COMMANDS).join('|')}> [options]`);
     process.exit(2);
   }
-  if (['schedule', 'publish-radar', 'release', 'edit', 'status', 'set-thumbnail', 'caption', 'comment', 'insights', 'verify', 'demographics'].includes(args._[0]) && !args.plan) {
+  if (['schedule', 'publish-radar', 'release', 'reschedule', 'edit', 'status', 'set-thumbnail', 'caption', 'comment', 'insights', 'verify', 'demographics'].includes(args._[0]) && !args.plan) {
     console.error(`[err] ${args._[0]} requires --plan <post-plan.json>`);
     process.exit(2);
   }

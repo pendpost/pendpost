@@ -5,6 +5,8 @@ import { useClients, useClientsOverview, usePlansAll, createClient, updateClient
 import { useCloud, useCloudClients, setClientAlwaysOn } from '../lib/cloud.js';
 import { useT } from '../lib/i18n.js';
 import { attentionSummary } from '../lib/format.js';
+import { needsYouCount } from '../lib/needsYou.js';
+import { useFixesToApprove } from '../lib/useFixesToApprove.js';
 import { validateAccent, DEFAULT_ACCENT, clientAccent } from '../lib/theme.js';
 import { INNER_SURFACE, EYEBROW, Skeleton } from './ui.jsx';
 import { ClientAvatar } from './ClientSwitcher.jsx';
@@ -283,7 +285,7 @@ function ClientForm({ mode, initial, existingIds, onCancel, onSaved }) {
 // (text label + count + icon, never color alone). Falls back to the registry's
 // basic block signal when the richer overview roll-up is absent for an id.
 // The late-post signal is `attention` (attentionSummary over the project's own plans), the
-// SAME slot and words as the sidebar: "Wartet auf dich: n" or "Überfällig: n", a post
+// same count as that project's "Needs you" tray: "Wartet auf dich: n" or "Überfällig: n", a post
 // pendpost is retrying left out. It stays absent until that project's plans have loaded.
 function ClientHealthCell({ row, blocked, attention, t }) {
   if (!row) {
@@ -334,7 +336,9 @@ function ClientHealthCell({ row, blocked, attention, t }) {
 
 // LOCAL client / workspace administration: create, edit, archive, make-active.
 // Not tenant/account management - there is no auth, no billing.
-export default function Clients({ createIntent = false, onCreateIntentConsumed }) {
+// `setupFor` and `system` are App's own (the setup each post is judged against, the active
+// project's system rows): with them a row counts exactly the lines its "Needs you" tray draws.
+export default function Clients({ createIntent = false, onCreateIntentConsumed, setupFor = null, system = [] }) {
   const t = useT();
   const queryClient = useQueryClient();
   const { data, isLoading, isError, error } = useClients();
@@ -377,13 +381,18 @@ export default function Clients({ createIntent = false, onCreateIntentConsumed }
     [overviewData],
   );
   // Each live project's plans (the same ['plans', id] reads the all-projects view shares), so
-  // its late-post signal counts with the sidebar's one predicate over the same posts: internal
+  // its signal counts with the tray's one predicate over the same posts: internal
   // campaigns out, a retrying post out, "Wartet auf dich" before "Überfällig".
   const liveClients = useMemo(() => clients.filter((c) => c.status !== 'archived'), [clients]);
   const plansQueries = usePlansAll(liveClients, true);
-  const attentionById = Object.fromEntries(liveClients.map((c, i) => {
+  const postsById = Object.fromEntries(liveClients.map((c, i) => {
     const campaigns = plansQueries[i]?.data?.campaigns;
-    return [c.id, campaigns ? attentionSummary(campaigns.filter((k) => !k.internal).flatMap((k) => k.posts || [])) : null];
+    return [c.id, campaigns ? campaigns.filter((k) => !k.internal).flatMap((k) => k.posts || []).map((p) => ({ ...p, clientId: c.id })) : null];
+  }));
+  const fixes = useFixesToApprove(Object.values(postsById).flatMap((posts) => posts || []), true);
+  const attentionById = Object.fromEntries(Object.entries(postsById).map(([id, posts]) => {
+    const extra = needsYouCount([], id === data?.activeClientId ? system : [], fixes.filter((f) => f.clientId === id).length);
+    return [id, posts ? attentionSummary(posts, { setup: setupFor, system: extra }) : null];
   }));
 
   const makeActive = async (c) => {

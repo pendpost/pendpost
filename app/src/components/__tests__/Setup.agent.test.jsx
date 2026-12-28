@@ -1,4 +1,5 @@
 import { render, screen, within, waitFor } from '@testing-library/react';
+import { openSelect } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -268,11 +269,11 @@ describe('Setup "Your agent" card', () => {
     renderSetup();
     await openCard(user);
     const select = within(card()).getByRole('combobox', { name: 'Agent' });
-    const options = within(select).getAllByRole('option');
-    expect(options.map((o) => o.value)).toEqual(['claude-code', 'gemini-cli']);
-    expect(within(select).getByRole('option', { name: 'Claude Code' }).disabled).toBe(false);
-    const gemini = within(select).getByRole('option', { name: 'Gemini CLI (not yet verified)' });
-    expect(gemini.disabled).toBe(true);
+    const list = within(openSelect(select));
+    expect(list.getAllByRole('option').map((o) => o.dataset.value)).toEqual(['claude-code', 'gemini-cli']);
+    expect(list.getByRole('option', { name: 'Claude Code' })).not.toHaveAttribute('aria-disabled');
+    const gemini = list.getByRole('option', { name: 'Gemini CLI (not yet verified)' });
+    expect(gemini).toHaveAttribute('aria-disabled', 'true');
     expect(card().textContent).toMatch(/not yet verified against the real CLI/);
   });
 
@@ -283,7 +284,9 @@ describe('Setup "Your agent" card', () => {
     const select = within(card()).getByRole('combobox', { name: 'Agent' });
     // The chosen provider drives the mint command; with only claude-code
     // supported it stays claude-shaped even though gemini-cli is listed.
-    expect(select.value).toBe('claude-code');
+    expect(select).toHaveAttribute('data-value', 'claude-code');
+    await user.click(within(openSelect(select)).getByRole('option', { name: 'Gemini CLI (not yet verified)' }));
+    expect(select).toHaveAttribute('data-value', 'claude-code');
     expect(card().textContent).toMatch(/claude setup-token/);
   });
 

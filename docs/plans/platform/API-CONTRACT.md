@@ -103,6 +103,13 @@ Auto mode is `posting.agent.autoDiagnose` (owner-only, default true): the schedu
 each NEW failure once (fingerprint = lane + code + failure time), at most 20 auto runs per client
 per day, one at a time, killed at 3 minutes.
 
+`PATCH /api/plans/<campaign>/posts/<postId>` (`plan_update_post`) refuses with `invalid_input`, writing
+nothing, on a natively scheduled post (YouTube, Facebook, Mastodon, WordPress or Ghost already holds
+it): a `scheduledAt` that is a different instant (use `reschedule`), and `executionMode: "parked"`
+(use `unschedule`). The stored values sent back unchanged pass.
+`POST .../approve` (`approve_post`) never moves such a post either: when its slot has passed, anything
+but `late: "now"` answers `late_choice` with `nextSlot: null` and `choices: ["now"]`.
+
 `POST /api/plans/<campaign>/posts` (`plan_create_post`) and
 `PATCH /api/plans/<campaign>/posts/<postId>` (`plan_update_post`) take the post field `language`
 (2026-12-11): the language of THIS post as a BCP-47 tag (`"de"`, `"de-CH"`, `"pt-BR"`), for a brand

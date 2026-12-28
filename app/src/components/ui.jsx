@@ -510,6 +510,15 @@ export function PostPreview({ post, videoRef, onEdit }) {
       </div>
     );
   }
+  // The same calm for a video YouTube already holds until its slot: the cleanup removed the
+  // local file on purpose, and nothing is missing for the publish.
+  if (post.status === 'scheduled' && post.ids?.ytVideoId) {
+    return (
+      <div className="grid aspect-[9/16] w-full place-items-center rounded-xl bg-zinc-100 px-4 text-center ring-1 ring-zinc-900/10 dark:bg-zinc-800 dark:ring-white/10">
+        <p className="text-xs font-medium text-zinc-600 dark:text-zinc-300">{t('ui.preview.onYoutubeMediaGone')}</p>
+      </div>
+    );
+  }
   // A media-backed type with no resolvable local file genuinely cannot publish -
   // keep this as a real warning, and never render "undefined": if the file name is
   // itself absent, say so plainly instead of leaking a missing value.

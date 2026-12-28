@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import { chooseOption, openSelect } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -99,6 +100,7 @@ describe('the flair picker lives in the post detail', () => {
     renderDetail();
     const select = screen.getByRole('combobox', { name: 'Flair (Reddit)' });
     expect(select).toBeInTheDocument();
+    openSelect(select);
     expect(screen.getByRole('option', { name: 'Discussion' })).toBeInTheDocument();
     expect(flairsState.calls.at(-1)?.[0]).toBe('selfhosted');
   });
@@ -106,7 +108,7 @@ describe('the flair picker lives in the post detail', () => {
   it('stages the pick into the shared Save and PATCHes id + editable text together', async () => {
     const user = userEvent.setup();
     renderDetail();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Flair (Reddit)' }), 'bbb-222');
+    await chooseOption(user, screen.getByRole('combobox', { name: 'Flair (Reddit)' }), 'bbb-222');
     await user.click(screen.getByRole('button', { name: /save changes/i }));
     expect(updatePost).toHaveBeenCalledWith('launch', 'p-flair', 3, expect.objectContaining({
       redditFlairId: 'bbb-222',
@@ -117,7 +119,7 @@ describe('the flair picker lives in the post detail', () => {
   it('a non-editable template never sends a flair text', async () => {
     const user = userEvent.setup();
     renderDetail();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Flair (Reddit)' }), 'aaa-111');
+    await chooseOption(user, screen.getByRole('combobox', { name: 'Flair (Reddit)' }), 'aaa-111');
     await user.click(screen.getByRole('button', { name: /save changes/i }));
     expect(updatePost).toHaveBeenCalledWith('launch', 'p-flair', 3, expect.objectContaining({
       redditFlairId: 'aaa-111',
@@ -156,7 +158,7 @@ describe('the flair picker lives in the post detail', () => {
     renderDetail(redditPost({ redditFlairId: 'aaa-111', redditFlairText: 'Discussion' }));
     // The picker carries the value; no duplicate "Flair (Reddit)" dt row in Details.
     expect(screen.getAllByText('Flair (Reddit)')).toHaveLength(1);
-    expect(screen.getByRole('combobox', { name: 'Flair (Reddit)' })).toHaveValue('aaa-111');
+    expect(screen.getByRole('combobox', { name: 'Flair (Reddit)' })).toHaveAttribute('data-value', 'aaa-111');
   });
 
   it('keeps the read-only chip on a posted post (review signage, no dead control)', () => {

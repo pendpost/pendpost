@@ -1,7 +1,7 @@
 // The "Needs you" tray model (studio fix flow 2026-11-01, package C). Pure: no React, no t.
 //
 // The tray at the top of the planner, the header badge and the needs-you status filter all
-// read ONE set, so the number on the badge is the number of things the tray asks for:
+// read ONE set, so the number on the badge is the number of lines the tray draws:
 //   - every post that needs the owner, grouped by root cause (lib/postIssue.js groupIssues);
 //   - the system rows the old Readiness panel carried, from the pendpost-health blocker codes
 //     (lib/writes.mjs pendpostHealth): the scheduler is off, a lane is halted, the manifest or
@@ -14,6 +14,7 @@
 // lane that blocks a post shows through that post's group ("Telegram not connected · 2 posts").
 import { postIssue } from './postIssue.js';
 import { postDisplayState } from './format.js';
+import { retryCause } from './needsYouLine.js';
 
 // The cloud reasons a fresh probe can clear (POST /api/cloud/recheck, MCP twin cloud_recheck):
 // the same set components/CloudIssues.jsx REASON_ACTION maps to 'recheck'.
@@ -154,10 +155,41 @@ export function splitByProject(groups = [], { activeClientId = null, allClients 
   return { own, others: [...others.values()] };
 }
 
-// The one count: every post in a group plus every system row. The badge passes the active
-// project's groups only (splitByProject `own`), so it counts what the tray lists first.
-export function needsYouCount(groups = [], rows = []) {
-  return groups.reduce((n, g) => n + (g?.posts?.length || 0), 0) + rows.length;
+// Posts held before their slots on ONE cause read as one line (owner, 28.12.2026: 13 videos behind
+// the same YouTube limit filled the tray with 13 copies of one sentence). `causeOf(row)` names the
+// cause, or null for a row that keeps its own line. A row that is folded with others becomes
+// { type: 'heldGroup', key, lane, rows } at the place of its first member, nearest slot first; a
+// lone row stays as it is.
+export function foldHeldRows(rows = [], causeOf = () => null) {
+  const byCause = new Map();
+  for (const row of rows) {
+    const cause = row?.type === 'post' && row.held && row.post ? causeOf(row) : null;
+    if (!cause) continue;
+    const key = `${row.post.clientId || ''}|${row.lane || ''}|${cause}`;
+    if (!byCause.has(key)) byCause.set(key, []);
+    byCause.get(key).push(row);
+  }
+  const first = new Map();
+  const folded = new Set();
+  for (const [key, members] of byCause) {
+    if (members.length < 2) continue;
+    members.forEach((m) => folded.add(m));
+    const sorted = [...members].sort((a, b) => Date.parse(a.post.scheduledAt || 0) - Date.parse(b.post.scheduledAt || 0));
+    first.set(members[0], { key: `held:${key}`, type: 'heldGroup', lane: members[0].lane, rows: sorted });
+  }
+  return rows.flatMap((row) => (first.has(row) ? [first.get(row)] : folded.has(row) ? [] : [row]));
+}
+
+// The system rows as the tray draws them, one entry per line.
+export const systemLines = (rows = []) => foldHeldRows(rows, retryCause);
+
+// The one count (owner, 28.12.2026: the badge said 7 over two lines): the tray's LINES, also those
+// behind "n more". One per cause, one per system line, one when agent fixes wait for approval
+// (`fixes`: how many posts). How many posts wait behind a line is said in that line's words.
+// Pass the project in view's groups only (splitByProject `own`): another project keeps its own
+// line and its own number.
+export function needsYouCount(groups = [], rows = [], fixes = 0) {
+  return groups.length + systemLines(rows).length + (fixes ? 1 : 0);
 }
 
 // The rows the viewer put away with "Keep the plan" (format.js snoozeTrayLine) stay out of the

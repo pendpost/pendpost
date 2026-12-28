@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react';
+import { chooseOption, openSelect } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -127,6 +128,7 @@ describe('PostDetail "Add to playlist" action (spec 15)', () => {
     await openMenu(user);
     await user.click(screen.getByText('Add to playlist'));
     expect(screen.getByText('Playlist')).toBeInTheDocument();
+    openSelect(screen.getByLabelText('Choose a playlist …'));
     expect(screen.getByRole('option', { name: 'Series A' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Series B' })).toBeInTheDocument();
   });
@@ -138,7 +140,7 @@ describe('PostDetail "Add to playlist" action (spec 15)', () => {
     await openMenu(user);
     await user.click(screen.getByText('Add to playlist'));
 
-    await user.selectOptions(screen.getByLabelText('Choose a playlist …'), 'pl_a');
+    await chooseOption(user, screen.getByLabelText('Choose a playlist …'), 'pl_a');
     await user.click(screen.getByRole('button', { name: 'Add' }));
 
     await waitFor(() => expect(addMock).toHaveBeenCalledTimes(1));
@@ -154,7 +156,7 @@ describe('PostDetail "Add to playlist" action (spec 15)', () => {
     renderDetail(publishedYoutubePost);
     await openMenu(user);
     await user.click(screen.getByText('Add to playlist'));
-    await user.selectOptions(screen.getByLabelText('Choose a playlist …'), 'pl_a');
+    await chooseOption(user, screen.getByLabelText('Choose a playlist …'), 'pl_a');
     await user.click(screen.getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(screen.getByText('Already in Series A')).toBeInTheDocument());
   });
@@ -199,7 +201,8 @@ describe('PostDetail "Add to playlist" action (spec 15)', () => {
     expect(screen.queryByText('network blip', { ignore: '.sr-only' })).toBeNull();
     expect(screen.getByRole('button', { name: /more about this/i })).toHaveAccessibleDescription('network blip');
     const select = screen.getByLabelText('Choose a playlist …');
-    expect(select).toHaveValue('pl_new');
+    expect(select).toHaveAttribute('data-value', 'pl_new');
+    openSelect(select);
     expect(screen.getByRole('option', { name: 'Fresh Series' })).toBeInTheDocument();
 
     // retry: click Add - it ADDS to the already-created pl_new, does NOT create again.
@@ -233,7 +236,7 @@ describe('PostDetail "Add to playlist" action (spec 15)', () => {
     renderDetail(publishedYoutubePost);
     await openMenu(user);
     await user.click(screen.getByText('Add to playlist'));
-    await user.selectOptions(screen.getByLabelText('Choose a playlist …'), 'pl_a');
+    await chooseOption(user, screen.getByLabelText('Choose a playlist …'), 'pl_a');
     await user.click(screen.getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('That did not work. Please try again.'));
   });

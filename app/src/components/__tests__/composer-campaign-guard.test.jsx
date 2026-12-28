@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import { openSelect } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -55,9 +56,9 @@ describe('Composer campaign guard (US-CFG-12)', () => {
   it('offers a disabled placeholder option in the campaign select', () => {
     renderCreate([]);
     const select = screen.getByLabelText('Campaign');
-    const placeholder = select.querySelector('option[value=""]');
+    const placeholder = openSelect(select).querySelector('[role="option"][data-value=""]');
     expect(placeholder).toBeTruthy();
-    expect(placeholder).toBeDisabled();
+    expect(placeholder).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('moves focus to the campaign select when the no-campaign guard fires', async () => {

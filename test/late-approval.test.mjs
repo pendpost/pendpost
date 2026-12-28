@@ -232,6 +232,37 @@ try {
   const m2 = await mcpCall(handleMcp, 'approve_post', { campaign: 'c1', postId: 'mcppost', actor: 'owner', late: 'now' });
   ok(!m2.isError && m2.payload?.ok === true && m2.payload.late?.choice === 'now', 'MCP approve_post with late:"now" approves');
 
+  // (6) a platform already holds the post as scheduled: approving never moves it.
+  const { mutatePlan } = await import('../lib/planWrite.mjs');
+  const c1Abs = path.resolve(activeRoot(), loadManifest().plans.find((p) => p.id === 'c1').path);
+  const hold = (id, ids) => mutatePlan(c1Abs, (plan) => { const p = plan.posts.find((x) => x.id === id); Object.assign(p, { status: 'scheduled' }, ids); return p; });
+  for (const [i, id] of ['heldapi', 'heldset', 'heldnow'].entries()) await mk(id, iso(cadence - (540 + i * 60) * 1000));
+  await hold('heldapi', { ytVideoId: 'v1' });
+  await hold('heldset', { fbPostId: 'f1' });
+  await hold('heldnow', { ytVideoId: 'v1' });
+  const viaApi = async (id, late) => { const r = mockRes(); await handleApi(mockReq({ actor: 'owner', ...(late ? { late } : {}) }), r, new URL(`http://127.0.0.1/api/plans/c1/posts/${id}/approve`)); return JSON.parse(r.body); };
+  const viaMcp = async (id, late) => (await mcpCall(handleMcp, 'approve_post', { campaign: 'c1', postId: id, actor: 'owner', ...(late ? { late } : {}) })).payload;
+  for (const late of [undefined, 'next-slot']) {
+    const out = {};
+    for (const [face, id, call] of [['/api', 'heldapi', viaApi], ['MCP', 'heldapi', viaMcp]]) {
+      const was = JSON.stringify(raw(id));
+      const r = await call(id, late);
+      ok(r.code === 'late_choice' && r.nextSlot === null && r.choices?.join() === 'now', `${face} late:${late}: a held post is refused with only "now" on offer (${JSON.stringify(r).slice(0, 120)})`);
+      ok(/youtube/.test(r.message) && /verify_post/.test(r.message) && /reschedule/.test(r.message), `${face} late:${late}: the message names the platform, verify_post and reschedule`);
+      ok(JSON.stringify(raw(id)) === was, `${face} late:${late}: nothing was written`);
+      out[face] = JSON.stringify(Object.entries({ ...r, lateMinutes: 0, message: r.message.replace(/due \d+ min/, '') }).sort());
+    }
+    ok(out['/api'] === out.MCP, `late:${late}: both faces answer the same`);
+  }
+  ok(setConfig({ ifRev: getConfig().rev, actor: 'owner', set: { posting: { lateApproval: 'next-slot' } } }).ok === true, 'the owner sets lateApproval next-slot');
+  const heldAt = raw('heldset').scheduledAt;
+  const s1 = await wr.approvePost({ campaign: 'c1', postId: 'heldset', actor: 'owner' });
+  const s2 = await wr.approvePost({ campaign: 'c1', postId: 'heldset', actor: 'policy:auto-approve' });
+  ok(s1.code === 'late_choice' && s2.code === 'late_choice' && raw('heldset').scheduledAt === heldAt && raw('heldset').approval !== 'approved', 'the next-slot setting and the policy actor do not move it either');
+  const n = await wr.approvePost({ campaign: 'c1', postId: 'heldnow', actor: 'owner', late: 'now' });
+  ok(n.ok === true && raw('heldnow').scheduledAt === n.late.scheduledAt && raw('heldnow').ytVideoId === 'v1' && raw('heldnow').status === 'scheduled', 'late:"now" approves it and leaves the slot and the platform object alone');
+  ok((loadState().activity || []).some((e) => e.postId === 'heldnow' && /not moved, natively scheduled on youtube/.test(e.errorMessage || '')), 'the activity row does not claim it was sent');
+
   console.log(`\n[late-approval] ${pass} passed, ${failures} failed`);
   if (failures) process.exit(1);
 } finally {

@@ -41,7 +41,7 @@ import UnconnectedProjectsLine, { unconnectedGroups } from './UnconnectedProject
 import { problemCodeText } from '../lib/blockerText.js';
 import { contentSignature, refusalKey, readRefusal, rememberRefusal } from '../lib/refusalMemo.js';
 import { showApproveNotice } from '../lib/approveNotice.js';
-import { isLateChoice } from '../lib/lateChoice.js';
+import { isLateChoice, lateAskOf } from '../lib/lateChoice.js';
 import LateApproveChoice, { askLateInToast } from './LateApproveChoice.jsx';
 
 // A failed action's lasting alert: ui/ActionError (the plain sentence, the raw line behind the
@@ -195,7 +195,7 @@ function ApprovalCard({ post, posts = [], onOpen, onEdit = null, selected, onTog
         : post.clientId ? approvePost(post.campaign, post.id, undefined, post.clientId) : approvePost(post.campaign, post.id));
     } catch (err) {
       if (!late && isLateChoice(err)) {
-        setLateAsk({ nextSlot: err.nextSlot || null });
+        setLateAsk(lateAskOf(err));
         throw { canceled: true };
       }
       throw err;
@@ -515,6 +515,7 @@ function ApprovalCard({ post, posts = [], onOpen, onEdit = null, selected, onTog
   const lateChoice = lateAsk ? (
     <LateApproveChoice
       nextSlot={lateAsk.nextSlot}
+      canMove={lateAsk.canMove}
       onCancel={() => setLateAsk(null)}
       onChoose={async (choice) => {
         try {
@@ -1372,7 +1373,7 @@ export default function Freigaben({ campaigns, onOpen, onEdit, clientName = '', 
             results.push(await (p.clientId ? approvePost(p.campaign, p.id, undefined, p.clientId) : approvePost(p.campaign, p.id)));
             approved.push(p);
           } catch (err) {
-            if (isLateChoice(err)) { late.push({ post: p, nextSlot: err.nextSlot || null }); return SKIP; }
+            if (isLateChoice(err)) { late.push({ post: p, ...lateAskOf(err) }); return SKIP; }
             throw err;
           }
         }, t('approvals.bulk.labelApproved'), split.send, { onSettled: (r) => { settled = r; } });

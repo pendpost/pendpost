@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react';
+import { openSelect } from '../../test-utils/select.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { axeClean } from '../../test-utils/axe.js';
@@ -72,7 +73,7 @@ describe('Composer — Pinterest honest format set (spec 17)', () => {
   // operator actually picks from.
   it('offers video, carousel and image on pinterest - never reel/story/text/youtube-*', () => {
     renderComposer(pinterestPost());
-    const select = screen.getByLabelText('Format');
+    const select = openSelect(screen.getByLabelText('Format'));
     expect(within(select).getByRole('option', { name: 'Video (2:3)' })).toBeInTheDocument();
     expect(within(select).getByRole('option', { name: 'Carousel (2:3)' })).toBeInTheDocument();
     expect(within(select).getByRole('option', { name: 'Image (2:3)' })).toBeInTheDocument();
@@ -85,7 +86,7 @@ describe('Composer — Pinterest board-section picker (spec 17)', () => {
   it('shows a loading option while the sections read is in flight', () => {
     usePinterestBoardSections.mockReturnValue({ data: undefined, isLoading: true });
     renderComposer(pinterestPost());
-    expect(screen.getByRole('option', { name: 'Loading sections…' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Board section (Pinterest)')).toHaveTextContent('Loading sections…');
   });
 
   it('shows the empty affordance when the board has no sections', () => {
@@ -105,7 +106,7 @@ describe('Composer — Pinterest board-section picker (spec 17)', () => {
   it('renders the board sections as options when the read is populated', () => {
     usePinterestBoardSections.mockReturnValue({ data: { ok: true, items: [{ id: 's1', name: 'Recipes' }, { id: 's2', name: 'DIY' }] }, isLoading: false });
     renderComposer(pinterestPost());
-    const select = screen.getByLabelText('Board section (Pinterest)');
+    const select = openSelect(screen.getByLabelText('Board section (Pinterest)'));
     expect(within(select).getByRole('option', { name: 'Recipes' })).toBeInTheDocument();
     expect(within(select).getByRole('option', { name: 'DIY' })).toBeInTheDocument();
     expect(within(select).getByRole('option', { name: 'Board root (no section)' })).toBeInTheDocument();

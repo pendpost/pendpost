@@ -35,7 +35,7 @@ import { useT, tCount } from '../lib/i18n.js';
 import { humanizeAction, humanizeFailure, plainError, failureKey } from '../lib/failureCopy.js';
 import ActionError from './ui/ActionError.jsx';
 import { showApproveNotice } from '../lib/approveNotice.js';
-import { isLateChoice } from '../lib/lateChoice.js';
+import { isLateChoice, lateAskOf } from '../lib/lateChoice.js';
 import LateApproveChoice from './LateApproveChoice.jsx';
 import { AtRiskLine } from './AtRiskMark.jsx';
 import { canPublishNowPost, isHeldRetry } from '../lib/postActions.js';
@@ -47,9 +47,10 @@ import { CopyPromptButton, FailureDetails, RetryLine } from './FailureTools.jsx'
 import AgentDiagnosis from './AgentDiagnosis.jsx';
 import { useAgentDiagnoses, diagnosisFor, diagnosisState } from '../lib/agentDiagnose.js';
 import { agentAction, retryAtOf, lineReason, reasonSaysMore } from '../lib/needsYouLine.js';
-import { retryPost } from '../lib/retryPost.js';
+import { retryPost, retryToast } from '../lib/retryPost.js';
 
 import { Button } from './ui/Button.jsx';
+import { Select } from './ui/Select.jsx';
 import { agentPrompt, failureAttempts, failedAttemptCount, failureClass, genericFailure, latestRetry, validatorFindings } from '../lib/failurePrompt.js';
 import { describeActionError, actionErrorPrompt } from '../lib/actionError.js';
 
@@ -221,7 +222,7 @@ function gbpSummary(gbp, t) {
 }
 
 // Spec 01: a known preset (all/free/paid) reuses the SAME labels the Composer's
-// <select> shows, so authoring and review never say two different things for one
+// Select shows, so authoring and review never say two different things for one
 // value; an advanced raw NQL filter (e.g. "label:vip") is shown verbatim.
 function emailSegmentSummary(segment, t) {
   return ['all', 'free', 'paid'].includes(segment) ? t(`composer.field.emailSegment.${segment}`) : segment;
@@ -388,7 +389,8 @@ function PostExtras({ post, extras, t }) {
 // that is permanently published on the platform (fbReelId / igMediaId /
 // liPostId). A natively-scheduled future object (FB scheduled post fbPostId,
 // YouTube private+publishAt video ytVideoId) is `warn` (amber): it lives on the
-// platform but is not yet live, and any reschedule/cancel DELETES the video.
+// platform but is not yet live. A cancel DELETES it, and so does a reschedule except
+// on YouTube, where a new time moves the same video.
 function platformState(post, platform, t) {
   const { ids } = post;
   const nativeWarn = t('postDetail.platform.nativeWarn');
@@ -399,7 +401,7 @@ function platformState(post, platform, t) {
   if (platform === 'instagram' && ids.igMediaId) return { text: t('postDetail.platform.published', { id: ids.igMediaId }), tier: 'done' };
   if (platform === 'linkedin' && ids.liPostId) return { text: t('postDetail.platform.published', { id: ids.liPostId }), tier: 'done' };
   if (platform === 'x' && ids.xPostId) return { text: t('postDetail.platform.published', { id: ids.xPostId }), tier: 'done' };
-  if (platform === 'youtube' && ids.ytVideoId) return { text: t('postDetail.platform.scheduledNatively', { id: ids.ytVideoId }), tier: 'warn', warn: nativeWarn };
+  if (platform === 'youtube' && ids.ytVideoId) return { text: t('postDetail.platform.scheduledNatively', { id: ids.ytVideoId }), tier: 'warn', warn: t('postDetail.platform.nativeWarnYoutube') };
   if (platform === 'telegram' && ids.tgMessageId) return { text: t('postDetail.platform.published', { id: ids.tgMessageId }), tier: 'done' };
   if (platform === 'discord' && ids.dcMessageId) return { text: t('postDetail.platform.published', { id: ids.dcMessageId }), tier: 'done' };
   if (platform === 'reddit' && ids.redditPostId) return { text: t('postDetail.platform.published', { id: ids.redditPostId }), tier: 'done' };
@@ -531,6 +533,11 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   // names the reset time (24 hours after the refusal, lib/publish-hold.mjs UPLOAD_LIMIT_RETRY_MS).
   const heldUploadLimit = Boolean(failure && post.publishHold) && failureKey({ message: failure.message, code: failure.code }) === 'failure.uploadLimit';
   const heldResetAt = heldUploadLimit && failure.at ? new Date(Date.parse(failure.at) + 86_400_000).toISOString() : null;
+  // A slot still ahead: a retry uploads now and the platform publishes at the slot. The engine
+  // also releases such an upload-limit hold itself once the limit resets (uploadLimitHoldExpired).
+  const slotMs = Date.parse(post.scheduledAt || '');
+  const heldSlotAhead = Boolean(post.publishHold) && slotMs > Date.now();
+  const heldReleases = heldSlotAhead && heldResetAt !== null && slotMs > Date.parse(heldResetAt);
   // dim-3 M5: the after-publish home shows THIS post's stored metric chips beside
   // its verify chips (the ['insights'] query is already held by the Insights panel,
   // react-query dedupes by key - no extra fetch). A per-platform map of the stored
@@ -905,7 +912,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
       res = await (late ? approvePost(post.campaign, post.id, undefined, undefined, late) : approvePost(post.campaign, post.id));
     } catch (err) {
       if (!late && isLateChoice(err)) {
-        setLateAsk({ nextSlot: err.nextSlot || null });
+        setLateAsk(lateAskOf(err));
         throw { canceled: true };
       }
       throw err;
@@ -1033,9 +1040,9 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
     setError(null);
     const ok = await confirm({
       title: t(retryHeld ? 'postDetail.tryAgain.title' : 'postDetail.publishNow.title'),
-      body: withClientLine(t(retryHeld ? 'postDetail.tryAgain.body' : 'postDetail.publishNow.body', { id: post.id })),
+      body: withClientLine(t(retryHeld ? (heldSlotAhead ? 'postDetail.tryAgain.bodyAhead' : 'postDetail.tryAgain.body') : 'postDetail.publishNow.body', { id: post.id })),
       confirmLabel: t(retryHeld ? 'postDetail.tryAgain.confirmLabel' : 'postDetail.publishNow.confirmLabel'),
-      danger: true,
+      danger: !(retryHeld && heldSlotAhead),
     });
     if (!ok) throw { canceled: true };
     if (retryHeld) {
@@ -1058,12 +1065,18 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
       }
     }
     const res = await runPublishDue({ campaign: post.campaign, postId: post.id });
-    const { rows: mine, fired, held, halted, cloudWait, failure } = publishRunOutcome(res, post.id);
+    const { rows: mine, fired, held, halted, cloudWait, paced, failure } = publishRunOutcome(res, post.id);
     if (!fired && cloudWait && !failure) {
       // The fail-closed cloud hold: the cloud already has this post and cannot answer the
       // publish claim, so pendpost will not publish it from here until it answers.
       refresh();
       say(t('postDetail.publishNow.cloudClaimWait'));
+      throw { canceled: true };
+    }
+    if (!fired && paced && !failure) {
+      // Today's YouTube uploads are used: say when this one goes, never "failed".
+      refresh();
+      showToast(retryToast({ kind: 'paced', lane: 'youtube', slot: post.scheduledAt, retryAt: paced.retryAt }, t));
       throw { canceled: true };
     }
     if (!fired && held) {
@@ -1659,9 +1672,9 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   const trayBody = trayLine && failureLaneName && trayLine.startsWith(`${failureLaneName}: `) ? trayLine.slice(failureLaneName.length + 2) : trayLine;
   const trayReason = trayBody ? `${trayBody.charAt(0).toUpperCase()}${trayBody.slice(1)}${/[.!?]$/.test(trayBody) ? '' : '.'}` : null;
   const failureWhy = heldUploadLimit
-    ? t('postDetail.failure.uploadLimitHeld', { lane: failureLaneName, time: heldResetAt ? fmtTime(heldResetAt) : '' })
+    ? t(heldReleases ? 'postDetail.failure.uploadLimitHeldAuto' : 'postDetail.failure.uploadLimitHeld', { lane: failureLaneName, time: heldResetAt ? fmtTime(heldResetAt) : '' })
     : trayReason || (rawWhy ? failureCopy.raw : failureCopy?.known ? failureCopy.text : null);
-  // The held upload-limit sentence already says pendpost stopped trying: no second line for it.
+  // The held upload-limit sentence already says what happens next: no second line for it.
   const failureLine = heldUploadLimit ? null : {
     retrying: 'postDetail.failure.retrying',
     retry: 'postDetail.failure.heldRetry',
@@ -1691,9 +1704,12 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   };
   // The ride-out's "Try now": the same-time reschedule clears the schedule (lib/retryPost.js).
   const onRetryWait = async () => {
-    await retryPost(post, { confirm, t });
+    const res = await retryPost(post, { confirm, t });
     refresh();
     queryClient.invalidateQueries({ queryKey: ['pendpost-health'] });
+    showToast(retryToast(res, t));
+    // The button's own "Published" is for a post that went out; every other outcome is the toast's.
+    if (res.kind !== 'published') throw { canceled: true };
   };
   // The agent's ONE proposed action as a button (lib/needsYouLine.js agentAction maps the type and
   // the label). Discard and none open nothing here: the owner is already in the post.
@@ -1966,11 +1982,11 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                   across platforms; full list when none) - a text lane never lists
                   Reel/Story. The current value stays listed even if now invalid, so
                   a platform change never silently rewrites the format. */}
-              <select id="detail-type" value={typeDraft} onChange={(e) => setTypeDraft(e.target.value)} className={`${FIELD} w-full h-10`}>
+              <Select id="detail-type" value={typeDraft} onChange={(e) => setTypeDraft(e.target.value)} className={`${FIELD} w-full h-10`}>
                 {TYPES.filter((ty) => ty === typeDraft || (platformsDraft.length ? platformsDraft.some((p) => formatsForPlatform(p).includes(ty)) : true)).map((ty) => (
                   <option key={ty} value={ty}>{typeOptionLabel(t, platformsDraft, ty)}</option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="space-y-1.5">
               <label className={EYEBROW}>{t('composer.field.schedule')}</label>
@@ -2033,13 +2049,13 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
         <div className="space-y-1.5">
           <span className={EYEBROW}>{t('composer.field.redditFlair')}</span>
           {redditFlairsLoading ? (
-            <select aria-label={t('composer.field.redditFlair')} disabled className={`${FIELD} w-full`}>
+            <Select aria-label={t('composer.field.redditFlair')} disabled className={`${FIELD} w-full`}>
               <option>{t('composer.reddit.flairLoading')}</option>
-            </select>
+            </Select>
           ) : redditFlairsUnavailable ? (
             <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.reddit.flairUnavailable', { sub: flairSubreddit })}</p>
           ) : redditFlairs.length ? (
-            <select
+            <Select
               ref={flairSelectRef}
               aria-label={t('composer.field.redditFlair')}
               value={flairDraft.id}
@@ -2054,7 +2070,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
               {redditFlairs.map((f) => (
                 <option key={f.id} value={f.id}>{f.text || f.id}</option>
               ))}
-            </select>
+            </Select>
           ) : (
             <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.reddit.flairEmpty', { sub: flairSubreddit })}</p>
           )}
@@ -2657,6 +2673,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
           {primary === 'approve' && lateAsk ? (
             <LateApproveChoice
               nextSlot={lateAsk.nextSlot}
+              canMove={lateAsk.canMove}
               onCancel={() => setLateAsk(null)}
               onChoose={async (choice) => { try { await guard(onApprove, 'approve')(choice); } catch { /* the alert is set by guard */ } }}
             />

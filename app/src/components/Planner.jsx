@@ -30,7 +30,7 @@ import { bulkPlan, moveTarget, nameList, shortName, deleteToastText, doneToastTe
 import { approvePost, deletePost, restorePost, reschedulePost, unschedulePost, updatePost, agentFixPost, getAgentFixes } from '../lib/api.js';
 import { fixFor } from '../lib/agentFix.js';
 import { approveNoticeText, showApproveNotice } from '../lib/approveNotice.js';
-import { isLateChoice } from '../lib/lateChoice.js';
+import { isLateChoice, lateAskOf } from '../lib/lateChoice.js';
 import { askLateInToast } from './LateApproveChoice.jsx';
 
 // Single source for the "no time set" placeholder, defined once so the three List
@@ -1063,7 +1063,7 @@ function ListBulkBar({ sel, setupFor, barRef }) {
       try {
         results.push(await approvePost(p.campaign, p.id, undefined, p.clientId));
       } catch (err) {
-        if (isLateChoice(err)) { late.push({ post: p, nextSlot: err.nextSlot || null }); return SKIP; }
+        if (isLateChoice(err)) { late.push({ post: p, ...lateAskOf(err) }); return SKIP; }
         throw err;
       }
       return undefined;

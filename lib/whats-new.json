@@ -2,6 +2,44 @@
   "$comment": "What's new, shown once in the Studio after an update. One entry per released version, newest first. Each entry holds 2 to 4 items: kind (new, improved or fixed), icon (a lucide name from ICONS in lib/whats-new.mjs), a title of 2 to 5 words (max 32 characters, no period) and a body of ONE plain sentence (max 90 characters), both in en and de-CH (real umlauts, never the sharp s, du-form), run through the humanizer, no em dashes. Optional go: a spot key the Studio maps to the page where the feature lives. Write the entry before `node ops/release.mjs bump`; test/whats-new.test.mjs fails when the running VERSION has none. The full notes link is https://pendpost.com/changelog#v<version>.",
   "releases": [
     {
+      "version": "2.17.0",
+      "date": "2026-12-28",
+      "items": [
+        {
+          "kind": "improved", "icon": "youtube",
+          "title": { "en": "Move YouTube videos in place", "de-CH": "YouTube-Videos verschieben" },
+          "body": {
+            "en": "A new time moves the scheduled video on YouTube, without uploading it again.",
+            "de-CH": "Ein neuer Termin verschiebt das Video auf YouTube, ohne es neu hochzuladen."
+          }
+        },
+        {
+          "kind": "fixed", "icon": "refresh-cw",
+          "title": { "en": "Upload holds end by themselves", "de-CH": "Upload-Stopps enden von selbst" },
+          "body": {
+            "en": "Videos held by YouTube's daily upload limit go back on plan after 24 hours.",
+            "de-CH": "Vom Tageslimit gestoppte YouTube-Videos sind nach 24 Stunden wieder eingeplant."
+          }
+        },
+        {
+          "kind": "fixed", "icon": "calendar",
+          "title": { "en": "One time everywhere", "de-CH": "Überall derselbe Termin" },
+          "body": {
+            "en": "Change a scheduled post's time in the editor and the platform changes it too.",
+            "de-CH": "Änderst du den Termin im Editor, ändert er sich auch auf der Plattform."
+          }
+        },
+        {
+          "kind": "improved", "icon": "list-checks", "go": "fix-tray",
+          "title": { "en": "A clearer Needs you list", "de-CH": "Braucht dich zählt richtig" },
+          "body": {
+            "en": "The number matches the lines you see, and a click on a line opens its post.",
+            "de-CH": "Die Zahl entspricht den Zeilen, und ein Klick auf eine Zeile öffnet den Post."
+          }
+        }
+      ]
+    },
+    {
       "version": "2.16.1",
       "date": "2026-12-13",
       "items": [

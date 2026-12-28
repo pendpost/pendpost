@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react';
+import { openSelect } from '../../test-utils/select.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi } from 'vitest';
 import { axeClean } from '../../test-utils/axe.js';
@@ -62,7 +63,7 @@ function renderComposer(post, accounts = ACCOUNTS) {
 describe('Composer — Nostr long-form format (spec 18)', () => {
   it('offers the Nostr article format when nostr is targeted', () => {
     renderComposer(nostrPost());
-    const select = screen.getByLabelText('Format');
+    const select = openSelect(screen.getByLabelText('Format'));
     expect(within(select).getByRole('option', { name: 'Nostr article' })).toBeInTheDocument();
   });
 
@@ -71,7 +72,7 @@ describe('Composer — Nostr long-form format (spec 18)', () => {
       type: 'reel', platforms: ['instagram'], body: '',
       media: { file: 'r.mp4', exists: true, url: null, cover: null, path: '/tmp/assets/r.mp4', items: [] },
     }));
-    const select = screen.getByLabelText('Format');
+    const select = openSelect(screen.getByLabelText('Format'));
     expect(within(select).queryByRole('option', { name: 'Nostr article' })).not.toBeInTheDocument();
   });
 });

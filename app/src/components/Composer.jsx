@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, Loader2, ArrowLeft, Clapperboard, ChevronDown, X, Search, Eye, Plus, Trash2, BarChart3, HelpCircle, Link2, AtSign, MapPin, Hash, Music, CornerUpLeft, Check, Upload, Wrench } from 'lucide-react';
-import { useAssets, useConfig, usePlatformValidate, useValidateMedia, useActiveClient, useRedditFlairs, usePinterestBoardSections, createPost, updatePost, lintText } from '../lib/api.js';
+import { useAssets, useConfig, usePlatformValidate, useValidateMedia, useActiveClient, useRedditFlairs, usePinterestBoardSections, createPost, updatePost, reschedulePost, lintText } from '../lib/api.js';
 import { useAssetUpload } from '../lib/useAssetUpload.js';
 import { useT, useLocale } from '../lib/i18n.js';
 import { splitTweetThread } from '../lib/thread.js';
 import { xWeightedLength } from '../lib/x-text.js';
 import { mastodonStatusLength } from '../lib/mastodon-text.js';
-import { PLATFORMS, TYPES, prettyCampaign, suggestPostId, visiblePlatforms, fieldRelevance, collapsedOverrideKey, formatsForPlatform, typeOptionLabel, platformsForField, POLL_DURATIONS, POLL_DEFAULT_DURATION, pollDurationKey, postNeedsMedia, storyLanes, storyPosted } from '../lib/format.js';
+import { PLATFORMS, TYPES, prettyCampaign, suggestPostId, visiblePlatforms, fieldRelevance, collapsedOverrideKey, formatsForPlatform, typeOptionLabel, platformsForField, POLL_DURATIONS, POLL_DEFAULT_DURATION, pollDurationKey, postNeedsMedia, storyLanes, storyPosted, isNativelyScheduled } from '../lib/format.js';
 import { RING_SAFE_SCROLL } from './ui/recipes.js';
+import { Select } from './ui/Select.jsx';
 import { PLATFORM_META, INNER_SURFACE, FIELD_SURFACE, FIELD, FIELD_MULTILINE, PostPreview, PlatformBlockers, CoverThumb, EYEBROW, DISABLED_PRIMARY, showsLinkedinCard, Skeleton } from './ui.jsx';
 import ClientBand from './ClientBand.jsx';
 import { DateTimePicker } from './ui/DateTimePicker.jsx';
@@ -587,10 +588,10 @@ export function TelegramCtaFields({ cta, onChange }) {
         </label>
         <div className="flex items-center gap-1.5">
           <label className={EYEBROW} htmlFor="composer-tgcta-format">{t('composer.tgcta.format')}</label>
-          <select id="composer-tgcta-format" value={cta.format} onChange={(e) => set({ format: e.target.value })} className={`${FIELD} w-full`}>
+          <Select id="composer-tgcta-format" value={cta.format} onChange={(e) => set({ format: e.target.value })} className={`${FIELD} w-full`}>
             <option value="plain">{t('composer.tgcta.format.plain')}</option>
             <option value="html">{t('composer.tgcta.format.html')}</option>
-          </select>
+          </Select>
         </div>
       </div>
     </section>
@@ -812,19 +813,19 @@ function GbpFields({ gbp, onChange }) {
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1.5">
           <label className={EYEBROW} htmlFor="composer-gbp-topic">{t('composer.gbp.topic')}</label>
-          <select id="composer-gbp-topic" value={gbp.topic} onChange={(e) => set({ topic: e.target.value })} className={`${FIELD} w-full`}>
+          <Select id="composer-gbp-topic" value={gbp.topic} onChange={(e) => set({ topic: e.target.value })} className={`${FIELD} w-full`}>
             {GBP_TOPICS.map((k) => (
               <option key={k} value={k}>{t(`composer.gbp.topic.${k}`)}</option>
             ))}
-          </select>
+          </Select>
         </div>
         <div className="space-y-1.5">
           <label className={EYEBROW} htmlFor="composer-gbp-cta">{t('composer.gbp.ctaType')}</label>
-          <select id="composer-gbp-cta" value={gbp.ctaType} onChange={(e) => set({ ctaType: e.target.value })} className={`${FIELD} w-full`}>
+          <Select id="composer-gbp-cta" value={gbp.ctaType} onChange={(e) => set({ ctaType: e.target.value })} className={`${FIELD} w-full`}>
             {Object.entries(GBP_CTA_KEYS).map(([value, key]) => (
               <option key={key} value={value}>{t(`composer.gbp.cta.${key}`)}</option>
             ))}
-          </select>
+          </Select>
         </div>
       </div>
       {showCtaUrl ? (
@@ -995,7 +996,7 @@ export function PollFields({ poll, onChange, max }) {
       <div className="flex flex-wrap items-center gap-4">
         <div className="flex items-center gap-1.5">
           <label className={EYEBROW} htmlFor="composer-poll-duration">{t('composer.poll.duration')}</label>
-          <select id="composer-poll-duration" value={poll.durationMinutes} onChange={(e) => onChange({ ...poll, durationMinutes: Number(e.target.value) })} className={`${FIELD} w-full`}>
+          <Select id="composer-poll-duration" value={poll.durationMinutes} onChange={(e) => onChange({ ...poll, durationMinutes: Number(e.target.value) })} className={`${FIELD} w-full`}>
             {/* A non-preset (e.g. MCP-authored) durationMinutes isn't among the presets;
                 synthesize an option so the select shows + preserves it instead of
                 silently rendering the first preset (mirrors PostDetail's "<n> min"
@@ -1006,7 +1007,7 @@ export function PollFields({ poll, onChange, max }) {
             {POLL_DURATIONS.map((d) => (
               <option key={d.key} value={d.minutes}>{t(`composer.poll.duration.${d.key}`)}</option>
             ))}
-          </select>
+          </Select>
         </div>
         <label className="flex items-center gap-2 text-xs font-bold">
           <input
@@ -1398,6 +1399,9 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
   // { text, raw }: the plain sentence is the alert, a server line rides the "?" (raw).
   const [error, setError] = useState(null);
   const say = (text) => setError({ text, raw: null });
+  // The rev this edit saves against. It only moves when a save landed but the time change after
+  // it did not, so the composer stays open and the next Save is not refused as stale.
+  const savedRevRef = useRef(post?.rev);
   const [showPreview, setShowPreview] = useState(false);
   const xReplyToRef = useRef(null);
   // Focus targets for the no-platforms / no-campaign save() guards, so a keyboard user
@@ -1908,6 +1912,25 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
       : (selectedAsset ? { url: selectedAsset.url, cover: selectedAsset.cover || null, file: selectedAsset.file } : null),
   };
 
+  // Moves the time on the platform that holds the post. False when the owner declines the
+  // confirm (the platform object would be deleted and created again).
+  const moveNativeSchedule = async () => {
+    try {
+      await reschedulePost(post.campaign, post.id, scheduledIso, false);
+    } catch (err) {
+      if (err?.code !== 'needs_confirm') throw err;
+      const ok = await confirm({
+        title: t('postDetail.confirm.title'),
+        body: t(err?.error === 'publish_unconfirmed' ? 'reschedule.confirm.unconfirmedBody' : 'reschedule.confirm.body'),
+        confirmLabel: t('postDetail.confirm.continue'),
+        danger: true,
+      });
+      if (!ok) return false;
+      await reschedulePost(post.campaign, post.id, scheduledIso, true);
+    }
+    return true;
+  };
+
   const save = async () => {
     setError(null);
     if (!isEdit && !/^[a-zA-Z0-9_-]+$/.test(id)) {
@@ -1939,9 +1962,17 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
     }
     // A Termin (date+time) is mandatory - a time-less post never publishes, so it
     // may not be saved without one (mirrors the server createPost gate). Covers
-    // create AND edit; both branches send scheduledAt: scheduledIso below.
+    // create AND edit.
     if (!scheduledIso) {
       say(t('composer.error.noSchedule'));
+      scheduleFieldRef.current?.querySelector('button')?.focus();
+      return;
+    }
+    // A platform already holds this post at the old time: the save refuses a new one
+    // (lib/writes.mjs updatePost), so the time goes through reschedule, as in the post detail.
+    const movesNative = isEdit && isNativelyScheduled(post) && Date.parse(scheduledIso) !== Date.parse(post.scheduledAt || '');
+    if (movesNative && Date.parse(scheduledIso) <= Date.now()) {
+      say(t('postDetail.reschedule.pastDate'));
       scheduleFieldRef.current?.querySelector('button')?.focus();
       return;
     }
@@ -1953,10 +1984,10 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
       // App shell can show ONE quiet dismissable line naming what was auto-fixed.
       let saveRes;
       if (isEdit) {
-        saveRes = await updatePost(post.campaign, post.id, post.rev, {
+        saveRes = await updatePost(post.campaign, post.id, savedRevRef.current, {
           type,
           platforms,
-          scheduledAt: scheduledIso,
+          ...(movesNative ? {} : { scheduledAt: scheduledIso }),
           caption,
           firstComment: firstComment || null,
           title: title || null,
@@ -2015,6 +2046,15 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
           altText: altText || null,
           alsoStory: alsoStoryOn ? true : null,
         });
+        // After the content, so a platform that needs a new upload gets the new version.
+        if (movesNative) {
+          savedRevRef.current = saveRes?.rev ?? savedRevRef.current;
+          queryClient.invalidateQueries({ queryKey: ['plans'] });
+          if (!(await moveNativeSchedule())) {
+            say(t('composer.error.timeNotMoved'));
+            return;
+          }
+        }
       } else {
         saveRes = await createPost(campaign, {
           id,
@@ -2231,14 +2271,14 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
             {showCampaign ? (
               <div className="space-y-1.5">
                 <label className={EYEBROW} htmlFor="composer-campaign">{t('composer.field.campaign')}</label>
-                <select id="composer-campaign" ref={campaignSelectRef} value={campaign} onChange={(e) => setCampaign(e.target.value)} className={`${FIELD} w-full h-10`}>
+                <Select id="composer-campaign" ref={campaignSelectRef} value={campaign} onChange={(e) => setCampaign(e.target.value)} className={`${FIELD} w-full h-10`}>
                   <option value="" disabled>{t('composer.campaignPlaceholder')}</option>
                   {campaigns.map((c) => (
                     <option key={c.id} value={c.id}>
                       {prettyCampaign(c.id)}{c.active ? '' : t('composer.campaignArchivedSuffix')}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
             ) : null}
             <div className="space-y-1.5">
@@ -2249,12 +2289,12 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
                   across platforms; full list when none), keeping the current value
                   listed even if now invalid so a platform change never silently
                   rewrites the format. */}
-              <select id="composer-type" value={platformsLoading ? '' : type} disabled={platformsLoading} onChange={(e) => onTypeChange(e.target.value)} className={`${FIELD} w-full h-10`}>
+              <Select id="composer-type" value={platformsLoading ? '' : type} disabled={platformsLoading} onChange={(e) => onTypeChange(e.target.value)} className={`${FIELD} w-full h-10`}>
                 {platformsLoading ? <option value="">…</option> : null}
                 {platformsLoading ? null : TYPES.filter((ty) => ty === type || (platforms.length ? platforms.some((p) => formatsForPlatform(p).includes(ty)) : true)).map((ty) => (
                   <option key={ty} value={ty}>{typeOptionLabel(t, platforms, ty)}</option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="space-y-1.5" ref={scheduleFieldRef}>
               <label className={EYEBROW}>{t('composer.field.schedule')}</label>
@@ -2400,12 +2440,12 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
           {rel.xReplySettings ? (
             <div className="space-y-1.5">
               <label className={EYEBROW} htmlFor="composer-x-reply-settings">{t('composer.field.xReplySettings')}</label>
-              <select id="composer-x-reply-settings" value={xReplySettings} onChange={(e) => setXReplySettings(e.target.value)} className={`${FIELD} w-full`}>
+              <Select id="composer-x-reply-settings" value={xReplySettings} onChange={(e) => setXReplySettings(e.target.value)} className={`${FIELD} w-full`}>
                 <option value="">{t('composer.field.xReplySettings.default')}</option>
                 {X_REPLY_SETTINGS.map((v) => (
                   <option key={v} value={v}>{t(`composer.field.xReplySettings.${v}`)}</option>
                 ))}
-              </select>
+              </Select>
             </div>
           ) : null}
 
@@ -2761,13 +2801,13 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
                 // No connected subreddit yet - a neutral nudge, never a fake "r/reddit".
                 <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.reddit.flairNoSub')}</p>
               ) : redditFlairsLoading ? (
-                <select aria-label={t('composer.field.redditFlair')} disabled className={`${FIELD} w-full`}>
+                <Select aria-label={t('composer.field.redditFlair')} disabled className={`${FIELD} w-full`}>
                   <option>{t('composer.reddit.flairLoading')}</option>
-                </select>
+                </Select>
               ) : redditFlairsUnavailable ? (
                 <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.reddit.flairUnavailable', { sub: effectiveSubreddit })}</p>
               ) : redditFlairs.length ? (
-                <select
+                <Select
                   aria-label={t('composer.field.redditFlair')}
                   value={redditFlairId}
                   onChange={(e) => {
@@ -2782,7 +2822,7 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
                   {redditFlairs.map((f) => (
                     <option key={f.id} value={f.id}>{f.text || f.id}</option>
                   ))}
-                </select>
+                </Select>
               ) : (
                 <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.reddit.flairEmpty', { sub: effectiveSubreddit })}</p>
               )}
@@ -2798,13 +2838,13 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
             <div className="space-y-1.5">
               <label className={EYEBROW} htmlFor="composer-pin-board-section">{t('composer.field.pinBoardSection')}</label>
               {pinterestSectionsLoading ? (
-                <select id="composer-pin-board-section" disabled className={`${FIELD} w-full`}>
+                <Select id="composer-pin-board-section" disabled className={`${FIELD} w-full`}>
                   <option>{t('composer.pinterest.sectionsLoading')}</option>
-                </select>
+                </Select>
               ) : pinterestSectionsUnavailable ? (
                 <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.pinterest.sectionsUnavailable')}</p>
               ) : (
-                <select
+                <Select
                   id="composer-pin-board-section"
                   value={pinBoardSection}
                   onChange={(e) => setPinBoardSection(e.target.value)}
@@ -2814,7 +2854,7 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
                   {pinterestSections.map((s) => (
                     <option key={s.id} value={s.id}>{s.name}</option>
                   ))}
-                </select>
+                </Select>
               )}
               {!pinterestSectionsLoading && !pinterestSectionsUnavailable && !pinterestSections.length ? (
                 <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.pinterest.sectionEmpty')}</p>
@@ -2849,11 +2889,11 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
                   </div>
                   <div className="space-y-1.5">
                     <label className={EYEBROW} htmlFor="composer-email-segment">{t('composer.field.emailSegment')}</label>
-                    <select id="composer-email-segment" value={emailSegment} onChange={(e) => setEmailSegment(e.target.value)} className={`${FIELD} w-full`}>
+                    <Select id="composer-email-segment" value={emailSegment} onChange={(e) => setEmailSegment(e.target.value)} className={`${FIELD} w-full`}>
                       <option value="">{t('composer.field.emailSegment.all')}</option>
                       <option value="free">{t('composer.field.emailSegment.free')}</option>
                       <option value="paid">{t('composer.field.emailSegment.paid')}</option>
-                    </select>
+                    </Select>
                     <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.field.emailSegmentHint')}</p>
                   </div>
                   <label className="flex items-center gap-2 text-xs font-bold">
