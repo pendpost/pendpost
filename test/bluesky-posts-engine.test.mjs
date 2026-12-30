@@ -9,6 +9,12 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
+// The pictures of this test are drawn by ffmpeg, and so is the smaller copy Bluesky gets.
+try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); } catch {
+  console.log('  skip - no ffmpeg on this machine');
+  process.exit(0);
+}
+
 const WS = fs.mkdtempSync(path.join(os.tmpdir(), 'pendpost-bskysend-'));
 after(() => fs.rmSync(WS, { recursive: true, force: true }));
 Object.assign(process.env, { PENDPOST_ROOT: WS, PENDPOST_MODE: 'live' });

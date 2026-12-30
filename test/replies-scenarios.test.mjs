@@ -6,6 +6,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 
+// .claude/ is private and not in the public repository; only there may the example states be missing.
+if (!fs.existsSync(new URL('../ops', import.meta.url))) {
+  console.log('  skip - no example states here (public checkout), this test is site-only');
+  process.exit(0);
+}
 const { SCENARIOS, boot } = createRequire(import.meta.url)('../.claude/ui-tests/fixtures/replies-scenarios.cjs');
 let port = 18300 + (process.pid % 700);
 const run = async (name, fn, opts = {}) => { const s = await boot(name, { port: port += 1, ...opts }); try { await fn(s, await s.api('GET', '/api/comments/inbox')); } finally { await s.stop(); assert.equal(fs.existsSync(s.ws), false, 'the folder is gone'); } };
