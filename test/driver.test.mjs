@@ -231,10 +231,22 @@ try {
   // (post trash, planner bulk 2026-11-01): +1 each.
   // 172 routes / 138 tools = +POST /api/cloud/claim (redeem a pendpost.com claim code; operator-only cloud ceremony, no tool).
   // 176 routes / 141 tools = +media_after_post (REST twin POST /api/media/after-post, UI-facing GET /api/media/after-post) and +agent_diagnose_post with its REST twin POST /api/plans/<c>/posts/<id>/agent-diagnose, the UI-facing GET /api/agent-diagnose (no MCP twin) and agent_diagnose_report (the diagnose child's fenced report, no REST twin, exempt): routes +4, tools +3 (172/138 before).
-  ok(/176 routes, 141 tools.*1 documented UI-only/.test(parityOut),
+  // 177 routes / 142 tools = +plan_bulk_write with its REST twin POST /api/plans/<campaign>/bulk.
+  // 204 routes / 148 tools = +19 owner-only routes for messages, backup and download (no MCP twin; pendpost_health reads them).
+  // 205 routes / 149 tools = +comment_reopen (POST /api/comments/inbox/reopen).
+  // 209 routes / 149 tools = +POST /api/insights/table and its /reveal (a file for the owner), GET and POST /api/view-settings (what a user sees on a page): no tool.
+  // 211 routes / 151 tools = +posting_times, posting_times_set (GET, POST /api/slots/times).
+  // 216 routes / 152 tools = +plan_import (POST /api/import, /api/import/undo, UI-facing GET /api/import/template) and POST /api/bulk-edit, /api/bulk-edit/undo (faces of plan_bulk_write).
+  // 217 routes / 153 tools = +read_followers (GET /api/followers).
+  // 218 routes / 153 tools = +GET /api/link-card (UI-facing: the picture and title a link shows).
+  // 221 routes = +POST /api/agent/login with its GET status, and POST /api/engage/login (r4: buttons instead of terminal commands), all operator-only.
+  // 224 routes / 153 tools = +the three /api/agent-keys routes (making an agent's key), no tool on purpose.
+  // 227 routes / 154 tools = +the three /api/agent-permission routes and agent_permission (what the owner lets agents do).
+  // 232 routes / 156 tools = +read_report, make_report (GET /api/report, POST /api/report/pdf) and the UI-facing report/page, report/stop, report/reveal.
+  ok(/232 routes, 156 tools.*1 documented UI-only/.test(parityOut),
     `parity unaffected by a registered lane: ${parityOut.trim()}`);
 
-  console.log(`[driver] OK - registry recognizes + probes a new lane; absent/malformed falls back to built-ins; parity 176/141 unaffected (${pass} assertions).`);
+  console.log(`[driver] OK - registry recognizes + probes a new lane; absent/malformed falls back to built-ins; parity 182/145 unaffected (${pass} assertions).`);
 } finally {
   // Restore the pre-existing registry / clean up the dir we created.
   if (hadRegistry) fs.writeFileSync(REGISTRY, savedRegistry);

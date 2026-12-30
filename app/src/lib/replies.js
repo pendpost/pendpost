@@ -161,13 +161,20 @@ export function radarSignalKeyOf(item = {}) {
 export function mergeInboxAll(results = []) {
   const posts = [];
   const elsewhere = [];
+  const settled = [];
   let unanswered = 0;
+  let base = null;
   for (const { client, data } of results || []) {
     if (!client || !data) continue;
+    base = base || data;
+    // Checking is off there: what an earlier check left waits for nobody, as in the project itself.
+    if (data.enabled === false) continue;
     const stamp = { clientId: client.id, clientName: client.displayName, accent: client.accent };
     for (const g of (Array.isArray(data.posts) ? data.posts : [])) posts.push({ ...g, ...stamp });
     for (const it of (Array.isArray(data.elsewhere) ? data.elsewhere : [])) elsewhere.push({ ...it, ...stamp });
+    for (const s of (Array.isArray(data.settled) ? data.settled : [])) if (s && s.item) settled.push({ ...s, item: { ...s.item, ...stamp } });
     unanswered += inboxUnanswered(data);
   }
-  return { posts, elsewhere, unanswered };
+  // The limits and what a network allows are the same for every project.
+  return { posts, elsewhere, settled, unanswered, enabled: (results || []).some((r) => r && r.data && r.data.enabled !== false), limits: base?.limits, actions: base?.actions };
 }

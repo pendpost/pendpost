@@ -86,3 +86,24 @@ describe('AppToast { text, raw } shape', () => {
     expect(within(status).getByRole('button', { name: 'Resume' })).toBeInTheDocument();
   });
 });
+
+describe('a notice that keeps an Undo', () => {
+  it('stays beside the next notices until its own time is up, and its Undo works', () => {
+    vi.useFakeTimers();
+    mount();
+    const undo = vi.fn();
+    act(() => { showToast({ text: 'Hidden in a moment.', keep: true, duration: 10000, action: { label: 'Undo', onClick: undo } }); });
+    act(() => { showToast({ text: 'Sent.' }); });
+    act(() => { showToast({ text: 'Copied.' }); });
+    expect(screen.queryByText('Sent.')).toBeNull();
+    expect(screen.getByText('Copied.')).toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(screen.queryByText('Copied.')).toBeNull();
+    act(() => { screen.getByRole('button', { name: 'Undo' }).click(); });
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Hidden in a moment.')).toBeNull();
+    act(() => { showToast({ text: 'Again.', keep: true, duration: 10000 }); });
+    act(() => { vi.advanceTimersByTime(10001); });
+    expect(screen.queryByText('Again.')).toBeNull();
+  });
+});

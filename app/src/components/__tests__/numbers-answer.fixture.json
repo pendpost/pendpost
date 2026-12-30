@@ -1,0 +1,672 @@
+{
+ "ok": true,
+ "period": "30",
+ "from": "2026-11-30",
+ "to": "2026-12-29",
+ "before": {
+  "from": "2026-10-31",
+  "to": "2026-11-29"
+ },
+ "today": "2026-12-29",
+ "zone": "Europe/Zurich",
+ "afterDays": 7,
+ "minimum": 3,
+ "projects": [
+  {
+   "id": "default",
+   "name": "Alpenrad",
+   "zone": "Europe/Zurich",
+   "xOn": true,
+   "lastFetch": "2026-12-29T05:00:00.000Z"
+  }
+ ],
+ "failed": [],
+ "first": "2026-01-03",
+ "total": 573,
+ "keptSince": "2026-01-02T05:00:00.000Z",
+ "networks": [
+  {
+   "platform": "instagram",
+   "posts": 10,
+   "postsBefore": 10,
+   "off": false,
+   "stale": [],
+   "lastRead": "2026-12-29T05:00:00.000Z",
+   "views": { "typical": 2325, "before": 1887, "counted": 7, "countedBefore": 10, "missing": { "young": 3 }, "from": "2026-12-30", "percent": 23, "state": "up"
+   },
+   "reactions": { "typical": 58, "before": 50, "counted": 7, "countedBefore": 10, "missing": { "young": 3 }, "from": "2026-12-30", "percent": 16, "state": "up"
+   },
+   "cameIn": { "views": { "now": 26896, "percent": 40, "before": 19223, "state": "up" }, "reactions": { "now": 745, "percent": 23, "before": 608, "state": "up" }
+   },
+   "over": { "step": "day", "list": [ { "from": "2026-12-27", "to": "2026-12-27", "views": 1011, "reactions": 32, "before": { "from": "2026-11-27", "to": "2026-11-27", "views": 836, "reactions": 20 } }, { "from": "2026-12-28", "to": "2026-12-28", "views": 1046, "reactions": 36, "before": { "from": "2026-11-28", "to": "2026-11-28", "views": 552, "reactions": 15 } }, { "from": "2026-12-29", "to": "2026-12-29", "why": "not_over", "before": { "from": "2026-11-29", "to": "2026-11-29", "views": 1220, "reactions": 34 } } ]
+   },
+   "brought": [ { "key": "posts/alp-in1/instagram", "project": "default", "views": 390, "reactions": 11 }, { "key": "posts/alp-in2/instagram", "project": "default", "views": 3355, "reactions": 126 }, { "key": "posts/alp-in3/instagram", "project": "default", "views": 1502, "reactions": 27 }, { "key": "posts/alp-in4/instagram", "project": "default", "views": 1958, "reactions": 40 }, { "key": "posts/alp-in5/instagram", "project": "default", "views": 3381, "reactions": 64 }, { "key": "posts/alp-in7/instagram", "project": "default", "views": 2685, "reactions": 68 }, { "key": "posts/alp-in11/instagram", "project": "default", "views": 1442, "reactions": 46 }
+   ]
+  },
+  {
+   "platform": "facebook",
+   "posts": 8,
+   "postsBefore": 8,
+   "off": false,
+   "stale": [],
+   "lastRead": "2026-12-29T05:00:00.000Z",
+   "views": { "typical": 632, "before": 715, "counted": 6, "countedBefore": 8, "missing": { "young": 2 }, "from": "2026-12-29", "percent": -12, "state": "down"
+   },
+   "reactions": { "typical": 17, "before": 22, "counted": 6, "countedBefore": 8, "missing": { "young": 2 }, "from": "2026-12-29", "percent": -23, "state": "down"
+   },
+   "cameIn": { "views": { "now": 11105, "percent": 10, "before": 10137, "state": "up" }, "reactions": { "now": 311, "percent": -7, "before": 335, "state": "down" }
+   },
+   "over": { "step": "day", "list": [ { "from": "2026-12-27", "to": "2026-12-27", "views": 595, "reactions": 13, "before": { "from": "2026-11-27", "to": "2026-11-27", "views": 210, "reactions": 6 } }, { "from": "2026-12-28", "to": "2026-12-28", "views": 479, "reactions": 14, "before": { "from": "2026-11-28", "to": "2026-11-28", "views": 906, "reactions": 32 } }, { "from": "2026-12-29", "to": "2026-12-29", "why": "not_over", "before": { "from": "2026-11-29", "to": "2026-11-29", "views": 586, "reactions": 21 } } ]
+   },
+   "brought": [ { "key": "posts/alp-fa1/facebook", "project": "default", "views": 777, "reactions": 18 }, { "key": "posts/alp-fa2/facebook", "project": "default", "views": 1991, "reactions": 57 }
+   ]
+  },
+  {
+   "platform": "linkedin",
+   "posts": 5,
+   "postsBefore": 5,
+   "off": false,
+   "stale": [],
+   "lastRead": "2026-12-29T05:00:00.000Z",
+   "views": { "typical": 1146, "before": 1271, "counted": 3, "countedBefore": 5, "missing": { "young": 1, "no_data": 1 }, "from": "2027-01-02", "percent": -10, "state": "down"
+   },
+   "reactions": { "typical": 45, "before": 47, "counted": 3, "countedBefore": 5, "missing": { "young": 1, "no_data": 1 }, "from": "2027-01-02", "percent": -4, "state": "same"
+   },
+   "cameIn": { "views": { "now": 7924, "percent": -18, "before": 9640, "state": "down" }, "reactions": { "now": 289, "percent": -1, "before": 293, "state": "same" }
+   },
+   "over": { "step": "day", "list": [ { "from": "2026-12-27", "to": "2026-12-27", "views": 434, "reactions": 18, "before": { "from": "2026-11-27", "to": "2026-11-27", "views": 459, "reactions": 14 } }, { "from": "2026-12-28", "to": "2026-12-28", "views": 287, "reactions": 13, "before": { "from": "2026-11-28", "to": "2026-11-28", "views": 290, "reactions": 10 } }, { "from": "2026-12-29", "to": "2026-12-29", "why": "not_over", "before": { "from": "2026-11-29", "to": "2026-11-29", "views": 201, "reactions": 6 } } ]
+   },
+   "brought": [ { "key": "posts/alp-li1/linkedin", "project": "default", "views": 902, "reactions": 35 }, { "key": "posts/alp-li2/linkedin", "project": "default", "views": 3480, "reactions": 138 }, { "key": "posts/alp-li4/linkedin", "project": "default", "views": 272, "reactions": 7 }
+   ]
+  },
+  {
+   "platform": "youtube",
+   "posts": 5,
+   "postsBefore": 4,
+   "off": false,
+   "stale": [],
+   "lastRead": "2026-12-29T05:00:00.000Z",
+   "views": { "typical": 10686, "before": 3320, "counted": 3, "countedBefore": 4, "missing": { "young": 2 }, "from": "2026-12-29", "percent": 222, "state": "up"
+   },
+   "reactions": { "typical": 357, "before": 101, "counted": 3, "countedBefore": 4, "missing": { "young": 2 }, "from": "2026-12-29", "percent": 253, "state": "up"
+   },
+   "cameIn": { "views": { "now": 109404, "percent": 316, "before": 26316, "state": "up" }, "reactions": { "now": 3672, "percent": 362, "before": 795, "state": "up" }
+   },
+   "over": { "step": "day", "list": [ { "from": "2026-12-27", "to": "2026-12-27", "views": 731, "reactions": 22, "before": { "from": "2026-11-27", "to": "2026-11-27", "views": 884, "reactions": 22 } }, { "from": "2026-12-28", "to": "2026-12-28", "views": 4462, "reactions": 142, "before": { "from": "2026-11-28", "to": "2026-11-28", "views": 581, "reactions": 16 } }, { "from": "2026-12-29", "to": "2026-12-29", "why": "not_over", "before": { "from": "2026-11-29", "to": "2026-11-29", "views": 408, "reactions": 11 } } ]
+   },
+   "brought": [ { "key": "posts/alp-yo1/youtube", "project": "default", "views": 3794, "reactions": 118 }
+   ]
+  },
+  {
+   "platform": "x",
+   "posts": 9,
+   "postsBefore": 10,
+   "off": false,
+   "stale": [],
+   "lastRead": "2026-12-29T05:00:00.000Z",
+   "readForDays": 14,
+   "views": { "typical": 337, "before": 422, "counted": 7, "countedBefore": 10, "missing": { "young": 2 }, "from": "2026-12-31", "percent": -20, "state": "down"
+   },
+   "reactions": { "typical": 13, "before": 14, "counted": 7, "countedBefore": 10, "missing": { "young": 2 }, "from": "2026-12-31", "percent": -7, "state": "down"
+   },
+   "cameIn": { "views": { "now": 4584, "percent": -10, "before": 5072, "state": "down" }, "reactions": { "now": 171, "percent": 1, "before": 169, "state": "same" }
+   },
+   "over": { "step": "day", "list": [ { "from": "2026-12-27", "to": "2026-12-27", "views": 141, "reactions": 6, "before": { "from": "2026-11-27", "to": "2026-11-27", "views": 159, "reactions": 4 } }, { "from": "2026-12-28", "to": "2026-12-28", "views": 140, "reactions": 6, "before": { "from": "2026-11-28", "to": "2026-11-28", "views": 95, "reactions": 3 } }, { "from": "2026-12-29", "to": "2026-12-29", "why": "not_over", "before": { "from": "2026-11-29", "to": "2026-11-29", "views": 241, "reactions": 6 } } ]
+   },
+   "brought": [ { "key": "posts/alp-x1/x", "project": "default", "views": 194, "reactions": 8 }, { "key": "posts/alp-x10/x", "project": "default", "views": 536, "reactions": 13 }
+   ]
+  },
+  {
+   "platform": "mastodon",
+   "posts": 7,
+   "postsBefore": 7,
+   "off": false,
+   "stale": [],
+   "lastRead": "2026-12-29T05:00:00.000Z",
+   "readForDays": 14,
+   "views": { "typical": null, "before": null, "counted": 0, "countedBefore": 0, "missing": { "not_given": 7 }, "percent": null, "state": "not_given"
+   },
+   "reactions": { "typical": 32, "before": 8, "counted": 6, "countedBefore": 7, "missing": { "young": 1 }, "from": "2027-01-02", "percent": 300, "state": "up"
+   },
+   "cameIn": { "views": { "state": "not_given" }, "reactions": { "now": 179, "percent": 40, "before": 128, "state": "up" }
+   },
+   "over": { "step": "day", "list": [ { "from": "2026-12-27", "to": "2026-12-27", "views": null, "reactions": 4, "before": { "from": "2026-11-27", "to": "2026-11-27", "views": null, "reactions": 2 } }, { "from": "2026-12-28", "to": "2026-12-28", "views": null, "reactions": 3, "before": { "from": "2026-11-28", "to": "2026-11-28", "views": null, "reactions": 2 } }, { "from": "2026-12-29", "to": "2026-12-29", "why": "not_over", "before": { "from": "2026-11-29", "to": "2026-11-29", "views": null, "reactions": 1 } } ]
+   },
+   "brought": [ { "key": "posts/alp-ma1/mastodon", "project": "default", "views": 0, "reactions": 8 }
+   ]
+  },
+  {
+   "platform": "gbp",
+   "posts": 4,
+   "postsBefore": 4,
+   "off": false,
+   "stale": [],
+   "lastRead": "2026-12-29T05:00:00.000Z",
+   "last30Days": true,
+   "views": { "typical": 91, "before": 104, "counted": 3, "countedBefore": 4, "missing": { "young": 1 }, "from": "2027-01-04", "percent": -12, "state": "down"
+   },
+   "reactions": { "typical": null, "before": null, "counted": 0, "countedBefore": 0, "missing": { "not_given": 4 }, "percent": null, "state": "not_given"
+   },
+   "cameIn": { "views": { "state": "last_30_days" }, "reactions": { "state": "not_given" }
+   }
+  }
+ ],
+ "posts": [
+  {
+   "key": "posts/alp-yo1/youtube",
+   "project": "default",
+   "campaign": "posts",
+   "campaignName": "Posts",
+   "id": "alp-yo1",
+   "platform": "youtube",
+   "type": "reel",
+   "title": "Three gloves for minus ten degrees",
+   "postedAt": "2026-12-28T08:00:00.000Z",
+   "day": "2026-12-28",
+   "hour": 9,
+   "zone": "Europe/Zurich",
+   "link": "https://youtu.be/demo-alp-yo1",
+   "views": { "after": null, "why": "young", "from": "2027-01-04", "times": null, "soFar": 3794
+   },
+   "reactions": { "after": null, "why": "young", "from": "2027-01-04", "times": null, "soFar": 118
+   },
+   "parts": { "likes": 98, "comments": 12, "shares": 8, "saved": null, "clicks": null
+   },
+   "metrics": { "views": 3794, "likes": 98, "comments": 12, "shares": 8
+   },
+   "lastRead": "2026-12-29T05:00:00.000Z"
+  },
+  {
+   "key": "posts/alp-in1/instagram",
+   "project": "default",
+   "campaign": "posts",
+   "campaignName": "Posts",
+   "id": "alp-in1",
+   "platform": "instagram",
+   "type": "image",
+   "title": "Last places before New Year",
+   "postedAt": "2026-12-28T06:30:00.000Z",
+   "day": "2026-12-28",
+   "hour": 7,
+   "zone": "Europe/Zurich",
+   "link": null,
+   "views": { "after": null, "why": "young", "from": "2027-01-04", "times": null, "soFar": 390
+   },
+   "reactions": { "after": null, "why": "young", "from": "2027-01-04", "times": null, "soFar": 11
+   },
+   "parts": { "likes": 10, "comments": 1, "shares": 0, "saved": null, "clicks": null
+   },
+   "metrics": { "views": 390, "likes": 10, "comments": 1, "shares": 0
+   },
+   "lastRead": "2026-12-29T05:00:00.000Z"
+  },
+  {
+   "key": "posts/alp-gb1/gbp",
+   "project": "default",
+   "campaign": "posts",
+   "campaignName": "Posts",
+   "id": "alp-gb1",
+   "platform": "gbp",
+   "type": "image",
+   "title": "Wheel true in 40 seconds",
+   "postedAt": "2026-12-28T06:30:00.000Z",
+   "day": "2026-12-28",
+   "hour": 7,
+   "zone": "Europe/Zurich",
+   "link": null,
+   "views": { "after": null, "why": "young", "from": "2027-01-04", "times": null, "soFar": 20
+   },
+   "reactions": { "after": null, "why": "not_given", "times": null, "soFar": null, "soFarWhy": "not_given"
+   },
+   "parts": { "likes": null, "comments": null, "shares": null, "saved": null, "clicks": null
+   },
+   "metrics": { "views": 20
+   },
+   "lastRead": "2026-12-29T05:00:00.000Z"
+  },
+  {
+   "key": "posts/alp-x1/x",
+   "project": "default",
+   "campaign": "posts",
+   "campaignName": "Posts",
+   "id": "alp-x1",
+   "platform": "x",
+   "type": "image",
+   "title": "How to carry a child in the rain",
+   "postedAt": "2026-12-27T16:30:00.000Z",
+   "day": "2026-12-27",
+   "hour": 17,
+   "zone": "Europe/Zurich",
+   "link": "https://x.com/i/web/status/demo-alp-x1",
+   "views": { "after": null, "why": "young", "from": "2027-01-03", "times": null, "soFar": 194
+   },
+   "reactions": { "after": null, "why": "young", "from": "2027-01-03", "times": null, "soFar": 8
+   },
+   "parts": { "likes": 8, "comments": 0, "shares": 0, "saved": null, "clicks": null
+   },
+   "metrics": { "impressions": 194, "likes": 8, "comments": 0, "shares": 0
+   },
+   "lastRead": "2026-12-29T05:00:00.000Z"
+  },
+  {
+   "key": "posts/alp-fa1/facebook",
+   "project": "default",
+   "campaign": "posts",
+   "campaignName": "Posts",
+   "id": "alp-fa1",
+   "platform": "facebook",
+   "type": "carousel",
+   "title": "What an e-bike costs per year",
+   "postedAt": "2026-12-27T11:00:00.000Z",
+   "day": "2026-12-27",
+   "hour": 12,
+   "zone": "Europe/Zurich",
+   "link": "https://www.facebook.com/demo-alp-fa1",
+   "views": { "after": null, "why": "young", "from": "2027-01-03", "times": null, "soFar": 777
+   },
+   "reactions": { "after": null, "why": "young", "from": "2027-01-03", "times": null, "soFar": 18
+   },
+   "parts": { "likes": 16, "comments": 1, "shares": 1, "saved": null, "clicks": null
+   },
+   "metrics": { "views": 777, "likes": 16, "comments": 1, "shares": 1
+   },
+   "lastRead": "2026-12-29T05:00:00.000Z"
+  },
+  {
+   "key": "posts/alp-li1/linkedin",
+   "project": "default",
+   "campaign": "posts",
+   "campaignName": "Posts",
+   "id": "alp-li1",
+   "platform": "linkedin",
+   "type": "image",
+   "title": "Lights that last the whole night",
+   "postedAt": "2026-12-26T08:00:00.000Z",
+   "day": "2026-12-26",
+   "hour": 9,
+   "zone": "Europe/Zurich",
+   "link": "https://www.linkedin.com/feed/update/demo-alp-li1",
+   "views": { "after": null, "why": "young", "from": "2027-01-02", "times": null, "soFar": 902
+   },
+   "reactions": { "after": null, "why": "young", "from": "2027-01-02", "times": null, "soFar": 35
+   },
+   "parts": { "likes": 30, "comments": 3, "shares": 2, "saved": null, "clicks": 18
+   },
+   "metrics": { "impressions": 902, "likes": 30, "comments": 3, "shares": 2, "clicks": 18
+   },
+   "lastRead": "2026-12-29T05:00:00.000Z"
+  },
+  {
+   "key": "posts/alp-ma1/mastodon",
+   "project": "default",
+   "campaign": "posts",
+   "campaignName": "Posts",
+   "id": "alp-ma1",
+   "platform": "mastodon",
+   "type": "image",
+   "title": "Snow ride on Saturday",
+   "postedAt": "2026-12-26T06:30:00.000Z",
+   "day": "2026-12-26",
+   "hour": 7,
+   "zone": "Europe/Zurich",
+   "link": null,
+   "views": { "after": null, "why": "not_given", "times": null, "soFar": null, "soFarWhy": "not_given"
+   },
+   "reactions": { "after": null, "why": "young", "from": "2027-01-02", "times": null, "soFar": 8
+   },
+   "parts": { "likes": 8, "comments": 0, "shares": 0, "saved": null, "clicks": null
+   },
+   "metrics": { "favourites": 8, "reblogs": 0, "replies": 0
+   },
+   "lastRead": "2026-12-29T05:00:00.000Z"
+  },
+  {
+   "key": "posts/alp-in2/instagram",
+   "project": "default",
+   "campaign": "posts",
+   "campaignName": "Posts",
+   "id": "alp-in2",
+   "platform": "instagram",
+   "type": "reel",
+   "title": "Meet the workshop",
+   "postedAt": "2026-12-25T16:00:00.000Z",
+   "day": "2026-12-25",
+   "hour": 17,
+   "zone": "Europe/Zurich",
+   "link": null,
+   "views": { "after": null, "why": "young", "from": "2027-01-01", "times": null, "soFar": 3355
+   },
+   "reactions": { "after": null, "why": "young", "from": "2027-01-01", "times": null, "soFar": 126
+   },
+   "parts": { "likes": 102, "comments": 14, "shares": 10, "saved": null, "clicks": null
+   },
+   "metrics": { "views": 3355, "likes": 102, "comments": 14, "shares": 10
+   },
+   "lastRead": "2026-12-29T05:00:00.000Z"
+  },
+  {
+   "key": "posts/alp-in3/instagram",
+   "project": "default",
+   "campaign": "posts",
+   "campaignName": "Posts",
+   "id": "alp-in3",
+   "platform": "instagram",
+   "type": "reel",
+   "title": "A chain after 4000 kilometres",
+   "postedAt": "2026-12-23T16:30:00.000Z",
+   "day": "2026-12-23",
+   "hour": 17,
+   "zone": "Europe/Zurich",
+   "link": null,
+   "views": { "after": null, "why": "young", "from": "2026-12-30", "times": null, "soFar": 1502
+   },
+   "reactions": { "after": null, "why": "young", "from": "2026-12-30", "times": null, "soFar": 27
+   },
+   "parts": { "likes": 23, "comments": 2, "shares": 2, "saved": null, "clicks": null
+   },
+   "metrics": { "views": 1502, "likes": 23, "comments": 2, "shares": 2
+   },
+   "lastRead": "2026-12-29T05:00:00.000Z"
+  },
+  {
+   "key": "posts/alp-fa2/facebook",
+   "project": "default",
+   "campaign": "posts",
+   "campaignName": "Posts",
+   "id": "alp-fa2",
+   "platform": "facebook",
+   "type": "image",
+   "title": "New opening hours",
+   "postedAt": "2026-12-22T18:00:00.000Z",
+   "day": "2026-12-22",
+   "hour": 19,
+   "zone": "Europe/Zurich",
+   "link": "https://www.facebook.com/demo-alp-fa2",
+   "views": { "after": null, "why": "young", "from": "2026-12-29", "times": null, "soFar": 1991
+   },
+   "reactions": { "after": null, "why": "young", "from": "2026-12-29", "times": null, "soFar": 57
+   },
+   "parts": { "likes": 50, "comments": 4, "shares": 3, "saved": null, "clicks": null
+   },
+   "metrics": { "views": 1991, "likes": 50, "comments": 4, "shares": 3
+   },
+   "lastRead": "2026-12-29T05:00:00.000Z"
+  },
+  {
+   "key": "posts/alp-li2/linkedin",
+   "project": "default",
+   "campaign": "posts",
+   "campaignName": "Posts",
+   "id": "alp-li2",
+   "platform": "linkedin",
+   "type": "image",
+   "title": "Our oldest customer bike",
+   "postedAt": "2026-12-21T18:00:00.000Z",
+   "day": "2026-12-21",
+   "hour": 19,
+   "zone": "Europe/Zurich",
+   "link": "https://www.linkedin.com/feed/update/demo-alp-li2",
+   "views": { "after": 3480, "times": 3.04, "soFar": 3480
+   },
+   "reactions": { "after": 138, "times": 3.07, "soFar": 138
+   },
+   "parts": { "likes": 115, "comments": 13, "shares": 10, "saved": null, "clicks": 69
+   },
+   "metrics": { "impressions": 3480, "likes": 115, "comments": 13, "shares": 10, "clicks": 69
+   },
+   "lastRead": "2026-12-29T05:00:00.000Z"
+  },
+  {
+   "key": "posts/alp-in4/instagram",
+   "project": "default",
+   "campaign": "posts",
+   "campaignName": "Posts",
+   "id": "alp-in4",
+   "platform": "instagram",
+   "type": "reel",
+   "title": "Snow ride on Saturday",
+   "postedAt": "2026-12-21T16:00:00.000Z",
+   "day": "2026-12-21",
+   "hour": 17,
+   "zone": "Europe/Zurich",
+   "link": null,
+   "views": { "after": 1958, "times": 0.84, "soFar": 1958
+   },
+   "reactions": { "after": 40, "times": 0.69, "soFar": 40
+   },
+   "parts": { "likes": 33, "comments": 4, "shares": 3, "saved": null, "clicks": null
+   },
+   "metrics": { "views": 1958, "likes": 33, "comments": 4, "shares": 3
+   },
+   "lastRead": "2026-12-29T05:00:00.000Z"
+  },
+  {
+   "key": "posts/alp-in5/instagram",
+   "project": "default",
+   "campaign": "posts",
+   "campaignName": "Posts",
+   "id": "alp-in5",
+   "platform": "instagram",
+   "type": "carousel",
+   "title": "Everything about our winter service: what we check, how long it takes, what it costs, and why your bike should come in before the first salt lies on the road",
+   "postedAt": "2026-12-17T06:30:00.000Z",
+   "day": "2026-12-17",
+   "hour": 7,
+   "zone": "Europe/Zurich",
+   "link": null,
+   "views": { "after": 3276, "times": 1.41, "soFar": 3381
+   },
+   "reactions": { "after": 62, "times": 1.07, "soFar": 64
+   },
+   "parts": { "likes": 52, "comments": 7, "shares": 5, "saved": null, "clicks": null
+   },
+   "metrics": { "views": 3381, "likes": 52, "comments": 7, "shares": 5
+   },
+   "lastRead": "2026-12-29T05:00:00.000Z"
+  },
+  {
+   "key": "posts/alp-li3/linkedin",
+   "project": "default",
+   "campaign": "posts",
+   "campaignName": "Posts",
+   "id": "alp-li3",
+   "platform": "linkedin",
+   "type": "carousel",
+   "title": "Wax or oil in winter?",
+   "postedAt": "2026-12-15T06:30:00.000Z",
+   "day": "2026-12-15",
+   "hour": 7,
+   "zone": "Europe/Zurich",
+   "link": "https://www.linkedin.com/feed/update/demo-alp-li3",
+   "views": { "after": null, "why": "no_data", "times": null, "soFar": null, "soFarWhy": "no_data"
+   },
+   "reactions": { "after": null, "why": "no_data", "times": null, "soFar": null, "soFarWhy": "no_data"
+   },
+   "parts": { "likes": null, "comments": null, "shares": null, "saved": null, "clicks": null
+   },
+   "metrics": {},
+   "lastRead": "2026-12-29T05:00:00.000Z"
+  },
+  {
+   "key": "posts/alp-in7/instagram",
+   "project": "default",
+   "campaign": "posts",
+   "campaignName": "Posts",
+   "id": "alp-in7",
+   "platform": "instagram",
+   "type": "carousel",
+   "title": "Wax or oil in winter?",
+   "postedAt": "2026-12-11T16:00:00.000Z",
+   "day": "2026-12-11",
+   "hour": 17,
+   "zone": "Europe/Zurich",
+   "link": null,
+   "views": { "after": 2654, "times": 1.14, "soFar": 2685
+   },
+   "reactions": { "after": 67, "times": 1.16, "soFar": 68
+   },
+   "parts": { "likes": 57, "comments": 6, "shares": 5, "saved": null, "clicks": null
+   },
+   "metrics": { "views": 2685, "likes": 57, "comments": 6, "shares": 5
+   },
+   "lastRead": "2026-12-20T05:00:00.000Z",
+   "deletedThere": true
+  },
+  {
+   "key": "posts/alp-li4/linkedin",
+   "project": "default",
+   "campaign": "posts",
+   "campaignName": "Posts",
+   "id": "alp-li4",
+   "platform": "linkedin",
+   "type": "image",
+   "title": "خدمة الشتاء للدراجات",
+   "postedAt": "2026-12-09T11:00:00.000Z",
+   "day": "2026-12-09",
+   "hour": 12,
+   "zone": "Europe/Zurich",
+   "link": "https://www.linkedin.com/feed/update/demo-alp-li4",
+   "views": { "after": 254, "times": 0.22, "soFar": 272
+   },
+   "reactions": { "after": 6, "times": 0.13, "soFar": 7
+   },
+   "parts": { "likes": 7, "comments": 0, "shares": 0, "saved": null, "clicks": 5
+   },
+   "metrics": { "impressions": 272, "likes": 7, "comments": 0, "shares": 0, "clicks": 5
+   },
+   "lastRead": "2026-12-29T05:00:00.000Z"
+  }
+ ],
+ "older": [
+  {
+   "key": "posts/alp-x10/x",
+   "project": "default",
+   "campaign": "posts",
+   "campaignName": "Posts",
+   "id": "alp-x10",
+   "platform": "x",
+   "type": "image",
+   "title": "Snow ride on Saturday",
+   "postedAt": "2026-11-29T16:00:00.000Z",
+   "day": "2026-11-29",
+   "hour": 17,
+   "zone": "Europe/Zurich",
+   "link": "https://x.com/i/web/status/demo-alp-x10",
+   "views": { "after": 685, "times": 2.03, "soFar": 716
+   },
+   "reactions": { "after": 17, "times": 1.31, "soFar": 18
+   },
+   "parts": { "likes": 15, "comments": 2, "shares": 1, "saved": null, "clicks": null
+   },
+   "metrics": { "impressions": 716, "likes": 15, "comments": 2, "shares": 1
+   },
+   "lastRead": "2026-12-13T05:00:00.000Z"
+  },
+  {
+   "key": "posts/alp-in11/instagram",
+   "project": "default",
+   "campaign": "posts",
+   "campaignName": "Posts",
+   "id": "alp-in11",
+   "platform": "instagram",
+   "type": "image",
+   "title": "New opening hours",
+   "postedAt": "2026-11-29T06:30:00.000Z",
+   "day": "2026-11-29",
+   "hour": 7,
+   "zone": "Europe/Zurich",
+   "link": null,
+   "views": { "after": 2078, "times": 0.89, "soFar": 2289
+   },
+   "reactions": { "after": 66, "times": 1.14, "soFar": 73
+   },
+   "parts": { "likes": 58, "comments": 9, "shares": 6, "saved": null, "clicks": null
+   },
+   "metrics": { "views": 2289, "likes": 58, "comments": 9, "shares": 6
+   },
+   "lastRead": "2026-12-29T05:00:00.000Z"
+  }
+ ],
+ "best": {
+  "views": {
+   "all": { "format": { "key": "carousel", "times": 1.11, "posts": 7 }, "hour": { "key": 19, "times": 1.35, "posts": 7 }
+   },
+   "instagram": { "format": { "key": "carousel", "times": 1.14, "posts": 3 }, "hour": null
+   },
+   "facebook": { "format": null, "hour": null
+   },
+   "linkedin": { "format": null, "hour": null
+   },
+   "youtube": { "format": null, "hour": null
+   },
+   "x": { "format": null, "hour": null
+   },
+   "mastodon": { "format": null, "hour": null
+   },
+   "gbp": { "format": null, "hour": null
+   }
+  },
+  "reactions": {
+   "all": { "format": { "key": "carousel", "times": 1.11, "posts": 8 }, "hour": { "key": 19, "times": 1.15, "posts": 7 }
+   },
+   "instagram": { "format": { "key": "carousel", "times": 1.16, "posts": 3 }, "hour": null
+   },
+   "facebook": { "format": null, "hour": null
+   },
+   "linkedin": { "format": null, "hour": null
+   },
+   "youtube": { "format": null, "hour": null
+   },
+   "x": { "format": null, "hour": null
+   },
+   "mastodon": { "format": null, "hour": null
+   },
+   "gbp": { "format": null, "hour": null
+   }
+  }
+ },
+ "periods": [
+  {
+   "key": "7",
+   "from": "2026-12-23",
+   "to": "2026-12-29",
+   "before": { "from": "2026-12-16", "to": "2026-12-22"
+   }
+  },
+  {
+   "key": "30",
+   "from": "2026-11-30",
+   "to": "2026-12-29",
+   "before": { "from": "2026-10-31", "to": "2026-11-29"
+   }
+  },
+  {
+   "key": "90",
+   "from": "2026-10-01",
+   "to": "2026-12-29",
+   "before": { "from": "2026-07-03", "to": "2026-09-30"
+   }
+  },
+  {
+   "key": "this_month",
+   "from": "2026-12-01",
+   "to": "2026-12-29",
+   "before": { "from": "2026-11-01", "to": "2026-11-29"
+   }
+  },
+  {
+   "key": "last_month",
+   "from": "2026-11-01",
+   "to": "2026-11-30",
+   "before": { "from": "2026-10-01", "to": "2026-10-31"
+   }
+  },
+  {
+   "key": "this_year",
+   "from": "2026-01-01",
+   "to": "2026-12-29",
+   "before": { "from": "2025-01-01", "to": "2025-12-29"
+   }
+  }
+ ]
+}

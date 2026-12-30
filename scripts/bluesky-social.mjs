@@ -1,14 +1,10 @@
 #!/usr/bin/env node
-// bluesky-social.mjs - the Bluesky Radar (beta) SEARCH engine (spec 33).
+// bluesky-social.mjs - Bluesky: the Radar search (spec 33), the answers Radar sends (spec 34) and,
+// with posting.beta.blueskyPosts, posts of the project's own.
 //
-// Bluesky is a SEARCH-ONLY Radar source in this spec: this engine ships ONLY the
-// `radar` verb (spec 34 adds `reply`; PUBLISHING to Bluesky stays cloud-side and is
-// added neither here nor now). It is registered as a search-only lane in
-// lib/drivers/interface.mjs#SEARCH_ONLY_LANES and is DELIBERATELY absent from
-// BUILTIN_LANES / BUILTIN_PLATFORMS / CLOUD_LANES, so it can never become a publish
-// target (the Composer picker, Setup connect cards and post-platform validation never
-// see it - the scheduler comment at scheduler.mjs:83 documents how a 'bluesky' publish
-// lane once black-holed posts; keeping it search-only avoids re-introducing that).
+// Only this Mac speaks to Bluesky: the lane is absent from CLOUD_LANES (lib/scheduler.mjs) and from
+// BUILTIN_PLATFORMS (lib/drivers/interface.mjs). A post may name it only through
+// lib/network-betas.mjs postPlatforms, and is sent only with an approval that was given for it.
 // Zero-dep: fetch + node builtins only.
 //
 // Auth: the `radar` SEARCH needs none (it falls back to the public AppView, see cmdRadar);
@@ -20,17 +16,28 @@
 //
 // Usage:
 //   radar --query <json>   run a RadarQuery via app.bsky.feed.searchPosts.
+//   publish-due --plan <p> send the due answers and posts of a plan.
 //   auth                   prove BLUESKY_IDENTIFIER + BLUESKY_APP_PASSWORD (the Studio connect).
 //
 // Mock: `radar` is in MOCKABLE_COMMANDS, so `main()` routes it to the mock driver's
 // handleRadar (credential-free) exactly like every other mockable verb.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveMode, isMockableCommand } from '../lib/mode.mjs';
 import { enforceCeremonyClient } from '../lib/cli-client.mjs';
+import { readCounts } from '../lib/follower-count.mjs';
 import { runMockCommand } from '../lib/drivers/mock-driver.mjs';
 import { readEnv, writeEnvVars } from '../lib/util.mjs';
+import { resolveMediaPath, heldBetas } from '../lib/plans.mjs';
+import { getPosting } from '../lib/config.mjs';
+import { holdStops } from '../lib/publish-hold.mjs';
+import { captionBlocker, blueskyBytes, BLUESKY_MAX_BYTES } from '../lib/caption.mjs';
+import { sendOnce, pendingError, unconfirmedError, lost, refused } from '../lib/lost-answer.mjs';
+import { BLUESKY_PICTURE_BYTES, BLUESKY_TYPES, blueskyCardLink, blueskyPictures, blueskyText, linkFacets, mentionsIn, postFacets } from '../lib/bluesky-post.mjs';
+
+export { linkFacets };
 
 export const RUN = { results: [] };
 let JSON_MODE = false;
@@ -166,7 +173,7 @@ export async function cmdRadar(args) {
 // (safety review #1: a whole-plan write from a stale t0 snapshot reverts a concurrent
 // rejection/edit or clobbers another lane's just-minted id -> the 2026-07-08 frozen-
 // snapshot incident). Mirrors reddit-social.mjs / mastodon-social.mjs exactly.
-const ENGINE_OWNED_FIELDS = ['blueskyPostId', 'status', 'postedAt', 'radarReplyState', 'radarFollowup'];
+const ENGINE_OWNED_FIELDS = ['blueskyPostId', 'status', 'postedAt', 'radarReplyState', 'radarFollowup', 'blueskyRecord'];
 
 async function withPlanLock(abs, fn) {
   const lockDir = `${abs}.lock.d`;
@@ -204,9 +211,189 @@ async function savePlan(abs, plan, touchedIds = null) {
   });
 }
 
-// Spec 34: the Radar reply-to-external write path. Bluesky publishes ONLY Radar replies
-// here (a post carrying post.radarReplyTo) - never a general post (it is not a publish
-// target). It reached here only after a DISTINCT human approved the reply-post (the
+// The record key of a reply, always the same for the same post. createRecord then cannot make a
+// second one: when its answer is lost, the next try finds the reply under this key and adopts it.
+// A post record needs a TID (13 characters: 53 bits of microseconds, 10 bits of clock id). The time
+// comes from the post id where it holds one (radar-bluesky-<ms in base 36><2>), the rest from a hash.
+const TID_CHARS = '234567abcdefghijklmnopqrstuvwxyz';
+const asKey = (n) => { let out = ''; for (let i = 0; i < 13; i += 1) { out = TID_CHARS[Number(n % 32n)] + out; n /= 32n; } return out; };
+// The key of a post: made once and kept in the plan, since the id of a post is only its own within a campaign.
+export const newRecordKey = (now = Date.now()) => asKey((BigInt(now) * 1000n + BigInt(crypto.randomInt(1000))) * 1024n + BigInt(crypto.randomInt(1024)));
+export function replyRecordKey(postId) {
+  const hash = crypto.createHash('sha256').update(String(postId)).digest();
+  const from = parseInt((String(postId).match(/^radar-bluesky-([0-9a-z]{8})[0-9a-z]{1,2}$/) || [])[1] || '', 36);
+  const day = Date.UTC(2025, 0, 1);
+  const ms = from > day && from < Date.UTC(2100, 0, 1) ? from : day + (hash.readUInt32BE(0) % (365 * 24 * 3600 * 1000));
+  return asKey((BigInt(ms) * 1000n + BigInt(hash.readUInt16BE(4) % 1000)) * 1024n + BigInt(hash.readUInt16BE(6) % 1024));
+}
+
+const askJson = (jwt, extra = {}) => ({ headers: { Authorization: `Bearer ${jwt}`, ...extra } });
+
+// What stands under this key: { ok, status, json } when something does, null when nothing does,
+// { unknown } when nobody could say.
+async function recordAt({ pds, session, rkey }) {
+  const { radarHttp } = await import('../lib/radar.mjs');
+  const r = await radarHttp(`${pds}/xrpc/com.atproto.repo.getRecord?${new URLSearchParams({ repo: session.did, collection: 'app.bsky.feed.post', rkey }).toString()}`, askJson(session.jwt));
+  if (r.ok && r.json?.uri) return r;
+  return r.json?.error === 'RecordNotFound' || r.status === 404 ? null : { unknown: true, status: r.status };
+}
+
+// The one way a post or an answer gets onto Bluesky. An earlier try may have gone through although
+// its answer was lost: look before sending, and look again when this one is not confirmed. The key
+// is the same every time, so the server refuses a second one even when nobody can look.
+async function createOnce({ pds, session, rkey, record }) {
+  const { radarHttp } = await import('../lib/radar.mjs');
+  const there = await recordAt({ pds, session, rkey });
+  if (there?.ok) return { ...there, found: true };
+  const cr = await radarHttp(`${pds}/xrpc/com.atproto.repo.createRecord`, { method: 'POST', ...askJson(session.jwt, { 'Content-Type': 'application/json' }), body: JSON.stringify({ repo: session.did, collection: 'app.bsky.feed.post', rkey, record }) });
+  if ((cr.ok && cr.json?.uri) || cr.status === 401 || cr.status === 403) return cr;
+  const now = await recordAt({ pds, session, rkey });
+  if (now?.ok) return { ...now, found: true };
+  return { ...cr, ok: false, lost: Boolean(now?.unknown) };
+}
+
+const failed = (code, message) => Object.assign(new Error(message), { code });
+const CONTENT = 'invalid_content';
+
+async function upload({ pds, session, fit }) {
+  let r;
+  try {
+    r = await fetch(`${pds}/xrpc/com.atproto.repo.uploadBlob`, { method: 'POST', ...askJson(session.jwt, { 'Content-Type': fit.type }), body: fit.bytes, signal: AbortSignal.timeout(90_000) });
+  } catch (err) { throw failed('engine_failure', `bluesky uploadBlob fetch failed (${err.message})`); }
+  const body = await r.json().catch(() => null);
+  if (!r.ok || !body?.blob) throw failed(r.status === 401 || r.status === 403 ? 'needs_scope' : 'engine_failure', `bluesky uploadBlob HTTP ${r.status}${body?.message ? `: ${String(body.message).slice(0, 160)}` : ''}`);
+  return body.blob;
+}
+
+// What hangs on the post: its pictures, or a card for its link, or nothing. Bluesky takes one kind.
+async function attachment({ pds, session, plan, post }) {
+  const { fitPicture } = await import('../lib/fit-picture.mjs');
+  const { pictures } = blueskyPictures(post);
+  if (pictures.length) {
+    const alt = String(post.altText || '').trim();
+    const images = [];
+    for (const ref of pictures) {
+      const file = resolveMediaPath(plan, ref);
+      if (!file) throw failed('media_missing', `the picture ${ref.file || ref.path || ''} is not on the disk`);
+      const fit = await fitPicture(file, BLUESKY_PICTURE_BYTES);
+      if (fit.problem) throw failed('invalid_media', `${path.basename(file)}: ${fit.problem}`);
+      images.push({ image: await upload({ pds, session, fit }), alt, ...(fit.width ? { aspectRatio: { width: fit.width, height: fit.height } } : {}) });
+    }
+    return { $type: 'app.bsky.embed.images', images };
+  }
+  const uri = blueskyCardLink(post);
+  if (!uri) return null;
+  const { readLinkCard, readCardPicture } = await import('../lib/link-card.mjs');
+  const card = await readLinkCard(uri);
+  const external = { uri, title: card.title, description: card.description };
+  // The post does not wait for the picture of a card: without one it is still a card.
+  try {
+    const got = card.image ? await readCardPicture(card.image) : null;
+    const fit = got?.ok ? await fitPicture(got.bytes, 1_000_000) : null;
+    if (fit?.bytes) external.thumb = await upload({ pds, session, fit });
+  } catch { /* a card without a picture */ }
+  return { $type: 'app.bsky.embed.external', external };
+}
+
+// What hangs on the post, in one short value: a post found later with the same words can still have
+// another picture under them.
+function hangsOn(plan, post) {
+  const h = crypto.createHash('sha256').update(JSON.stringify([String(post.altText || '').trim(), blueskyCardLink(post)]));
+  for (const ref of blueskyPictures(post).pictures) { try { h.update(fs.readFileSync(resolveMediaPath(plan, ref))); } catch { h.update('missing'); } }
+  return h.digest('hex').slice(0, 16);
+}
+
+async function whoIsNamed(pds, text) {
+  const { radarHttp } = await import('../lib/radar.mjs');
+  const dids = {};
+  for (const { handle } of mentionsIn(text).slice(0, 10)) {
+    if (dids[handle]) continue;
+    const r = await radarHttp(`${pds}/xrpc/com.atproto.identity.resolveHandle?${new URLSearchParams({ handle }).toString()}`);
+    if (r.ok && /^did:/.test(r.json?.did || '')) dids[handle] = r.json.did;
+  }
+  return dids;
+}
+
+const OTHER_WORDS = 'an earlier version of it is there already: delete that one first, or mark the post posted';
+const OTHER_PICTURE = 'an earlier version of it is there already, with another picture or link: delete that one first, or mark the post posted';
+const OTHER_ACCOUNT = 'it was sent with the account that was connected before: look there';
+
+let postSession = null;
+
+// A post of the project's own (beta). It goes out through sendOnce like on every network, and its
+// key is made once, before the first try, and stays with the post: that is what the look asks for,
+// and Bluesky itself refuses a second one under it.
+async function sendPost({ abs, plan, post, now, pds, identifier, appPassword, args }) {
+  if (post.executionMode !== 'fully-scheduled') return;
+  if (post.status === 'posted' || post.blueskyPostId || holdStops(post, 'bluesky')) return;
+  const due = Date.parse(post.scheduledAt);
+  if (Number.isNaN(due) || due > now) return;
+  if ((post.approval || 'draft') !== 'approved') { console.log(`[skip] ${post.id}: approval is "${post.approval || 'draft'}" - only approved posts publish.`); return; }
+  if (!heldBetas(post).includes('blueskyPosts')) { console.log(`[skip] ${post.id}: not approved as a post on Bluesky (posting.beta.blueskyPosts).`); return; }
+  const say = (ok, more) => RUN.results.push({ postId: post.id, platform: 'bluesky', action: 'publish', ok, ...more });
+  const text = blueskyText(post);
+  const wrong = !BLUESKY_TYPES.includes(post.type) || (post.type === 'carousel' && !blueskyPictures(post).pictures.length) ? 'Bluesky gets texts and pictures from pendpost, and this post is something else'
+    : captionBlocker(text, 'bluesky') || (blueskyBytes(text) > BLUESKY_MAX_BYTES ? 'the text has more than 3,000 bytes' : null)
+    || (post.type === 'text' && !text ? 'Bluesky needs a text' : null);
+  if (wrong) { say(false, { errorCode: CONTENT, errorMessage: wrong }); return; }
+  if (args['dry-run']) { console.log(`[dry] ${post.id}: would post on Bluesky.`); return; }
+  if (!identifier || !appPassword) { say(false, { errorCode: 'not_connected', errorMessage: 'Bluesky is not connected (BLUESKY_IDENTIFIER / BLUESKY_APP_PASSWORD not set)' }); return; }
+  const { radarHttp } = await import('../lib/radar.mjs');
+  if (postSession?.for !== `${pds} ${identifier} ${appPassword}`) {
+    const s = await radarHttp(`${pds}/xrpc/com.atproto.server.createSession`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identifier, password: appPassword }) });
+    if (!s.ok || !s.json?.accessJwt || !s.json?.did) {
+      const refused = s.status >= 400 && s.status < 500 && s.status !== 408 && s.status !== 429;
+      say(false, { errorCode: refused ? 'needs_scope' : 'engine_failure', errorMessage: s.status ? `bluesky session HTTP ${s.status}` : `bluesky session: fetch failed (${s.error || 'no answer'})` });
+      return;
+    }
+    postSession = { for: `${pds} ${identifier} ${appPassword}`, jwt: s.json.accessJwt, did: s.json.did };
+  }
+  const session = postSession;
+  const keep = async (fields) => { Object.assign(post, fields); await savePlan(abs, plan, [post.id]); };
+  try {
+    const earlier = post.blueskyRecord?.did === session.did ? post.blueskyRecord : null;
+    const mine = earlier || { rkey: newRecordKey(), did: session.did, at: new Date().toISOString() };
+    const sum = hangsOn(plan, post);
+    const standing = async ({ rkey, sum: was }) => {
+      const there = await recordAt({ pds, session, rkey });
+      if (there?.unknown) return { wait: `getRecord HTTP ${there.status}` };
+      if (!there) return { none: true };
+      if (String(there.json.value?.text ?? '') !== text) return { unsure: OTHER_WORDS };
+      return was && was !== sum ? { unsure: OTHER_PICTURE } : { found: there };
+    };
+    const done = await sendOnce({
+      abs, post, lane: 'bluesky', idField: 'blueskyPostId', idOf: (r) => r?.json?.uri,
+      look: (mark) => (mark.ref?.did === session.did ? standing(mark.ref) : { unsure: OTHER_ACCOUNT }),
+      send: async (arm) => {
+        // Also without a mark (the owner said Try again): what stands under the key is not sent anew.
+        const seen = earlier ? await standing(earlier) : {};
+        if (seen.found) return seen.found;
+        if (seen.wait) throw pendingError('bluesky', seen.wait);
+        if (seen.unsure) throw unconfirmedError('bluesky', seen.unsure);
+        const embed = await attachment({ pds, session, plan, post });
+        const facets = postFacets(text, await whoIsNamed(pds, text));
+        const lang = String(post.language || getPosting().contentLanguage || '').trim();
+        const record = { $type: 'app.bsky.feed.post', text, createdAt: new Date().toISOString(), ...(lang ? { langs: [lang] } : {}), ...(facets.length ? { facets } : {}), ...(embed ? { embed } : {}) };
+        // The key goes to the post only when this run is the one that sends.
+        await arm({ rkey: mine.rkey, did: mine.did, sum });
+        await keep({ blueskyRecord: { ...mine, sum } });
+        const r = await createOnce({ pds, session, rkey: mine.rkey, record });
+        if (r.ok && r.json?.uri) return r;
+        // Cut off, and not there a moment later: it can still arrive. The mark stays and is asked again.
+        if (r.lost || !r.status || r.status >= 500) throw lost(new Error(`createRecord ${r.status ? `HTTP ${r.status}` : 'without an answer'}`));
+        const why = r.json?.message ? `: ${String(r.json.message).slice(0, 160)}` : '';
+        throw refused(failed(r.status === 401 || r.status === 403 ? 'needs_scope' : 'engine_failure', r.status ? `bluesky createRecord HTTP ${r.status}${why}` : 'bluesky createRecord: fetch failed, the post is not there'));
+      },
+    });
+    await keep({ blueskyPostId: String(done.json.uri), status: 'posted', postedAt: new Date().toISOString() });
+    say(true, { id: post.blueskyPostId });
+  } catch (err) {
+    say(false, { errorCode: err.code || 'engine_failure', errorMessage: String(err.message || err).slice(0, 300) });
+  }
+}
+
+// Spec 34: the Radar reply-to-external write path (a post carrying post.radarReplyTo); a post of
+// the project's own takes sendPost below. It reached here only after a DISTINCT human approved the reply-post (the
 // approval gate + no-self-approval + never-auto-approve). createSession -> resolve the
 // target's { uri, cid } + thread root via getPosts -> createRecord an app.bsky.feed.post
 // with the reply block. Fail-closed: a gone/400/404 target => radar_target_gone; no
@@ -229,7 +416,7 @@ export async function cmdPublishDue(args) {
   for (const post of plan.posts || []) {
     if (args.only && post.id !== args.only) continue;
     if (!(post.platforms || []).includes('bluesky')) continue;
-    if (!post.radarReplyTo) continue; // bluesky fires ONLY Radar replies - never a general post
+    if (!post.radarReplyTo) { await sendPost({ abs, plan, post, now, pds, identifier, appPassword, args }); continue; }
     const rr = post.radarReplyTo;
     // WRONG-TARGET guard (safety review #3b): fire ONLY when the reply's source is this lane.
     if (rr.source !== 'bluesky') { RUN.results.push({ postId: post.id, platform: 'bluesky', action: 'publish', ok: false, errorCode: 'invalid_input', errorMessage: `radarReplyTo.source '${rr.source}' does not match the bluesky lane` }); continue; }
@@ -263,7 +450,9 @@ export async function cmdPublishDue(args) {
     const parentRef = { uri: parent.uri, cid: parent.cid };
     const rootRef = parent.record?.reply?.root ? parent.record.reply.root : parentRef;
     const record = { $type: 'app.bsky.feed.post', text: body, createdAt: new Date().toISOString(), reply: { root: rootRef, parent: parentRef } };
-    const cr = await radarHttp(`${pds}/xrpc/com.atproto.repo.createRecord`, { method: 'POST', headers: { Authorization: `Bearer ${session.jwt}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ repo: session.did, collection: 'app.bsky.feed.post', record }) });
+    const facets = linkFacets(body);
+    if (facets.length) record.facets = facets;
+    const cr = await createOnce({ pds, session, rkey: replyRecordKey(post.id), record });
     if (!cr.ok || !cr.json?.uri) { RUN.results.push({ postId: post.id, platform: 'bluesky', action: 'publish', ok: false, errorCode: (cr.status === 401 || cr.status === 403) ? 'needs_scope' : 'engine_failure', errorMessage: `bluesky createRecord HTTP ${cr.status}` }); continue; }
     post.blueskyPostId = String(cr.json.uri);
     post.status = 'posted';
@@ -372,7 +561,23 @@ export async function cmdMentions(args = {}) {
   Object.assign(RUN, await runLaneMentions('bluesky', args));
 }
 
-const COMMANDS = { radar: cmdRadar, 'publish-due': cmdPublishDue, 'radar-followup': cmdRadarFollowup, auth: cmdAuth, mentions: cmdMentions, 'radar-replies': cmdRadarReplies };
+// How many follow this account now (lib/follower-count.mjs). Takes no --plan.
+// The profile is public, so this needs no login, only the name of the account.
+async function cmdFollowers() {
+  const { radarHttp } = await import('../lib/radar.mjs');
+  const actor = readEnv('BLUESKY_HANDLE') || readEnv('BLUESKY_IDENTIFIER'); const known = readEnv('BLUESKY_APP_PASSWORD') && actor && !/.@/.test(actor) ? actor : null;
+  const base = (readEnv('BLUESKY_PUBLIC_API_URL') || BLUESKY_PUBLIC_API).replace(/\/+$/, '');
+  await readCounts(RUN, [{
+    platform: 'bluesky', id: known,
+    count: async () => {
+      const r = await radarHttp(`${base}/xrpc/app.bsky.actor.getProfile?${new URLSearchParams({ actor: known.replace(/^@/, '') })}`);
+      if (!r.ok) throw Object.assign(new Error(`bluesky getProfile HTTP ${r.status || 0} ${r.error || ''}`.trim()), { status: r.status });
+      return { count: r.json?.followersCount, id: r.json?.did };
+    },
+  }]);
+}
+
+const COMMANDS = { radar: cmdRadar, followers: cmdFollowers, 'publish-due': cmdPublishDue, 'radar-followup': cmdRadarFollowup, auth: cmdAuth, mentions: cmdMentions, 'radar-replies': cmdRadarReplies };
 
 function parseArgs(argv) {
   const args = { _: [] };

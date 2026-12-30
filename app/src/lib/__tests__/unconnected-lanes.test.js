@@ -47,6 +47,13 @@ describe('unconnectedLanes', () => {
       .toEqual([]);
   });
 
+  it('reads the reply-only lanes Setup has no card for: a Bluesky reply waits for Bluesky', () => {
+    const rows = [{ platform: 'reddit', status: 'connected' }];
+    const withReply = (status) => ({ ...setup(rows), replyLanes: [{ platform: 'bluesky', status }] });
+    expect(unconnectedLanes({ platforms: ['bluesky'] }, withReply('incomplete'))).toEqual(['bluesky']);
+    expect(unconnectedLanes({ platforms: ['bluesky'] }, withReply('connected'))).toEqual([]);
+  });
+
   it('is empty while setup has not loaded, so the UI never flashes a false hand-off', () => {
     expect(unconnectedLanes({ platforms: ['reddit'] }, undefined)).toEqual([]);
     expect(unconnectedLanes({ platforms: ['reddit'] }, { platforms: [] })).toEqual([]);

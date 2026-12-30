@@ -44,12 +44,14 @@ import { fileURLToPath } from 'node:url';
 import { resolveMode, isMockableCommand } from '../lib/mode.mjs';
 import { enforceCeremonyClient } from '../lib/cli-client.mjs';
 import { handOffAfterCeremony } from '../lib/cli-cloud-handoff.mjs';
-import { recordAttempt } from '../lib/publish-hold.mjs';
+import { holdStops, recordAttempt } from '../lib/publish-hold.mjs';
+import { sendBlind } from '../lib/lost-answer.mjs';
 import { runMockCommand } from '../lib/drivers/mock-driver.mjs';
 import { isPollPost, pollOptions, pollDurationMinutes, pollMultiple, pollBlocker, pollBlockRow, POLL_LANE_LIMITS } from '../lib/poll.mjs';
 import { isCarouselPost, carouselItems, carouselBlocker, carouselBlockRow } from '../lib/carousel.mjs';
 import { avSyncBlocker, avSyncBlockRow } from '../lib/assets.mjs';
 import { envPath } from '../lib/util.mjs';
+import { effectiveLaneText } from '../lib/capabilities.mjs';
 import { resolveCredential } from '../lib/cli-prompt.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -167,6 +169,13 @@ function appendAttempt(post, entry) {
 // Exported (mirrors scripts/reddit-social.mjs's RUN) so a test can drive cmdEdit
 // in-process with no network and read the accumulated result rows.
 export const RUN = { results: [] };
+
+// The attachments manifest beside files[n]. `description` is Discord's alt text (at most 1024
+// characters); every picture of an album shares the post's one description.
+export function attachmentList(paths, altText = '') {
+  const description = String(altText || '').trim().slice(0, 1024);
+  return paths.map((p, i) => ({ id: i, filename: path.basename(p), ...(description ? { description } : {}) }));
+}
 let JSON_MODE = false;
 let ACTOR = 'cli';
 
@@ -186,7 +195,7 @@ function resolveMediaPath(plan, post) {
 
 const isDiscord = (post) => (post.platforms || []).includes('discord');
 const isTextPost = (post) => post.type === 'text';
-const messageText = (post) => (post.dcCaption || post.caption || '').trim();
+const messageText = (post) => effectiveLaneText(post, 'discord');
 
 // Spec 14: rich embed card threaded onto the webhook payload (`embeds`). Returns
 // undefined when the post carries no dcEmbed, so a plain post's payload stays
@@ -277,10 +286,11 @@ async function cmdPublishDue(args) {
     if (!isDiscord(post)) continue;
     if (post.executionMode !== 'fully-scheduled') continue;
     if (post.status !== 'planned') continue;
+    if (post.dcMessageId) continue; // out already; the post is still open for another network
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI runs; the scheduler's lanesOwed already drops a
     // held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'discord')) {
       console.log(`[skip] ${post.id}: publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry.`);
       continue;
     }
@@ -346,7 +356,6 @@ async function cmdPublishDue(args) {
 
     console.log(`[info] ${post.id}: publishing ${pollPost ? 'poll' : (carouselPost ? 'album' : (textPost ? 'message' : 'media'))} to Discord...`);
     try {
-      let result;
       const embeds = dcEmbedsFor(post);
       // Spec 26: forum/thread targeting - thread_id (an EXISTING thread) rides
       // the webhook URL as a query param; thread_name (a NEW forum thread) rides
@@ -357,41 +366,43 @@ async function cmdPublishDue(args) {
       const threadId = (post.dcThreadId || '').trim();
       const threadName = !threadId ? (post.dcThreadName || '').trim().slice(0, 100) : '';
       const postUrl = threadId ? `${webhookUrl()}?wait=true&thread_id=${encodeURIComponent(threadId)}` : `${webhookUrl()}?wait=true`;
-      if (pollPost) {
-        // Discord poll object: duration is in HOURS (1..768 = 32 days), so round the
-        // minutes up to the next whole hour and clamp to the ceiling.
-        const durationHours = Math.min(768, Math.max(1, Math.ceil(pollDurationMinutes(post) / 60)));
-        result = await discord('POST', postUrl, {
-          body: {
-            content: text,
-            poll: {
-              // The question is already <=300 chars (pollBlocker blocked it otherwise) -
-              // no silent truncation here; an over-length question surfaced an
-              // invalid_poll row above.
-              question: { text },
-              answers: pollOptions(post).map((o) => ({ poll_media: { text: o } })),
-              duration: durationHours,
-              allow_multiselect: pollMultiple(post),
+      const result = await sendBlind({ abs, post, lane: 'discord', idField: 'dcMessageId', idOf: (r) => r?.id, call: async () => {
+        if (pollPost) {
+          // Discord poll object: duration is in HOURS (1..768 = 32 days), so round the
+          // minutes up to the next whole hour and clamp to the ceiling.
+          const durationHours = Math.min(768, Math.max(1, Math.ceil(pollDurationMinutes(post) / 60)));
+          return discord('POST', postUrl, {
+            body: {
+              content: text,
+              poll: {
+                // The question is already <=300 chars (pollBlocker blocked it otherwise) -
+                // no silent truncation here; an over-length question surfaced an
+                // invalid_poll row above.
+                question: { text },
+                answers: pollOptions(post).map((o) => ({ poll_media: { text: o } })),
+                duration: durationHours,
+                allow_multiselect: pollMultiple(post),
+              },
+              ...(threadName ? { thread_name: threadName } : {}),
             },
-            ...(threadName ? { thread_name: threadName } : {}),
-          },
-        });
-      } else if (carouselPost) {
-        // A native album: files[0..n] + an attachments manifest so all N media render on
-        // ONE message (Discord shows a gallery). The caption is the message content.
-        const form = new FormData();
-        const attachments = carouselPaths.map((p, i) => ({ id: i, filename: path.basename(p) }));
-        form.append('payload_json', JSON.stringify({ content: text || '', attachments, ...(embeds ? { embeds } : {}), ...(threadName ? { thread_name: threadName } : {}) }));
-        carouselPaths.forEach((p, i) => form.append(`files[${i}]`, new Blob([fs.readFileSync(p)]), path.basename(p)));
-        result = await discord('POST', postUrl, { form });
-      } else if (textPost) {
-        result = await discord('POST', postUrl, { body: { content: text, ...(embeds ? { embeds } : {}), ...(threadName ? { thread_name: threadName } : {}) } });
-      } else {
-        const form = new FormData();
-        form.append('payload_json', JSON.stringify({ content: text || '', ...(embeds ? { embeds } : {}), ...(threadName ? { thread_name: threadName } : {}) }));
-        form.append('files[0]', new Blob([fs.readFileSync(mediaPath)]), path.basename(mediaPath));
-        result = await discord('POST', postUrl, { form });
-      }
+          });
+        } else if (carouselPost) {
+          // A native album: files[0..n] + an attachments manifest so all N media render on
+          // ONE message (Discord shows a gallery). The caption is the message content.
+          const form = new FormData();
+          const attachments = attachmentList(carouselPaths, post.altText);
+          form.append('payload_json', JSON.stringify({ content: text || '', attachments, ...(embeds ? { embeds } : {}), ...(threadName ? { thread_name: threadName } : {}) }));
+          carouselPaths.forEach((p, i) => form.append(`files[${i}]`, new Blob([fs.readFileSync(p)]), path.basename(p)));
+          return discord('POST', postUrl, { form });
+        } else if (textPost) {
+          return discord('POST', postUrl, { body: { content: text, ...(embeds ? { embeds } : {}), ...(threadName ? { thread_name: threadName } : {}) } });
+        } else {
+          const form = new FormData();
+          form.append('payload_json', JSON.stringify({ content: text || '', ...((post.altText || '').trim() ? { attachments: attachmentList([mediaPath], post.altText) } : {}), ...(embeds ? { embeds } : {}), ...(threadName ? { thread_name: threadName } : {}) }));
+          form.append('files[0]', new Blob([fs.readFileSync(mediaPath)]), path.basename(mediaPath));
+          return discord('POST', postUrl, { form });
+        }
+      } });
       const messageId = result?.id;
       if (!messageId) throw new Error(`post returned no message id: ${JSON.stringify(result).slice(0, 200)}`);
 
@@ -404,9 +415,9 @@ async function cmdPublishDue(args) {
       console.log(`[ok] ${post.id}: published on Discord (message ${messageId}).`);
       published += 1;
     } catch (err) {
-      appendAttempt(post, { ts: new Date().toISOString(), platform: 'discord', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
+      appendAttempt(post, { ts: new Date().toISOString(), platform: 'discord', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
-      RUN.results.push({ postId: post.id, platform: 'discord', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300) });
+      RUN.results.push({ postId: post.id, platform: 'discord', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300) });
       console.error(`[err] ${post.id}: Discord publish failed - ${err.message}`);
       continue;
     }

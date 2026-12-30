@@ -28,12 +28,12 @@ fs.writeFileSync(envPath(), [
   'YT_CLIENT_ID=c', 'YT_CLIENT_SECRET=s', 'YT_REFRESH_TOKEN=r', 'YT_CHANNEL_ID=UCours',
   'REDDIT_CLIENT_ID=c', 'REDDIT_CLIENT_SECRET=s', 'REDDIT_USERNAME=u', 'REDDIT_PASSWORD=p',
   'DISCORD_BOT_TOKEN=b', 'DISCORD_CHANNEL_ID=900',
-  'LINKEDIN_ACCESS_TOKEN=li', 'LINKEDIN_CMA=1',
+  'LINKEDIN_ACCESS_TOKEN=li', 'LINKEDIN_ORG_URN=urn:li:organization:1', 'LINKEDIN_CMA=1',
   'TELEGRAM_BOT_TOKEN=t', 'TELEGRAM_DISCUSSION_CHAT_ID=-100500',
   'WORDPRESS_SITE_URL=https://blog.example', 'WORDPRESS_USERNAME=w', 'WORDPRESS_APP_PASSWORD=p',
   'MASTODON_INSTANCE_URL=https://masto.example', 'MASTODON_ACCESS_TOKEN=m',
 ].join('\n') + '\n', { mode: 0o600 });
-const { runLaneComments, READ_CAPS, telegramThread, discordReplies, isOwnAuthor } = await import('../lib/comments.mjs');
+const { runLaneComments, runLaneReply, READ_CAPS, telegramThread, discordReplies, isOwnAuthor } = await import('../lib/comments.mjs');
 
 let routes = [];
 let calls = [];
@@ -162,6 +162,14 @@ try {
   r = await runLaneComments('linkedin', { id: 'urn:li:share:1' });
   ok(r.ok && r.items.length === 3 && r.items.find((i) => i.commentId.endsWith(',13)')).parentId === 'urn:li:comment:(urn:li:share:1,11)', 'LinkedIn: a comment on a comment arrives as a reply, only fetched where the summary says there is one');
   ok(calls.filter((u) => u.hostname === 'api.linkedin.com').length === 2, 'LinkedIn: no nested read for a comment without replies');
+  // An answer names the post in its body as well; LinkedIn refuses it otherwise (422, `object`).
+  for (const id of ['urn:li:share:1', undefined]) {
+    let sent = null;
+    reset();
+    route((u, init) => u.hostname === 'api.linkedin.com' && init.method === 'POST', (u, init) => { sent = JSON.parse(init.body); return json({ id: '99' }); });
+    r = await runLaneReply('linkedin', { 'comment-id': 'urn:li:comment:(urn:li:share:1,11)', text: 'Thank you', ...(id ? { id } : {}) });
+    ok(r.ok && sent.object === 'urn:li:share:1' && sent.parentComment === 'urn:li:comment:(urn:li:share:1,11)', `LinkedIn: an answer names its post ${id ? 'by the post id' : 'from the comment itself'}`);
+  }
 
   // ---- Telegram: only comments on THIS post, plus their reply chains ----------------------
   const fwd = (mid, channelMsg) => ({ message_id: mid, chat: { id: -100500 }, is_automatic_forward: true, forward_from_message_id: channelMsg, text: 'channel post copy' });

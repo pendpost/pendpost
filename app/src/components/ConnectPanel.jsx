@@ -11,14 +11,14 @@ import { recheckHealth, connectPlatform, connectStatus, errReason } from '../lib
 import { useT } from '../lib/i18n.js';
 import { fmtTime } from '../lib/format.js';
 import useRecheck from '../lib/useRecheck.js';
-import { humanizeConnect } from '../lib/failureCopy.js';
-import { INNER_SURFACE } from './ui.jsx';
+import { humanizeConnect, laneLabel } from '../lib/failureCopy.js';
+import { INNER_SURFACE, Modal, CloseButton } from './ui.jsx';
 import { TAP_TARGET } from './ui/recipes.js';
 import Field from './ui/Field.jsx';
 import ActionError from './ui/ActionError.jsx';
 
 // The same button recipes Setup uses (kept in step with Setup.jsx BTN / BTN_BRAND / BTN_GHOST).
-const BTN = `${TAP_TARGET} rounded-xl px-3 py-2 text-sm font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50`;
+const BTN = `${TAP_TARGET} rounded-xl px-3 py-2 text-sm font-bold transition disabled:opacity-50`;
 const BTN_BRAND = `${BTN} bg-brand text-white dark:bg-brand-light dark:text-zinc-900`;
 const BTN_GHOST = `${BTN} text-zinc-600 hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60`;
 // The look of an unavailable button that stays focusable (aria-disabled, the E3 pattern).
@@ -76,6 +76,8 @@ export function connectPlaceholder(field, t) {
 // the owner meets the problem, instead of a trip to Setup.
 export const IN_PLACE_RECONNECT_LANES = new Set(['nostr', 'telegram', 'discord', 'mastodon', 'wordpress', 'ghost']);
 
+const NEW_KEY_RELAYS = 'wss://relay.damus.io, wss://nos.lol';
+
 // The GUI Connect panel for an incomplete lane: collect the platform's secret(s) and
 // kick off the engine connect ceremony (POST /api/connect). The server never persists
 // the secret - the ENGINE writes the active client's .env (a 127.0.0.1 POST, stays on
@@ -84,8 +86,9 @@ export const IN_PLACE_RECONNECT_LANES = new Set(['nostr', 'telegram', 'discord',
 // flips Connected) AND the connect ceremony's own status (GET /api/connect/status) so it
 // is NEVER a dead-end: it surfaces the consent link (when the browser did not auto-open),
 // a "Check again" + a "Cancel" out, and flips to an actionable error on a hard failure or
-// a soft 180s cap. On 'error' a Retry re-runs connect(); the terminal path stays below
-// via TerminalAlternative ("prefer your terminal?").
+// a soft 180s cap. On 'error' a Retry re-runs connect().
+// `allowNewKey` (Nostr's first connect only): a person without a Nostr account can have the key
+// made here. The engine creates and stores it (createKey, lib/api.mjs); it never reaches this page.
 // `autoFocus`: focus the first field on mount, for a panel revealed by a click (the in-place
 // reconnect), so focus lands in the form that replaced the button instead of on the page.
 // `clientId` (optional): the project the ceremony is FOR. The fix-in-place modal passes the
@@ -93,10 +96,12 @@ export const IN_PLACE_RECONNECT_LANES = new Set(['nostr', 'telegram', 'discord',
 // `onConnected` (optional): called once the ceremony reports 'connected'. A Setup card does
 // not need it (the card re-renders when the lane flips); the fix-in-place modal closes on it,
 // and it is the only success signal for a lane with no health probe (bluesky).
-export function ConnectPanel({ platform, fields, interactive, submitLabel = null, autoFocus = false, clientId = null, onConnected = null }) {
+export function ConnectPanel({ platform, fields: allFields, interactive, submitLabel = null, autoFocus = false, clientId = null, onConnected = null, allowNewKey = false, check: checkValues = null }) {
   const t = useT();
   const queryClient = useQueryClient();
   const [values, setValues] = useState({});
+  const [newKey, setNewKey] = useState(false);
+  const fields = newKey ? allFields.filter((f) => f.key !== 'privateKey') : allFields;
   const [state, setState] = useState('idle'); // idle | connecting | waiting | error
   // { text, raw }: the plain sentence (humanizeConnect) and the engine's own line for the "?".
   const [error, setError] = useState(null);
@@ -111,7 +116,7 @@ export function ConnectPanel({ platform, fields, interactive, submitLabel = null
   const blank = (f) => !(values[f.key] || '').trim();
   const requiredFilled = fields.filter((f) => !f.optional && !f.preserveIfBlank).every((f) => !blank(f));
   const anyFilled = fields.some((f) => !blank(f));
-  const ready = requiredFilled && anyFilled;
+  const ready = newKey ? !(fields.some((f) => !f.optional && blank(f))) : requiredFilled && anyFilled;
   // D9 (the E3 pattern): an unavailable submit says why, in a line directly above it that is
   // also its description. The missing labels are the blank required fields; with nothing typed
   // yet (nostr, whose fields are all keep-if-blank) every non-optional field is named.
@@ -171,6 +176,9 @@ export function ConnectPanel({ platform, fields, interactive, submitLabel = null
   }, [state, platform, interactive, queryClient, t]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const connect = async () => {
+    // What a field can tell before anybody is asked (a name on Bluesky has a dot).
+    const wrong = checkValues?.(values);
+    if (wrong) { setState('error'); setError({ text: wrong, raw: null }); return; }
     setState('connecting');
     setError(null);
     setStatus(null);
@@ -179,6 +187,7 @@ export function ConnectPanel({ platform, fields, interactive, submitLabel = null
     try {
       const creds = {};
       for (const f of fields) creds[f.key] = (values[f.key] || '').trim();
+      if (newKey) creds.createKey = true;
       await connectPlatform(platform, creds, ...scope); // 200 started, or throws on a 400 validation reject
       setState('waiting');
       // Fetch the ceremony status ONCE immediately so the consent link (or an already-
@@ -208,9 +217,24 @@ export function ConnectPanel({ platform, fields, interactive, submitLabel = null
   // "Cancel": stop polling and restore the form (back to idle).
   const cancel = () => { setState('idle'); setError(null); };
 
+  // Two public relays come filled in: someone without a key has no relays either.
+  const toggleNewKey = () => {
+    if (!newKey && !(values.relays || '').trim()) set('relays', NEW_KEY_RELAYS);
+    set('privateKey', '');
+    setNewKey(!newKey);
+  };
+
   const busy = state === 'connecting' || state === 'waiting';
   return (
     <div className={`space-y-3 rounded-xl p-3 ${INNER_SURFACE}`} aria-busy={busy}>
+      {allowNewKey ? (
+        <div className="space-y-1">
+          {newKey ? <p className="text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-300">{t('connect.nostrNew.note')}</p> : null}
+          <button type="button" onClick={toggleNewKey} disabled={busy} className={`${TAP_TARGET} text-[11px] font-bold underline decoration-zinc-400 underline-offset-2 hover:decoration-zinc-700 disabled:opacity-50 dark:decoration-zinc-500 dark:hover:decoration-zinc-300`}>
+            {t(newKey ? 'connect.nostrNew.own' : 'connect.nostrNew.create')}
+          </button>
+        </div>
+      ) : null}
       {fields.map((f, i) => (
         <Field
           key={f.key}
@@ -251,7 +275,7 @@ export function ConnectPanel({ platform, fields, interactive, submitLabel = null
                 href={status.authUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className={`${TAP_TARGET} inline-flex items-center gap-1 text-[11px] font-bold underline decoration-zinc-400 underline-offset-2 hover:decoration-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:decoration-zinc-500 dark:hover:decoration-zinc-300`}
+                className={`${TAP_TARGET} inline-flex items-center gap-1 text-[11px] font-bold underline decoration-zinc-400 underline-offset-2 hover:decoration-zinc-700 dark:decoration-zinc-500 dark:hover:decoration-zinc-300`}
               >
                 <ExternalLink size={12} aria-hidden="true" />
                 {t('connect.openSignIn')}
@@ -309,5 +333,49 @@ export function ConnectPanel({ platform, fields, interactive, submitLabel = null
         {state === 'waiting' ? t('connect.waiting') : state === 'error' ? (error?.text || t('connect.failed')) : ''}
       </span>
     </div>
+  );
+}
+
+// A name on Bluesky has a dot (or is an e-mail address): said before Bluesky is asked.
+export const blueskyNameCheck = (t) => (v) => (/[.@]/.test((v.identifier || '').trim().replace(/^@/, '')) ? null : t('net.bs.needsDot'));
+
+// The connect modal: the ConnectPanel right where the owner meets the problem (a post, a Radar
+// notice, a reply network), scoped to `clientId` when given. Escape closes THIS
+// modal only (a capture listener stops it before the post detail's own Escape closes that).
+export function ConnectModal({ lane, clientId, onClose, onConnected }) {
+  const t = useT();
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose]);
+  const name = laneLabel(lane);
+  const def = CONNECT_FIELDS[lane];
+  return (
+    <Modal onClose={onClose} label={t('issue.connect.title', { lane: name })} width="max-w-md">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <h2 className="text-base font-bold tracking-tight">{t('issue.connect.title', { lane: name })}</h2>
+          <p className="text-xs text-zinc-600 dark:text-zinc-300">
+            {lane === 'bluesky' ? t('issue.connect.blueskyHint') : t('issue.connect.hint')}
+          </p>
+        </div>
+        <CloseButton onClose={onClose} label={t('issue.connect.close')} />
+      </div>
+      <ConnectPanel
+        platform={lane}
+        fields={def.fields}
+        interactive={def.interactive}
+        submitLabel={t('issue.fix.connect')}
+        autoFocus
+        clientId={clientId}
+        onConnected={onConnected}
+        check={lane === 'bluesky' ? blueskyNameCheck(t) : null}
+      />
+    </Modal>
   );
 }

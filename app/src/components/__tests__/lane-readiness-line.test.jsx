@@ -1,10 +1,11 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import LaneReadinessLine, { SETUP_LANE, BLUESKY_ENV_VAR } from '../radar/LaneReadinessLine.jsx';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import LaneReadinessLine, { SETUP_LANE } from '../radar/LaneReadinessLine.jsx';
 import { I18nProvider } from '../../lib/i18n.js';
 import { TooltipProvider } from '../ui/Tooltip.jsx';
-import { TAP_TARGET } from '../ui/recipes.js';
+import { ConfirmProvider } from '../ui/confirm.jsx';
 import { replyLaneState } from '../../lib/format.js';
 
 // LaneReadinessLine is the ONE presentational unit for a reply lane's state + its single
@@ -16,6 +17,8 @@ import { replyLaneState } from '../../lib/format.js';
 const engageProbeMock = vi.fn(() => Promise.resolve({ ok: true, usable: true }));
 const engageConfirmHandleMock = vi.fn(() => Promise.resolve({ ok: true }));
 const resumeLaneMock = vi.fn(() => Promise.resolve({ ok: true }));
+const engageLoginMock = vi.fn(() => Promise.resolve({ ok: true, opened: true }));
+const connectPlatformMock = vi.fn(() => Promise.resolve({ ok: true }));
 
 vi.mock('../../lib/api.js', async (importOriginal) => {
   // The REAL error helpers (the one plain path), never a stub that could drift from it.
@@ -24,6 +27,10 @@ vi.mock('../../lib/api.js', async (importOriginal) => {
     engageProbe: (...a) => engageProbeMock(...a),
     engageConfirmHandle: (...a) => engageConfirmHandleMock(...a),
     resumeLane: (...a) => resumeLaneMock(...a),
+    engageLogin: (...a) => engageLoginMock(...a),
+    connectPlatform: (...a) => connectPlatformMock(...a),
+    connectStatus: () => Promise.resolve({ ok: true, state: 'connected' }),
+    recheckHealth: () => Promise.resolve({ ok: true }),
     errText: real.errText,
     errAlert: real.errAlert,
     errReason: real.errReason,
@@ -33,9 +40,13 @@ vi.mock('../../lib/api.js', async (importOriginal) => {
 function renderLine(props) {
   return render(
     <I18nProvider>
-      <TooltipProvider>
-        <LaneReadinessLine label="Mastodon" clientName="Acme" onNavigate={props?.onNavigate} onRefresh={props?.onRefresh} {...props} />
-      </TooltipProvider>
+      <QueryClientProvider client={new QueryClient()}>
+        <TooltipProvider>
+          <ConfirmProvider>
+            <LaneReadinessLine label="Mastodon" clientName="Acme" onNavigate={props?.onNavigate} onRefresh={props?.onRefresh} {...props} />
+          </ConfirmProvider>
+        </TooltipProvider>
+      </QueryClientProvider>
     </I18nProvider>,
   );
 }
@@ -44,6 +55,8 @@ beforeEach(() => {
   engageProbeMock.mockClear();
   engageConfirmHandleMock.mockClear();
   resumeLaneMock.mockClear();
+  engageLoginMock.mockClear();
+  connectPlatformMock.mockClear();
 });
 
 // ONE judge for a reply lane's readiness word (final-a6): the Radar lane list and the Settings
@@ -75,11 +88,11 @@ describe('replyLaneState: the one readiness judge both surfaces call', () => {
 });
 
 describe('LaneReadinessLine: the credential fact before any probe', () => {
-  it('bluesky with no app password and nothing probed: Not connected + the copy .env route, never Not checked yet', () => {
+  it('bluesky with no app password and nothing probed: Not connected + its own Connect, never Not checked yet', () => {
     renderLine({ lane: 'bluesky', label: 'Bluesky', runtime: { reason: 'checking', credential: 'none' } });
     expect(screen.getByText('Not connected')).toBeInTheDocument();
     expect(screen.queryByText('Not checked yet')).toBeNull();
-    expect(screen.getByRole('button', { name: /copy config lines/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeInTheDocument();
   });
   it('a Setup-card lane with nothing stored: Not connected + Connect', () => {
     renderLine({ lane: 'reddit', label: 'Reddit', runtime: { reason: 'checking', credential: 'none' } });
@@ -121,46 +134,51 @@ describe('LaneReadinessLine: reason -> line + one action', () => {
     expect(onNavigate).toHaveBeenCalledWith('setup', SETUP_LANE.reddit);
   });
 
-  // fd798592: the env var name left the inline line on every surface. judge round 2: the
-  // detail sits behind a VISIBLE "?" trigger (InfoTip: hover, tap, keyboard), and the row is no
-  // longer a dead end - it carries the Radar notice's one route, "Copy .env lines".
-  it('no_credential on bluesky (no Setup card): Not connected, env vars behind the ? trigger, one copy action, never a dead Connect', async () => {
+  it('no_credential on bluesky (no Setup card): Connect asks for its two values right here, then checks', async () => {
     const user = userEvent.setup();
-    const writeText = vi.fn(() => Promise.resolve());
-    Object.defineProperty(window.navigator, 'clipboard', { value: { writeText }, configurable: true });
-    renderLine({ lane: 'bluesky', label: 'Bluesky', runtime: { reason: 'no_credential' } });
+    const onNavigate = vi.fn();
+    renderLine({ lane: 'bluesky', label: 'Bluesky', runtime: { reason: 'no_credential' }, onNavigate });
     expect(screen.getByText('Not connected')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
-    expect(screen.queryByText(new RegExp(BLUESKY_ENV_VAR), { ignore: '.sr-only' })).not.toBeInTheDocument();
-    const info = screen.getByRole('button', { name: /more about this/i });
-    for (const cls of TAP_TARGET.split(' ')) expect(info.className).toContain(cls);
-    await user.click(info); // a tap / Enter opens it, not only hover
-    await waitFor(() => expect(document.querySelector('[data-infotip-content]')).toHaveTextContent('BLUESKY_IDENTIFIER, BLUESKY_APP_PASSWORD'));
-    const copy = screen.getByRole('button', { name: /copy config lines/i });
-    for (const cls of TAP_TARGET.split(' ')) expect(copy.className).toContain(cls);
-    await user.click(copy);
-    expect(writeText).toHaveBeenCalledWith('BLUESKY_IDENTIFIER=\nBLUESKY_APP_PASSWORD=');
-    expect(await screen.findByText(/^copied$/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    const dialog = within(await screen.findByRole('dialog', { name: /connect bluesky/i }));
+    await user.type(dialog.getByLabelText('Handle or email'), 'acme.bsky.social');
+    await user.type(dialog.getByLabelText('App password'), 'abcd-efgh-ijkl-mnop');
+    await user.click(dialog.getByRole('button', { name: /^connect$/i }));
+    expect(connectPlatformMock).toHaveBeenCalledWith('bluesky', { identifier: 'acme.bsky.social', appPassword: 'abcd-efgh-ijkl-mnop' });
+    await waitFor(() => expect(engageProbeMock).toHaveBeenCalledWith('bluesky'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onNavigate).not.toHaveBeenCalled();
   });
 
-  // Final judge (release round): at 375px the copy action wraps under "Not connected ?" and its
-  // 44px box covered the lower half of the "?" (measured unobstructed 44x26). A row that holds
-  // the "?" wraps with a 24px row gap, so the two boxes meet instead of overlapping; a line with
-  // no "?" keeps the tight gap (the gap only exists once the row actually wraps).
-  it('a line with the ? trigger wraps with room for both 44px boxes; a plain line keeps the tight gap', () => {
-    const { unmount } = renderLine({ lane: 'bluesky', label: 'Bluesky', runtime: { reason: 'no_credential' } });
-    const info = screen.getByRole('button', { name: /more about this/i });
-    const row = info.closest('span.flex');
-    expect(row.className).toMatch(/\bgap-y-6\b/);
-    unmount();
-    renderLine({ lane: 'reddit', label: 'Reddit', runtime: { reason: 'no_credential' } });
-    const plain = screen.getByRole('button', { name: 'Connect' }).closest('span.flex');
-    expect(plain.className).toMatch(/\bgap-y-1\b/);
-  });
-
-  it('not_logged_in: names the platform + Check again probes', async () => {
+  // The sign-in runs a program on the owner's computer: never without the question before it.
+  it('Sign in: asks first, says what happens, opens the window only after a yes', async () => {
+    const user = userEvent.setup();
     renderLine({ lane: 'linkedin', label: 'LinkedIn', runtime: { reason: 'not_logged_in' } });
-    expect(screen.getByText(/Not logged in/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    let dialog = within(await screen.findByRole('dialog', { name: 'Sign in to LinkedIn?' }));
+    expect(dialog.getByText(/its own Chrome window/)).toBeInTheDocument();
+    expect(engageLoginMock).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole('button', { name: /cancel/i }));
+    expect(engageLoginMock).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    dialog = within(await screen.findByRole('dialog', { name: 'Sign in to LinkedIn?' }));
+    await user.click(dialog.getByRole('button', { name: 'Open window' }));
+    expect(engageLoginMock).toHaveBeenCalledWith('linkedin');
+    expect(await screen.findByText(/The Chrome window is opening/)).toBeInTheDocument();
+  });
+
+  it('Sign in without Chrome on this computer says so', async () => {
+    const user = userEvent.setup();
+    engageLoginMock.mockRejectedValueOnce(Object.assign(new Error('raw'), { reason: 'no_chrome' }));
+    renderLine({ lane: 'x', label: 'X', runtime: { reason: 'wrong_account', handleSeen: 'other' } });
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await user.click(await screen.findByRole('button', { name: 'Open window' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Google Chrome is not on this computer. Install it, then try again.');
+  });
+
+  it('not_logged_in: says so + Check again probes', async () => {
+    renderLine({ lane: 'linkedin', label: 'LinkedIn', runtime: { reason: 'not_logged_in' } });
+    expect(screen.getByText('Not signed in')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Check again' }));
     expect(engageProbeMock).toHaveBeenCalledWith('linkedin');
   });
@@ -183,12 +201,6 @@ describe('LaneReadinessLine: reason -> line + one action', () => {
     expect(screen.getByText(/Cooling down/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Resume now' }));
     expect(resumeLaneMock).toHaveBeenCalledWith('reddit');
-  });
-
-  it('copyOnly: says draft-only, offers no arm action (capability truth)', () => {
-    renderLine({ lane: 'x', label: 'X', copyOnly: true, runtime: { reason: 'ready' } });
-    expect(screen.getByText('Draft only, no auto-reply here')).toBeInTheDocument();
-    expect(screen.queryByRole('button')).toBeNull();
   });
 });
 

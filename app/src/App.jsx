@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Languages, Moon, Sun, ServerOff, TriangleAlert, XCircle, CalendarDays, LayoutGrid, List, FlaskConical, Eye, EyeOff, Menu, Rows2, Rows3 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Languages, Moon, Sun, ServerOff, TriangleAlert, XCircle, CalendarDays, LayoutGrid, List, Folder, Menu, Rows2, Rows3, CalendarClock, CalendarPlus } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSetupByClient } from './lib/setupByClient.js';
-import { usePlans, usePlansAll, useSignalsAll, useActivityAll, useInsightsAll, useCommentInboxAll, useAccounts, useActiveClient, useSetActiveClient, usePendpostHealth, useConfig, useInsights, recheckHealth, setCampaignInternal } from './lib/api.js';
-import { useT, useLocale, useSetLocale, useAdoptLocale, hasStoredLocale } from './lib/i18n.js';
+import { usePlans, usePlansAll, useSignalsAll, useActivityAll, useCommentInboxAll, useAccounts, useActiveClient, useSetActiveClient, usePendpostHealth, useConfig, useInsights, recheckHealth } from './lib/api.js';
+import { firstFreeOn, useNextSlot } from './lib/slots.js';
+import { useT, tCount, useLocale, useSetLocale, useAdoptLocale, hasStoredLocale } from './lib/i18n.js';
 import { applyAccent, clientAccent, DEFAULT_ACCENT } from './lib/theme.js';
 import { useReschedule } from './lib/useReschedule.js';
 import { useDeliveryState, useInvalidateCloud } from './lib/cloud.js';
-import { startOfWeek, addDays, fmtRange, fmtRangeShort, fmtMonthYear, prettyCampaign, presentPlatforms, matchesFilters, statusCounts, isLate, moveToDayTarget, activeCampaigns, setupIdOf, applySidebarWidth, getSidebarWidth, isActionable, getPlannerDensity, setPlannerDensity, setProjectDateFormat, setOverdueGraceSeconds } from './lib/format.js';
+import { startOfWeek, addDays, fmtRange, fmtRangeShort, fmtMonthYear, setCampaignNames, localDayKey, getWeekSlots, setWeekSlots, presentPlatforms, matchesFilters, statusCounts, isLate, moveToDayTarget, setupIdOf, fmtInt, applySidebarWidth, getSidebarWidth, isActionable, getPlannerDensity, setPlannerDensity, setProjectDateFormat, setOverdueGraceSeconds } from './lib/format.js';
 import { mergeInboxAll } from './lib/replies.js';
+import { COUNT, ReplyNumbers, useRadarCounts } from './components/radar/ReplyNumbers.jsx';
 import { AuroraBackground, NoiseOverlay, FilterChip } from './components/ui.jsx';
-import { TooltipProvider, Tip } from './components/ui/Tooltip.jsx';
+import { TooltipProvider } from './components/ui/Tooltip.jsx';
 import { useConfirm } from './components/ui/confirm.jsx';
 import { makeClientSwitchGuard } from './lib/clientSwitchGuard.js';
 import { MultiSelectDropdown } from './components/ui/MultiSelectDropdown.jsx';
@@ -21,7 +23,7 @@ import UpdateToast from './components/UpdateToast.jsx';
 import HumanizerReceipt from './components/HumanizerReceipt.jsx';
 import AppToast, { showToast } from './components/AppToast.jsx';
 import DevReadonlyBadge from './components/DevReadonlyBadge.jsx';
-import { WeekView, MonthView, ListView, ListKeyboardShortcuts } from './components/Planner.jsx';
+import { WeekView, MonthView, ListView, ListKeyboardShortcuts, NothingPlanned } from './components/Planner.jsx';
 import PostDetail from './components/PostDetail.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
 import Assets from './components/Assets.jsx';
@@ -31,6 +33,7 @@ import Composer from './components/Composer.jsx';
 import ThreadComposer from './components/ThreadComposer.jsx';
 import Insights from './components/Insights.jsx';
 import Freigaben, { KeyboardShortcuts } from './components/Freigaben.jsx';
+import { AgentBar, FullPermissionSign } from './components/AgentPermission.jsx';
 import Settings from './components/Settings.jsx';
 import Setup, { setupAttentionCount } from './components/Setup.jsx';
 import Clients from './components/Clients.jsx';
@@ -44,12 +47,19 @@ import { groupIssues, postIssue } from './lib/postIssue.js';
 import { systemRows, withoutSnoozed } from './lib/needsYou.js';
 import { lineFingerprint } from './lib/needsYouLine.js';
 import { usePlannerRunNow } from './components/PlannerRunNow.jsx';
+import CampaignMenu from './components/CampaignMenu.jsx';
+import MessagesPopover from './components/MessagesPopover.jsx';
+import { LeftPosts } from './components/PostingTimes.jsx';
+import PlannerGear from './components/PlannerGear.jsx';
+import { useBulk } from './components/bulk/useBulk.jsx';
+import { causeRows } from './lib/ownerCauses.js';
+import { useMessages } from './lib/ownerData.js';
+import CalendarAppPopover from './components/CalendarAppPopover.jsx';
+import { BTN_PRIMARY } from './components/ui/recipes.js';
 import { RowMenu } from './components/ui/RowMenu.jsx';
 import ActivityCheckNow from './components/ActivityCheckNow.jsx';
 import ConnectionStatus from './components/ConnectionStatus.jsx';
 import { TAP_TARGET, TAP_TARGET_Y } from './components/ui/recipes.js';
-import { FIELD_SURFACE } from './components/ui/tokens.js';
-import { Select } from './components/ui/Select.jsx';
 
 // Routable pages (hash-synced); composer/assets are still contextual overlays.
 const PAGES = ['planner', 'freigaben', 'activity', 'published', 'insights', 'radar', 'assets', 'setup', 'settings', 'clients', 'cloud'];
@@ -84,7 +94,14 @@ function useDarkMode() {
   return [dark, toggle];
 }
 
-const HEADER_BTN = 'flex items-center gap-1.5 rounded-xl bg-zinc-200/60 px-2.5 py-1.5 text-xs font-bold transition hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:hover:bg-zinc-700/60 focus-visible:ring-2 focus-visible:ring-brand';
+const HEADER_BTN = 'flex items-center gap-1.5 rounded-xl bg-zinc-200/60 px-2.5 py-1.5 text-xs font-bold transition hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:hover:bg-zinc-700/60';
+
+// Which page holds a setting now that used to stand in Settings, or null.
+function movedSetting(token) {
+  if (token === 'planner' || token === 'messages') return { page: 'planner', place: token };
+  if (token === 'engage' || token === 'radar' || String(token).startsWith('radar:')) return { page: 'radar', place: token === 'radar' ? 'gear' : token };
+  return null;
+}
 
 export default function App() {
   const t = useT();
@@ -269,6 +286,12 @@ export default function App() {
   // display preference (getPlannerDensity/setPlannerDensity mirror the card-accent
   // idiom); the local state bump re-renders the board, like Settings#cardAccent.
   const [density, setDensity] = useState(getPlannerDensity());
+  // Free slots in the week: the planner's "..." menu and Settings share one stored switch.
+  const [weekSlots, setWeekSlotsState] = useState(getWeekSlots());
+  // The gear changes looks that the board reads while it draws: a bump draws it again.
+  const [, setLook] = useState(0);
+  const [campaignMenuOpen, setCampaignMenuOpen] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [anchor, setAnchor] = useState(() => startOfWeek(new Date()));
   const [campaignFilter, setCampaignFilter] = useState('active');
   // Operator debug toggle: reveal internal (validation/test) campaigns that are
@@ -417,6 +440,8 @@ export default function App() {
     () => (allClients ? mergedCampaigns : plansData?.campaigns || []),
     [allClients, mergedCampaigns, plansData],
   );
+  // During render, so the first paint already has the campaigns' own names.
+  useMemo(() => setCampaignNames(campaigns), [campaigns]);
   // Radar "all projects" overview (issue 6 for the radar feed): the same fan-out
   // the planner/approvals use, but only the SIGNAL FEED merges - the per-client
   // control/summary strips (scan, jobs, GEO, next/last scan) stay single-client
@@ -451,18 +476,19 @@ export default function App() {
   );
   // Skeletons until the FIRST project's radar read resolves, then stream the rest.
   const radarAllLoading = radarAll && signalsAllQueries.length > 0 && signalsAllQueries.every((q) => q.isLoading);
-  // Radar "Replies to you" all-projects inbox: gated on the SAME radarAll as the signal feed.
+  // Radar "Replies to you" all-projects inbox: read on every page, for the number in the menu and at the posts.
   // Each per-client read carries posts[] groups and elsewhere[] items; lib/replies.js
   // mergeInboxAll stamps both with their project (so CommentInbox badges each row and threads
   // the clientId through its writes) and sums the unanswered counts for the segment label.
-  const commentInboxAllQueries = useCommentInboxAll(allClientsList, radarAll);
+  const commentInboxAllQueries = useCommentInboxAll(allClientsList, allClients);
   const radarInboxAll = useMemo(() => {
-    if (!radarAll) return null;
+    if (!allClients) return null;
     return mergeInboxAll(commentInboxAllQueries.map((q, i) => {
       const client = allClientsList[i];
       return { client: client ? { ...client, accent: clientAccent(client) || DEFAULT_ACCENT } : null, data: q.data };
     }));
-  }, [radarAll, commentInboxAllQueries, allClientsList]);
+  }, [allClients, commentInboxAllQueries, allClientsList]);
+  const replyCounts = useRadarCounts(allClients, radarInboxAll, radarAllSignals);
   // One quiet inline notice per client whose inbox read failed - never blocks the rest.
   const radarInboxAllFailed = useMemo(
     () => (radarAll
@@ -507,40 +533,6 @@ export default function App() {
   );
   // Skeletons until the FIRST project's activity read resolves, then stream the rest.
   const activityAllLoading = activityAll && activityAllQueries.length > 0 && activityAllQueries.every((q) => q.isLoading);
-  // Insights "all projects" overview (issue 6 for the metrics feed): the same fan-out,
-  // feed-only. Gated on the insights page so we do not fire N reads while elsewhere. Only
-  // the per-post `items` merge across projects (each stamped with its project so the row
-  // badges + re-scopes); the server-computed summary/account/metricLabels are per-client
-  // and stay out (Insights hides those strips in this mode). Each client feed is
-  // freshest-first, so the merge RE-SORTS by fetchedAt desc.
-  const insightsAll = allClients && page === 'insights';
-  const insightsAllQueries = useInsightsAll(allClientsList, insightsAll);
-  const insightsAllItems = useMemo(() => {
-    if (!insightsAll) return null;
-    const merged = [];
-    insightsAllQueries.forEach((q, i) => {
-      const client = allClientsList[i];
-      if (!client || !Array.isArray(q.data?.items)) return;
-      const accent = clientAccent(client) || DEFAULT_ACCENT;
-      for (const it of q.data.items) {
-        merged.push({ ...it, clientId: client.id, clientName: client.displayName, accent });
-      }
-    });
-    merged.sort((a, b) => (Date.parse(b.fetchedAt || 0) || 0) - (Date.parse(a.fetchedAt || 0) || 0));
-    return merged;
-  }, [insightsAll, insightsAllQueries, allClientsList]);
-  // One quiet inline notice per client whose insights read failed - never blocks the
-  // rest of the merged feed (mirrors radarAllFailed).
-  const insightsAllFailed = useMemo(
-    () => (insightsAll
-      ? insightsAllQueries
-        .map((q, i) => ({ q, client: allClientsList[i] }))
-        .filter(({ q, client }) => q.isError && client)
-      : []),
-    [insightsAll, insightsAllQueries, allClientsList],
-  );
-  // Skeletons until the FIRST project's insights read resolves, then stream the rest.
-  const insightsAllLoading = insightsAll && insightsAllQueries.length > 0 && insightsAllQueries.every((q) => q.isLoading);
   // The campaign scope feeding the visible views: the planner honours the
   // campaign-filter select; the approvals page defaults to active campaigns (its
   // own "Show archive" toggle widens it). presentTypes + posts derive from here.
@@ -556,11 +548,8 @@ export default function App() {
     });
   }, [campaigns, campaignFilter, page, showInternal]);
   const scopedPosts = useMemo(() => scopedCampaigns.flatMap((c) => c.posts || []), [scopedCampaigns]);
-  // The campaign the picker is scoped to (a concrete id, not active/all) - the
-  // per-campaign "mark internal" toggle acts on it. hasInternalCampaign gates the
-  // "Show internal" reveal so it only appears when there is something hidden.
+  // The campaign the picker is scoped to (a concrete id, not active/all).
   const pickedCampaign = useMemo(() => campaigns.find((c) => c.id === campaignFilter) || null, [campaigns, campaignFilter]);
-  const hasInternalCampaign = useMemo(() => campaigns.some((c) => c.internal), [campaigns]);
   // The operator-facing campaign set (internal hidden unless revealed) - shared by
   // every full-campaigns view (Published, Approvals, run-now) so they never leak a
   // validation campaign. The Composer keeps the full list (you may author into one).
@@ -671,13 +660,17 @@ export default function App() {
   // A failure line the viewer put away with "Keep the plan" stays out of the tray AND the count
   // until its retry time, or until a new failure arrives on it (lib/needsYou.js withoutSnoozed).
   const traySnoozes = useTraySnoozes();
+  // Causes of their own (a login that ends, the backup): beside the system rows, so they count in
+  // the one number. Another project's stay out of it, each on a line that names the project.
+  const { data: messages } = useMessages();
+  const ownerCauses = useMemo(() => causeRows(messages?.causes, { activeClientId, allClients }), [messages, activeClientId, allClients]);
   const traySystem = useMemo(
-    () => withoutSnoozed(systemRows(pendpostHealth, { posts: trayPosts, groups: trayGroups, setupFor: issueSetup, activeClientId, cloud: trayCloud }), traySnoozes, lineFingerprint),
-    [pendpostHealth, trayPosts, trayGroups, issueSetup, activeClientId, trayCloud, traySnoozes],
+    () => [...withoutSnoozed(systemRows(pendpostHealth, { posts: trayPosts, groups: trayGroups, setupFor: issueSetup, activeClientId, cloud: trayCloud }), traySnoozes, lineFingerprint), ...ownerCauses.own],
+    [pendpostHealth, trayPosts, trayGroups, issueSetup, activeClientId, trayCloud, traySnoozes, ownerCauses],
   );
   // Where the tray (or its folded icon) has a place: the planner with campaigns, or another
   // project that needs the owner (the zero-campaign first-run panel keeps its own checklist).
-  const trayHasPlace = page === 'planner' && (campaigns.length > 0 || trayGroups.some((g) => g.clientId && g.clientId !== activeClientId));
+  const trayHasPlace = page === 'planner' && (campaigns.length > 0 || ownerCauses.own.length > 0 || ownerCauses.others.length > 0 || trayGroups.some((g) => g.clientId && g.clientId !== activeClientId));
   const nextPost = useMemo(() => {
     const now = Date.now();
     return activePosts
@@ -706,6 +699,8 @@ export default function App() {
     return triagePosts.findIndex((p) => p.campaign === selectedKey.campaign && p.id === selectedKey.id);
   }, [triagePosts, selectedKey]);
 
+  // Every opening is a form of its own (its key): one post's text never lands in the next one.
+  const composerCount = useRef(0);
   const [composerReturn, setComposerReturn] = useState('planner');
   // Optional orderedList threads a triage list (prev/next); callers without one
   // open a single post (no triage nav). Both paths keep the {campaign,id} model.
@@ -728,8 +723,15 @@ export default function App() {
   // resolved to its setup id (facebook/instagram -> meta) for the card to match.
   // `opts.action` ('reconnect', from a post's fix button) rides along so Setup starts that
   // lane's reconnect on arrival: setupFocus becomes { lane, action }, a fresh object per call.
-  const navigateTo = (p, platform, opts = null) => {
+  // Settings that sit on the page they change (owner's pick 29.12.2026): which of their windows is
+  // open. A second arg on the Planner, Radar or Projects opens it on arrival.
+  const [placeOpen, setPlaceOpen] = useState(null);
+  const navigateTo = (page_, platform, opts = null, then = null) => leaveComposer(() => {
+    // Links from before the settings moved still arrive.
+    const moved = page_ === 'settings' && platform ? movedSetting(platform) : null;
+    const p = moved?.page || page_;
     closePost();
+    setPlaceOpen(moved?.place || (['planner', 'radar', 'clients'].includes(p) && platform) || null);
     setSetupFocus(p === 'setup' && platform
       ? (opts?.action ? { lane: setupIdOf(platform), action: opts.action } : setupIdOf(platform))
       : null);
@@ -741,7 +743,10 @@ export default function App() {
     // on arrival. Deep-links that WANT a filter (showOverdue) set it after this.
     setStatusFilter([]);
     setPage(p);
-  };
+    then?.();
+  });
+  // A number at a post in the Planner: Radar opens on that post's message that has waited longest.
+  const openReplies = (post) => navigateTo('radar', `replies:${post}`);
   // "Show me" from What's new (lib/spotJump.js): open the spot's page the way a sidebar
   // click does, and the List when the spot lives there. The jump itself then finds the
   // [data-spot] element and pulses it.
@@ -751,22 +756,11 @@ export default function App() {
     const onSpot = (e) => {
       const { page: p, view: v } = e.detail || {};
       if (!PAGES.includes(p)) return;
-      navigateRef.current(p);
-      if (v) setView(v);
+      navigateRef.current(p, null, null, () => { if (v) setView(v); });
     };
     window.addEventListener(SPOT_EVENT, onSpot);
     return () => window.removeEventListener(SPOT_EVENT, onSpot);
   }, []);
-  // Flag/unflag the currently-scoped campaign as internal. When hiding it while
-  // the debug view is off, snap the picker back to "active" so it never points at
-  // a now-hidden campaign. Refetch plans so every view reflects the new flag.
-  const markCampaignInternal = async (id, internal) => {
-    try {
-      await setCampaignInternal(id, internal);
-      if (internal && !showInternal) setCampaignFilter('active');
-      queryClient.invalidateQueries({ queryKey: ['plans'] });
-    } catch { /* surfaced by the row's own state elsewhere; keep the toolbar quiet */ }
-  };
   // Composer is a full page (not a slide-over): remember where we came from so
   // closing returns there, and clear the detail overlay when editing from it.
   // B9: an optional seed (e.g. from an asset card's "Attach to a post" CTA) pre-
@@ -780,44 +774,56 @@ export default function App() {
     // whitelist dropped any seed without a string mediaPath - so an album attach opened a
     // BLANK composer. That is the worst failure mode here, because it looks like a no-op
     // rather than an error.
-    const validSeed = seed && (typeof seed.mediaPath === 'string' || Array.isArray(seed.mediaItems) || typeof seed.caption === 'string')
+    const validSeed = seed && (typeof seed.mediaPath === 'string' || Array.isArray(seed.mediaItems) || typeof seed.caption === 'string' || typeof seed.scheduledAt === 'string')
       ? {
         ...(typeof seed.mediaPath === 'string' ? { mediaPath: seed.mediaPath } : {}),
         ...(Array.isArray(seed.mediaItems) ? { mediaItems: seed.mediaItems } : {}),
         ...(typeof seed.caption === 'string' ? { caption: seed.caption } : {}),
+        ...(typeof seed.scheduledAt === 'string' ? { scheduledAt: seed.scheduledAt } : {}),
         type: seed.type,
       }
       : undefined;
-    setComposer({ mode: 'create', seed: validSeed });
-    setComposerReturn(PAGES.includes(page) ? page : 'planner');
-    setPage('composer');
+    leaveComposer(() => {
+      setComposer({ n: (composerCount.current += 1), mode: 'create', seed: validSeed });
+      setComposerReturn(PAGES.includes(page) ? page : 'planner');
+      setPage('composer');
+    });
+  };
+  // A click on a day of the calendar: the form opens with that day, at its first free posting time.
+  const dayClick = useRef(false);
+  const newOnDay = async (day) => {
+    if (dayClick.current) return; // a double click opens one form
+    dayClick.current = true;
+    try {
+      const scheduledAt = await firstFreeOn(day, { campaign: pickedCampaign?.id || null });
+      openComposer(scheduledAt ? { scheduledAt } : undefined);
+    } finally { dayClick.current = false; }
   };
   // Thread composer: an X-only multi-tweet authoring surface that shares the
   // composer page slot via a `mode: 'thread'` discriminator. An optional seed
   // pre-fills the opener (e.g. from the single composer's "make a thread" hint).
   const openThreadComposer = (seed) => {
     const validSeed = seed && typeof seed.text === 'string' ? { text: seed.text } : undefined;
-    setComposer({ mode: 'thread', seed: validSeed });
-    setComposerReturn(PAGES.includes(page) ? page : 'planner');
-    setPage('composer');
-  };
-  // Evergreen recycle (dim-3 M1): seed a FRESH create-mode draft from a proven
-  // old post's caption + type + media, through the SAME gated openComposer/
-  // createPost path any new post uses. It never re-publishes or edits the live
-  // post - the owner reviews and approves the new draft in Freigaben as usual.
-  const recyclePost = (post) => {
-    openComposer({
-      caption: post.caption || '',
-      type: post.type,
-      ...(typeof post.media?.path === 'string' ? { mediaPath: post.media.path } : {}),
+    leaveComposer(() => {
+      setComposer({ n: (composerCount.current += 1), mode: 'thread', seed: validSeed });
+      setComposerReturn(PAGES.includes(page) ? page : 'planner');
+      setPage('composer');
     });
   };
-  const editComposer = (target) => {
-    setComposer({ mode: 'edit', post: target });
+  // Duplicate: the composer opens as a new draft with everything of this post in it, and asks for
+  // a time. Nothing is created before Save, and the original is never touched.
+  const duplicatePost = (target) => leaveComposer(() => {
+    setComposer({ n: (composerCount.current += 1), mode: 'create', seed: { copyOf: target } });
     setComposerReturn(PAGES.includes(page) ? page : 'planner');
     setSelectedKey(null);
     setPage('composer');
-  };
+  });
+  const editComposer = (target) => leaveComposer(() => {
+    setComposer({ n: (composerCount.current += 1), mode: 'edit', post: target });
+    setComposerReturn(PAGES.includes(page) ? page : 'planner');
+    setSelectedKey(null);
+    setPage('composer');
+  });
   const closeComposer = () => {
     setComposer(null);
     setPage(composerReturn);
@@ -826,6 +832,25 @@ export default function App() {
   // not state: the guard only samples it at the moment a switch is attempted,
   // and keystrokes in the composer must never re-render this tree.
   const composerDirtyRef = useRef(false);
+  // Every way out of a form goes through here. Text the browser keeps ('kept') is there again
+  // later, so he leaves at once; text it could not keep would be gone, so he is asked first.
+  const leaveComposer = (go) => {
+    if (page !== 'composer' || composerDirtyRef.current !== true) { go(); return; }
+    confirm({
+      title: t('composer.discard.title'),
+      body: t('composer.discard.body'),
+      confirmLabel: t('composer.discard.confirm'),
+      danger: true,
+    }).then((ok) => {
+      if (!ok) return;
+      composerDirtyRef.current = false;
+      go();
+    });
+  };
+  // "Keep writing" on the line that says a text is kept: opens the same form again.
+  const composerResume = useRef(null);
+  if (composer) composerResume.current = composer.mode === 'edit' ? () => editComposer(composer.post)
+      : composer.mode === 'thread' ? () => openThreadComposer() : () => openComposer();
   const setComposerDirty = useCallback((d) => { composerDirtyRef.current = d; }, []);
   const confirm = useConfirm();
   // The ONE dirty-composer guard both client-switch paths run (sidebar
@@ -835,15 +860,23 @@ export default function App() {
   // (docs/specs/multi-client.md anti-goal; ux-audit dim 4 gap 1). Confirm
   // discards the composer FIRST, then the caller switches; cancel stays put.
   const guardClientSwitch = makeClientSwitchGuard({
-    isComposerDirty: () => page === 'composer' && composerDirtyRef.current,
+    isComposerDirty: () => (page === 'composer' ? composerDirtyRef.current : false),
     confirmDiscard: () => confirm({
       title: t('app.switchGuard.title'),
       body: t('app.switchGuard.body', { client: activeClient?.displayName || t('clientSwitcher.noClient') }),
       confirmLabel: t('app.switchGuard.confirm'),
       danger: true,
     }),
-    discardComposer: () => { setComposerDirty(false); closeComposer(); },
+    // The line that says the text is kept offers no way back here: it belongs to the other project.
+    discardComposer: () => { composerResume.current = null; setComposerDirty(false); closeComposer(); },
   });
+  // A direct pick of one project, wherever it is made (palette, whose report): the guard first, and
+  // the all-projects scope ends (ClientSwitcher's own rule).
+  const pickOneProject = async (id) => {
+    if (!(await guardClientSwitch())) return;
+    setAllClients(false);
+    setActiveClient(id).catch(() => {});
+  };
   // One-shot intent from the client switcher's "Neues Projekt": the Projekte
   // page opens with the create form already showing, then consumes the flag.
   const [clientsCreateIntent, setClientsCreateIntent] = useState(false);
@@ -851,13 +884,13 @@ export default function App() {
   // to overdue, so the owner lands on exactly what needs attention. The chip counts
   // every project, so a late post in another project opens the all-projects scope
   // (which already names each post's project) instead of an empty single-project list.
-  const showOverdue = () => {
+  const showOverdue = () => leaveComposer(() => {
     if (!allClients && crossPosts.some((p) => p.clientId !== activeClientId && isLate(p))) setAllClients(true);
     setStatusFilter(['overdue']);
     setView('list');
     setCampaignFilter('all');
     setPage('planner');
-  };
+  });
   // The one fix a cloud issue row offers (header popover + Cloud page): 'reconnect' opens
   // Setup focused on that lane, 'open' opens the post. An issue can belong to a project the
   // owner is not viewing (the roll-up spans every always-on project), so re-scope first via
@@ -896,7 +929,11 @@ export default function App() {
   const navigateForProject = async (p, platform, opts, clientId) => {
     if (clientId && clientId !== activeClientId) {
       if (allClients) {
-        try { await setActiveClient(clientId); } catch { /* best-effort */ }
+        leaveComposer(async () => {
+          try { await setActiveClient(clientId); } catch { /* best-effort */ }
+          navigateTo(p, platform, opts);
+        });
+        return;
       } else if (!(await switchToProject(clientId))) return;
     }
     navigateTo(p, platform, opts);
@@ -916,10 +953,10 @@ export default function App() {
   // local day-key) and the existing unchanged-time no-op, returning null for
   // both. The shared hook handles native handoffs (FB scheduled post / YouTube
   // publishAt) escalating to a confirm.
-  const moveToDay = async ({ campaign, id, scheduledAt, clientId }, day) => {
-    const next = moveToDayTarget(scheduledAt, day);
+  const moveToDay = async (post, day) => {
+    const next = moveToDayTarget(post.scheduledAt, day);
     if (!next) return;
-    await reschedule({ campaign, id, clientId }, next.toISOString());
+    await reschedule(post, next.toISOString());
   };
 
   // FR1: the active client's Meta lane signals, normalized for timeChipTone. A
@@ -934,6 +971,20 @@ export default function App() {
   );
 
   const weekStart = view === 'week' ? anchor : null;
+  // One project only: a slot belongs to a project's own times and clock.
+  const slotsOn = weekSlots && page === 'planner' && view === 'week' && !allClients;
+  const weekSlotsQuery = useNextSlot(
+    { campaign: pickedCampaign?.id || null, date: weekStart ? localDayKey(weekStart) : null, days: 7, strict: true },
+    { enabled: slotsOn && Boolean(weekStart) },
+  );
+  const freeSlots = useMemo(
+    () => (slotsOn ? (weekSlotsQuery.data?.slots || []).filter((s) => !s.taken) : []),
+    [slotsOn, weekSlotsQuery.data],
+  );
+  // Campaigns exist, but none of them is active: the planner says so and offers the way on.
+  const noneActive = page === 'planner' && campaignFilter === 'active' && !isLoading && campaigns.length > 0 && !scopedCampaigns.length;
+  // No post anywhere in this project: the first free slot instead of "check the filters".
+  const nothingPlanned = !allClients && !isLoading && campaigns.length > 0 && campaigns.every((c) => !(c.posts || []).length);
   const navigate = (dir) => {
     if (view === 'week') setAnchor((a) => addDays(a, dir * 7));
     else setAnchor((a) => new Date(a.getFullYear(), a.getMonth() + dir, 1));
@@ -956,29 +1007,50 @@ export default function App() {
   // to the activity page so they never bleed onto planner/freigaben/published/
   // insights, which share the filter bar but not entry.ok/entry.action.
   const isActivity = page === 'activity';
-  const showFilterBar = page === 'planner' || page === 'freigaben' || page === 'activity' || page === 'published' || page === 'insights';
+  const showFilterBar = page === 'planner' || page === 'freigaben' || page === 'activity' || page === 'published';
   // Approvals and Radar carry no header card (UX round 10, F1): there it held only the page
   // title, the drawer trigger and the "..." menu, a whole panel of chrome above the page's own
   // first row. The title stays as an sr-only <h1> (the heading outline is unchanged) and the
   // two controls ride the page's first row instead: the FilterBar on Approvals, the Radar
   // title row on Radar. Every other page keeps its header. Radar keeps it while the server is
   // unreachable: the error panel replaces the page, and with it the row the controls ride.
-  const bareHeader = page === 'freigaben' || (page === 'radar' && !isError);
+  const bareHeader = page === 'freigaben' || ((page === 'radar' || page === 'insights') && !isError);
 
   // Narrow-only trigger for the off-canvas sidebar drawer; hidden on the lg+ rail. Controls the
   // #app-sidebar drawer. `cls` lets a host row add its own spacing.
   const drawerButton = (cls = '') => (
+    <>
     <button
       type="button"
       onClick={() => setSidebarOpen(true)}
-      aria-label={t('app.nav.openMenu')}
+      aria-label={replyCounts.total ? `${t('app.nav.openMenu')}, ${tCount(t, 'radar.one.waiting', replyCounts.total)}` : t('app.nav.openMenu')}
       aria-expanded={sidebarOpen}
       aria-controls="app-sidebar"
-      className={`${TAP_TARGET} flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60 focus-visible:ring-2 focus-visible:ring-brand lg:hidden ${cls}`}
+      className={`${TAP_TARGET} flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60 lg:hidden ${cls}`}
     >
       <Menu size={18} aria-hidden="true" />
+      {replyCounts.total ? <span data-menu-replies="" aria-hidden="true" className={`${COUNT} pointer-events-none absolute -right-1.5 -top-1.5 !min-w-4 !px-1 !text-[10px] !leading-4`}>{fmtInt(replyCounts.total)}</span> : null}
     </button>
+    {allClients ? null : <FullPermissionSign phone onDid={() => navigateTo('planner', 'messages')} />}
+    </>
   );
+
+  // Many posts at once (a table, an agent's drafts, one change): stands in the place of the list.
+  const bulk = useBulk({
+    clientId: activeClientId, project: activeClient?.displayName || null, campaigns, picked: pickedCampaign?.id || null, posting, accounts, allClients,
+    clients: clientsData?.clients || [], posts: allPosts, setupFor: issueSetup,
+    showWaiting: () => navigateTo('freigaben'),
+    onPlanner: page === 'planner',
+    toPlanner: (then) => { if (page === 'planner') then(); else navigateTo('planner', null, null, then); },
+    showDrafts: (into, status = 'draft') => {
+      const shown = campaigns.filter((c) => into.includes(c.id));
+      clearFilters();
+      setView('list');
+      setStatusFilter([status]);
+      if (into.length && !(campaignFilter === 'active' && shown.every((c) => c.active)) && campaignFilter !== 'all' && !(into.length === 1 && into[0] === campaignFilter)) setCampaignFilter(into.length === 1 ? into[0] : 'all');
+    },
+    drawer: drawerButton('order-first'),
+  });
 
   // The app's ONE overflow menu (owner decision 8, Nov 2026): run-now and card density on the
   // planner, then the delivery status, language and theme on every page. The delivery popover
@@ -994,12 +1066,13 @@ export default function App() {
       onShowAtRisk={showOverdue}
       onIssueAction={onCloudIssue}
       anchor={({ open: openStatus, Icon: DeliveryIcon, label: deliveryLabel, dot }) => (
+        <CalendarAppPopover open={calendarOpen && page === 'planner'} onOpenChange={setCalendarOpen} project={clientsData?.clients?.length > 1 ? activeClient?.displayName : null} clientId={activeClientId}>
         <div className="shrink-0">
           <RowMenu
             label={t('app.more')}
             stopPropagation={false}
             dot={dot}
-            triggerClassName={`flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-200/60 text-zinc-600 transition hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`}
+            triggerClassName={`flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-200/60 text-zinc-600 transition hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60`}
             items={[
               ...pageItems,
               ...(page === 'planner' ? runNow.items : []),
@@ -1012,12 +1085,21 @@ export default function App() {
                   setDensity(getPlannerDensity());
                 },
               },
+              page === 'planner' && view === 'week' && !allClients && {
+                key: 'week-slots',
+                label: t(weekSlots ? 'cal.week.hide' : 'cal.week.show'),
+                Icon: CalendarPlus,
+                run: () => { setWeekSlots(!weekSlots); setWeekSlotsState(!weekSlots); },
+              },
+              // After the menu has closed: its own outside click would close the popover again.
+              page === 'planner' && { key: 'calendar-app', label: t('ics.menu'), Icon: CalendarClock, run: () => { setTimeout(() => setCalendarOpen(true), 0); } },
               { key: 'delivery', label: deliveryLabel, Icon: DeliveryIcon, divider: page === 'planner' || pageItems.some(Boolean), run: openStatus },
               { key: 'language', label: locale === 'de-CH' ? t('app.lang.toEnglish') : t('app.lang.toGerman'), Icon: Languages, run: () => setLocale(locale === 'de-CH' ? 'en' : 'de-CH') },
               { key: 'theme', label: dark ? t('app.theme.toLight') : t('app.theme.toDark'), Icon: dark ? Sun : Moon, run: toggleDark },
             ]}
           />
         </div>
+        </CalendarAppPopover>
       )}
     />
   );
@@ -1025,6 +1107,7 @@ export default function App() {
 
   return (
     <TooltipProvider>
+    <ReplyNumbers counts={replyCounts} onOpen={openReplies}>
       <div className="relative min-h-dvh">
         <AuroraBackground />
         <NoiseOverlay />
@@ -1061,11 +1144,13 @@ export default function App() {
             setupIncomplete={setupAttentionCount(pendpostHealth?.setup)}
             activePage={page}
             open={sidebarOpen}
-            onNavigate={(p) => { closeSidebar(); navigateTo(p); }}
+            onNavigate={(p, place) => { closeSidebar(); navigateTo(p, place); }}
             onNew={(seed) => { closeSidebar(); openComposer(seed); }}
             onNewThread={(seed) => { closeSidebar(); openThreadComposer(seed); }}
             onOpenPost={(post, list) => { closeSidebar(); openPost(post, list); }}
-            onCreateProject={() => { closeSidebar(); setClientsCreateIntent(true); navigateTo('clients'); }}
+            fromTable={bulk.fromTable && { ...bulk.fromTable, onOpen: (s) => { closeSidebar(); bulk.fromTable.onOpen(s); } }}
+            fromAgent={bulk.fromAgent && { ...bulk.fromAgent, onOpen: () => { closeSidebar(); bulk.fromAgent.onOpen(); } }}
+            onCreateProject={() => { closeSidebar(); leaveComposer(() => { setClientsCreateIntent(true); navigateTo('clients'); }); }}
             onBeforeSwitchClient={guardClientSwitch}
             allClients={allClients}
             onAllClientsChange={setAllClients}
@@ -1076,6 +1161,7 @@ export default function App() {
           <SidebarResizer />
 
           <main className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto scrollbar-soft">
+            <AgentBar onNavigate={navigateTo} allClients={allClients} />
             {/* The "Needs you" tray (studio fix flow, package C; it replaced the Readiness
                 panel here): one line per thing the owner must do, each with its fix, and
                 nothing when there is nothing to do. The zero-campaign first-run panel below
@@ -1084,7 +1170,7 @@ export default function App() {
                 It sits FIRST on the planner, above the header (UX round 10): what needs the owner
                 reads before the week nav, and the filter bar then sits right on the calendar
                 it filters. */}
-            {trayHasPlace && !trayFold.collapsed ? (
+            {trayHasPlace && !trayFold.collapsed && !bulk.view ? (
               <NeedsYouTray
                 groups={trayGroupsInView}
                 system={traySystem}
@@ -1092,6 +1178,7 @@ export default function App() {
                 setupReady={pendpostHealth?.setup?.ready}
                 allClients={allClients}
                 activeClientId={activeClientId}
+                otherCauses={ownerCauses.others}
                 onNavigate={navigateForProject}
                 onOpenPost={openFromTray}
                 onEdit={editComposer}
@@ -1099,8 +1186,10 @@ export default function App() {
                 onCollapse={trayFold.collapse}
               />
             ) : null}
+            {bulk.view || (<>
             {bareHeader ? (
-              <h1 className="sr-only">{pageTitle(page)}</h1>
+              // Insights writes its own title in its first row.
+              page === 'insights' ? null : <h1 className="sr-only">{pageTitle(page)}</h1>
             ) : page !== 'composer' ? (
             // Below sm the header WRAPS (title row, then the icon row right-aligned): at
             // 375px the planner's controls overran one line, so the menu button and the
@@ -1115,13 +1204,13 @@ export default function App() {
                 // gap-1.5: Zurück/Weiter (32px) reach 6px past each side to their 44px box; Heute is
                 // already 55px wide, so 6px between them is exactly where the boxes meet.
                 <div className="flex min-w-0 shrink-0 items-center gap-1.5">
-                  <button type="button" onClick={() => navigate(-1)} aria-label={t('app.cal.back')} className={`${TAP_TARGET} flex h-8 w-8 items-center justify-center rounded-xl transition hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60 focus-visible:ring-2 focus-visible:ring-brand`}>
+                  <button type="button" onClick={() => navigate(-1)} aria-label={t('app.cal.back')} className={`${TAP_TARGET} flex h-8 w-8 items-center justify-center rounded-xl transition hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60`}>
                     <ChevronLeft size={16} aria-hidden="true" />
                   </button>
-                  <button type="button" onClick={goToday} className={`${TAP_TARGET} flex h-8 items-center rounded-xl px-2 text-xs font-bold transition hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60 focus-visible:ring-2 focus-visible:ring-brand`}>
+                  <button type="button" onClick={goToday} className={`${TAP_TARGET} flex h-8 items-center rounded-xl px-2 text-xs font-bold transition hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60`}>
                     {t('app.cal.today')}
                   </button>
-                  <button type="button" onClick={() => navigate(1)} aria-label={t('app.cal.next')} className={`${TAP_TARGET} flex h-8 w-8 items-center justify-center rounded-xl transition hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60 focus-visible:ring-2 focus-visible:ring-brand`}>
+                  <button type="button" onClick={() => navigate(1)} aria-label={t('app.cal.next')} className={`${TAP_TARGET} flex h-8 w-8 items-center justify-center rounded-xl transition hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60`}>
                     <ChevronRight size={16} aria-hidden="true" />
                   </button>
                   <h1 className="whitespace-nowrap font-display text-base font-bold">
@@ -1141,7 +1230,7 @@ export default function App() {
 
               {/* max-sm:gap-y-3: on a phone this cluster wraps into rows of 32px buttons with 44px
                   boxes, which only clear each other 12px apart. */}
-              <div className="ml-auto flex min-w-0 items-center gap-2 max-sm:flex-wrap max-sm:justify-end max-sm:gap-y-3">
+              <div className="ml-auto flex min-w-0 items-center gap-2 max-sm:flex-wrap max-sm:justify-end max-sm:gap-x-1.5 max-sm:gap-y-3">
                 {/* The active client is named by the always-visible sidebar
                     ClientSwitcher (and Cmd-K); on the base shell the header no
                     longer repeats it. The per-client ClientBand signage lives in
@@ -1164,7 +1253,7 @@ export default function App() {
                           onClick={() => setView(key)}
                           aria-label={label}
                           aria-pressed={view === key}
-                          className={`${TAP_TARGET_Y} flex h-full min-w-11 items-center justify-center gap-1.5 rounded-[10px] px-2.5 text-xs font-bold transition focus-visible:ring-2 focus-visible:ring-brand ${
+                          className={`${TAP_TARGET_Y} flex h-full min-w-11 items-center justify-center gap-1.5 rounded-[10px] px-2.5 text-xs font-bold transition ${
                             view === key ? 'bg-white text-brand shadow dark:bg-zinc-700 dark:text-brand-light' : 'text-zinc-500 dark:text-zinc-400'
                           }`}
                         >
@@ -1173,57 +1262,19 @@ export default function App() {
                         </button>
                       ))}
                     </div>
-                    <label className="sr-only" htmlFor="campaign-filter">
-                      {t('app.campaign.label')}
-                    </label>
-                    <Select
-                      id="campaign-filter"
-                      value={campaignFilter}
-                      onChange={(e) => setCampaignFilter(e.target.value)}
-                      wrapClassName="max-w-[10rem] max-sm:max-w-[7.5rem]"
-                      className={`${TAP_TARGET} h-8 rounded-xl px-2.5 text-xs font-bold ${FIELD_SURFACE} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`}
-                    >
-                      <option value="active">{t('app.campaign.active')}</option>
-                      <option value="all">{t('app.campaign.all')}</option>
-                      {/* Mandate F: only ACTIVE campaigns are listed by name here;
-                          archived ones stay reachable via the "All campaigns" mode.
-                          Internal (validation/test) campaigns are hidden unless the
-                          Show-internal toggle is on. */}
-                      {activeCampaigns(campaigns).filter((c) => showInternal || !c.internal).map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {prettyCampaign(c.id)}
-                        </option>
-                      ))}
-                    </Select>
-                    {/* Per-campaign internal flag: hide a scoped validation/test
-                        campaign from the operator views (or bring it back). */}
-                    {pickedCampaign ? (
-                      <Tip label={pickedCampaign.internal ? t('app.campaign.markVisible') : t('app.campaign.markInternal')}>
-                        <button
-                          type="button"
-                          onClick={() => markCampaignInternal(pickedCampaign.id, !pickedCampaign.internal)}
-                          aria-label={pickedCampaign.internal ? t('app.campaign.markVisible') : t('app.campaign.markInternal')}
-                          aria-pressed={pickedCampaign.internal}
-                          className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-zinc-200/60 text-zinc-500 transition hover:bg-zinc-300/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-zinc-800/60 dark:text-zinc-400 dark:hover:bg-zinc-700/60"
-                        >
-                          {pickedCampaign.internal ? <Eye size={14} aria-hidden="true" /> : <EyeOff size={14} aria-hidden="true" />}
-                        </button>
-                      </Tip>
-                    ) : null}
-                    {/* Reveal hidden internal campaigns across the views (debug). */}
-                    {hasInternalCampaign ? (
-                      <Tip label={t('app.campaign.showInternal')}>
-                        <button
-                          type="button"
-                          onClick={() => setShowInternal((v) => !v)}
-                          aria-label={t('app.campaign.showInternal')}
-                          aria-pressed={showInternal}
-                          className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${showInternal ? 'bg-brand/15 text-brand dark:text-brand-light' : 'bg-zinc-200/60 text-zinc-500 hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:text-zinc-400 dark:hover:bg-zinc-700/60'}`}
-                        >
-                          <FlaskConical size={14} aria-hidden="true" />
-                        </button>
-                      </Tip>
-                    ) : null}
+                    <CampaignMenu
+                      campaigns={campaigns}
+                      filter={campaignFilter}
+                      onFilter={setCampaignFilter}
+                      showInternal={showInternal}
+                      onShowInternal={(on) => {
+                        setShowInternal(on);
+                        if (!on && pickedCampaign?.internal) setCampaignFilter('active');
+                      }}
+                      manage={!allClients}
+                      open={campaignMenuOpen}
+                      onOpenChange={setCampaignMenuOpen}
+                    />
                   </>
                 ) : null}
                 {/* The ONE overflow menu (moreMenu, above). The old needs-you pill is gone: the
@@ -1239,6 +1290,13 @@ export default function App() {
                     seen={trayFold.seen}
                     onOpen={trayFold.open}
                   />
+                ) : null}
+                {page === 'planner' ? (
+                  <>
+                    <MessagesPopover open={placeOpen === 'messages'} onOpenChange={(on) => setPlaceOpen(on ? 'messages' : null)} activeClientId={activeClientId} onNavigate={navigateTo} />
+                    {/* The planner's settings are one project's, so all projects at once have no gear. */}
+                    {allClients ? null : <PlannerGear open={placeOpen === 'planner'} onOpenChange={(on) => setPlaceOpen(on ? 'planner' : null)} project={activeClient?.displayName || null} onLook={() => { setWeekSlotsState(getWeekSlots()); setLook((n) => n + 1); }} />}
+                  </>
                 ) : null}
                 {moreMenu}
               </div>
@@ -1320,7 +1378,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => q.refetch()}
-                      className="font-bold text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light"
+                      className="font-bold text-brand hover:underline dark:text-brand-light"
                     >
                       {t('clientSwitcher.retry')}
                     </button>
@@ -1338,7 +1396,7 @@ export default function App() {
                 (the Freigaben bulk bar, the Composer preview) pins to <main>, and nothing wide
                 can scroll the page sideways. The week/month grids scroll sideways in their own
                 wrapper below. */}
-            <div className="glass-panel flex shrink-0 grow flex-col overflow-x-clip rounded-2xl p-4">
+            <div className={`flex shrink-0 grow flex-col ${page === 'insights' && !isError ? '' : 'glass-panel overflow-x-clip rounded-2xl p-4'}`}>
               {/* The at-risk strip is GONE. It only ever appeared once the owner had
                   already filtered to overdue, so it restated the filter they had just
                   chosen; it carried no control (two <p> tags); its count already lives in
@@ -1347,6 +1405,7 @@ export default function App() {
                   missed its slot - in the same red. Each post now says which it is on its
                   own row (format.js publish-failed) and carries the reason and the way out
                   in its detail view. The count and the filter are unchanged. */}
+              {page === 'planner' && !composer && !allClients && placeOpen !== 'planner' ? <LeftPosts project={activeClientId} className="mb-3" /> : null}
               {isError ? (
                 <div className="grid h-full place-items-center">
                   <div className="max-w-sm space-y-2 text-center">
@@ -1358,21 +1417,21 @@ export default function App() {
                   </div>
                 </div>
               ) : page === 'activity' ? (
-                <ActivityView active={page === 'activity'} platformFilter={platformFilter} failuresOnly={failuresOnly} actionGroups={actionGroups} campaigns={campaigns} allClients={activityAll} allRows={activityAllRows} allFailed={activityAllFailed} allLoading={activityAllLoading} onOpenPost={openPost} onNavigate={navigateTo} onShowSystem={() => setActionGroups(['system'])} onClearFilters={clearFilters} />
+                <ActivityView active={page === 'activity'} platformFilter={platformFilter} failuresOnly={failuresOnly} actionGroups={actionGroups} campaigns={campaigns} allClients={activityAll} allRows={activityAllRows} allFailed={activityAllFailed} allLoading={activityAllLoading} agentDrafts={bulk.fromAgent} onOpenPost={openPost} onNavigate={navigateTo} onShowSystem={() => setActionGroups(['system'])} onClearFilters={clearFilters} />
               ) : page === 'published' ? (
-                <Published campaigns={visibleCampaigns} onOpen={openPost} platformFilter={platformFilter} isLoading={isLoading} evergreen={insightsData?.evergreen || []} onRecycle={recyclePost} />
+                <Published campaigns={visibleCampaigns} onOpen={openPost} platformFilter={platformFilter} isLoading={isLoading} evergreen={insightsData?.evergreen || []} onDuplicate={duplicatePost} />
               ) : page === 'freigaben' ? (
                 <Freigaben campaigns={visibleCampaigns} onOpen={openPost} onEdit={editComposer} platformFilter={platformFilter} typeFilter={effectiveTypeFilter} statusFilter={statusFilter} isLoading={isLoading} clientName={activeClient?.displayName} onNavigate={navigateForProject} onModeChange={setFreigabenMode} allProjects={allClients} />
               ) : page === 'insights' ? (
-                <Insights active={page === 'insights'} platformFilter={platformFilter} campaignFilter={campaignFilter} allClients={insightsAll} allItems={insightsAllItems} allFailed={insightsAllFailed} allLoading={insightsAllLoading} onOpenPost={openPost} onNavigate={navigateTo} />
+                <Insights active={page === 'insights'} allClients={allClients} onOneProject={pickOneProject} onOpenPost={openPost} onNavigate={navigateTo} lead={drawerButton('mr-1')} trail={moreMenu} />
               ) : page === 'assets' ? (
                 <Assets onAttach={openComposer} />
               ) : page === 'setup' ? (
-                <Setup focus={setupFocus} onNavigate={navigateTo} />
+                <Setup focus={setupFocus} onNavigate={navigateTo} activeClientId={activeClientId} />
               ) : page === 'settings' ? (
                 <Settings focus={settingsFocus} onNavigate={navigateTo} />
               ) : page === 'clients' ? (
-                <Clients createIntent={clientsCreateIntent} onCreateIntentConsumed={() => setClientsCreateIntent(false)} setupFor={issueSetup} system={traySystem} />
+                <Clients createIntent={clientsCreateIntent} onCreateIntentConsumed={() => setClientsCreateIntent(false)} setupFor={issueSetup} system={traySystem} place={placeOpen} onNavigate={navigateTo} />
               ) : page === 'cloud' ? (
                 <Cloud
                   checkoutReturn={cloudReturn}
@@ -1383,18 +1442,21 @@ export default function App() {
                   onIssueAction={onCloudIssue}
                 />
               ) : page === 'radar' ? (
-                <Radar active={page === 'radar'} campaigns={campaigns} allClients={radarAll} allSignals={radarAllSignals} allFailed={radarAllFailed} allLoading={radarAllLoading} allInbox={radarInboxAll} allInboxFailed={radarInboxAllFailed} allInboxLoading={radarInboxAllLoading} onNavigate={navigateTo} onNewPost={openComposer} onOpenPost={openPost} lead={drawerButton('mr-1')} trail={renderMoreMenu} />
+                <Radar active={page === 'radar'} place={placeOpen} onPlace={setPlaceOpen} campaigns={campaigns} allClients={radarAll} allSignals={radarAllSignals} allFailed={radarAllFailed} allLoading={radarAllLoading} allInbox={radarInboxAll} allInboxFailed={radarInboxAllFailed} allInboxLoading={radarInboxAllLoading} onNavigate={navigateTo} onNewPost={openComposer} onOpenPost={openPost} lead={drawerButton('mr-1')} trail={renderMoreMenu} />
               ) : page === 'composer' && composer?.mode === 'thread' ? (
                 <ThreadComposer
+                  key={`${composer.n}:${activeClientId || ''}`}
                   seed={composer.seed}
                   accounts={accounts}
                   campaigns={campaigns}
                   onClose={closeComposer}
                   onDirtyChange={setComposerDirty}
+                  resume={composerResume}
                   onSaved={(campaign, id) => setSelectedKey({ campaign, id })}
                 />
               ) : page === 'composer' && composer ? (
                 <Composer
+                  key={composer.mode === 'edit' ? composer.n : `${composer.n}:${activeClientId || ''}`}
                   mode={composer.mode}
                   post={composer.post}
                   seed={composer.seed}
@@ -1409,29 +1471,42 @@ export default function App() {
                     // actually rewrote something (fixes present).
                     setHumanizerReceipt(humanizer?.fixes?.length ? humanizer : null);
                   }}
-                  onNavigate={(p) => { setComposer(null); setPage(p); }}
-                  onStartThread={(text) => openThreadComposer({ text })}
+                  onNavigate={(p) => leaveComposer(() => { setComposer(null); setPage(p); })}
+                  onStartThread={(text) => { composerDirtyRef.current = false; openThreadComposer({ text }); }} // the text goes along
                   onDirtyChange={setComposerDirty}
+                  resume={composerResume}
                 />
               ) : campaigns.length === 0 && !isLoading ? (
                 // First-run / genuinely empty workspace (US-ONB-03): welcome +
                 // mock framing + create-first-campaign, even under a manifest error.
                 <FirstRunEmptyState onNavigate={setPage} />
+              ) : noneActive ? (
+                <div className="grid min-h-64 place-items-center">
+                  <div className="max-w-sm space-y-3 text-center">
+                    <Folder className="mx-auto text-zinc-500" size={26} aria-hidden="true" />
+                    <p className="text-sm font-bold">{t('camp.none.title')}</p>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('camp.none.body')}</p>
+                    <button type="button" onClick={() => setCampaignMenuOpen(true)} className={`${BTN_PRIMARY} mx-auto`}>{t('camp.title')}</button>
+                  </div>
+                </div>
+              ) : nothingPlanned ? (
+                <NothingPlanned onNew={() => openComposer()} />
               ) : view === 'week' || view === 'month' ? (
                 // The 7-column grid is 840px wide at minimum, so on a narrow screen it (and only
                 // it) scrolls sideways. -m-4 p-4 hands it the canvas padding as room for the card
-                // hover lift and focus rings; it never caps its height, so it never scrolls down.
+                // hover lift and borders; it never caps its height, so it never scrolls down.
                 <div className="-m-4 overflow-x-auto rounded-2xl p-4">
                   {view === 'week' ? (
-                    <WeekView posts={posts} weekStart={weekStart} onSelect={openPost} onEdit={editComposer} onMoveToDay={moveToDay} loading={isLoading} lane={lane} density={density} onNew={() => openComposer()} onJump={(d) => setAnchor(startOfWeek(d))} />
+                    <WeekView posts={posts} weekStart={weekStart} onSelect={openPost} onEdit={editComposer} onMoveToDay={moveToDay} loading={isLoading} lane={lane} density={density} freeSlots={freeSlots} onNewAt={(scheduledAt) => openComposer({ scheduledAt })} onNewDay={newOnDay} onNew={() => openComposer()} onJump={(d) => setAnchor(startOfWeek(d))} />
                   ) : (
-                    <MonthView posts={posts} monthAnchor={anchor} onSelect={openPost} onMoveToDay={moveToDay} loading={isLoading} lane={lane} onNew={() => openComposer()} onJump={(d) => setAnchor(d)} onShowDay={(day) => { setAnchor(startOfWeek(day)); setView('week'); }} />
+                    <MonthView posts={posts} monthAnchor={anchor} onSelect={openPost} onMoveToDay={moveToDay} loading={isLoading} lane={lane} onNewDay={newOnDay} onNew={() => openComposer()} onJump={(d) => setAnchor(d)} onShowDay={(day) => { setAnchor(startOfWeek(day)); setView('week'); }} />
                   )}
                 </div>
               ) : (
-                <ListView posts={posts} onSelect={openPost} onEdit={editComposer} onNavigate={navigateForProject} loading={isLoading} showAllDays={statusFilter.length > 0} setupFor={issueSetup} threadPool={scopedPosts} />
+                <ListView posts={posts} onSelect={openPost} onEdit={editComposer} onNavigate={navigateForProject} loading={isLoading} showAllDays={statusFilter.length > 0} setupFor={issueSetup} threadPool={scopedPosts} onEditText={bulk.editText} />
               )}
             </div>
+            </>)}
           </main>
         </div>
 
@@ -1444,6 +1519,7 @@ export default function App() {
             posting={posting}
             onClose={closePost}
             onEdit={editComposer}
+            onDuplicate={duplicatePost}
             onNavigate={navigateTo}
             onOpenPost={openPost}
           />
@@ -1464,16 +1540,10 @@ export default function App() {
           clients={clientsData?.clients || []}
           activeClientId={activeClientId}
           allClients={allClients}
-          onSwitchClient={async (id) => {
-            // Same guard as the sidebar switcher: never re-scope over a dirty draft.
-            if (!(await guardClientSwitch())) return;
-            // A direct client pick always clears all-clients mode (ClientSwitcher's
-            // own rule), even from the palette.
-            setAllClients(false);
-            setActiveClient(id).catch(() => {});
-          }}
+          onSwitchClient={pickOneProject}
         />
       </div>
+    </ReplyNumbers>
     </TooltipProvider>
   );
 }

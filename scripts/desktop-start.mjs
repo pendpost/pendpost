@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // scripts/desktop-start.mjs - the entrypoint the desktop apps spawn.
 //
-// The macOS app and the Windows launcher both run:
+// The macOS, Linux and Windows apps all run:
 //   <bundled node> <bundle>/scripts/desktop-start.mjs
 // with PENDPOST_ROOT pointing at a per-user, WRITABLE workspace
-// (~/Library/Application Support/pendpost or %APPDATA%\pendpost) and PENDPOST_PORT
+// (~/Library/Application Support/pendpost or ~/.pendpost/workspace) and PENDPOST_PORT
 // set. The code + built dashboard live in the read-only bundle (REPO_ROOT); all
 // state is written under PENDPOST_ROOT (WORKSPACE_ROOT) - see lib/util.mjs.
 //

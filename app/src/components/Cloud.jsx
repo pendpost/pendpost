@@ -34,7 +34,7 @@ import { humanizeAction, humanizeFailure, laneLabel } from '../lib/failureCopy.j
 // for any platform the meta table does not know - never a token, only the name.
 const platformLabel = (platform) => PLATFORM_META[platform]?.label || platform;
 
-const BTN = 'rounded-xl px-3 py-2 text-sm font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50';
+const BTN = 'rounded-xl px-3 py-2 text-sm font-bold transition disabled:opacity-50';
 const BTN_BRAND = `${BTN} bg-brand text-white dark:bg-brand-light dark:text-zinc-900`;
 const BTN_GHOST = `${BTN} text-zinc-600 hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60`;
 // A clearly-bordered secondary button: more visible than a bare ghost (used for the
@@ -42,7 +42,7 @@ const BTN_GHOST = `${BTN} text-zinc-600 hover:bg-zinc-200/60 dark:text-zinc-300 
 const BTN_OUTLINE = `${BTN} ring-1 ring-zinc-300 text-zinc-700 hover:bg-zinc-100 dark:ring-zinc-600 dark:text-zinc-200 dark:hover:bg-zinc-800/60`;
 // A <details> summary on this page: a chevron (turned by `group-open`) so the disclosure
 // reads as one, and a 44px hit area without changing the painted line.
-const DISCLOSURE_SUMMARY = `flex w-fit cursor-pointer list-none items-center gap-1 font-bold tracking-tight text-zinc-500 transition hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-300 ${TAP_TARGET}`;
+const DISCLOSURE_SUMMARY = `flex w-fit cursor-pointer list-none items-center gap-1 font-bold tracking-tight text-zinc-500 transition hover:text-zinc-600 dark:text-zinc-400 dark:hover:text-zinc-300 ${TAP_TARGET}`;
 
 // The managed-offering page (/services). ?from=app flips its CTA to "enable always-on".
 const SERVICES_URL = 'https://pendpost.com/services?from=app';
@@ -453,7 +453,7 @@ function EjectChecklist({ bundle, onDismiss }) {
         <p className="min-w-0 flex-1 font-bold">{t('cloud.eject.done')}</p>
         {onDismiss ? (
           <Tip label={t('cloud.eject.dismiss')}>
-            <button type="button" onClick={onDismiss} aria-label={t('cloud.eject.dismiss')} className="shrink-0 rounded-md p-0.5 text-amber-700/70 transition hover:bg-amber-500/20 hover:text-amber-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:text-amber-300/70 dark:hover:text-amber-100">
+            <button type="button" onClick={onDismiss} aria-label={t('cloud.eject.dismiss')} className="shrink-0 rounded-md p-0.5 text-amber-700/70 transition hover:bg-amber-500/20 hover:text-amber-900 dark:text-amber-300/70 dark:hover:text-amber-100">
               <X size={13} aria-hidden="true" />
             </button>
           </Tip>
@@ -488,7 +488,7 @@ function MenuItem({ icon: Icon, label, sublabel, onClick, busy = false, tone = '
       onClick={onClick}
       disabled={busy}
       aria-busy={busy}
-      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 ${
+      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-bold transition disabled:opacity-50 ${
         danger
           ? 'text-zinc-500 hover:bg-red-500/10 hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-300'
           : 'text-zinc-700 hover:bg-zinc-200/60 dark:text-zinc-200 dark:hover:bg-zinc-700/60'
@@ -524,7 +524,7 @@ function AccountMenu({ email, accountPortalUrl, canManage, onSignOut, onEject, b
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-[11px] text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200"
+          className="flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-[11px] text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200"
           aria-label={label ? t('cloud.account.menuAria', { email: label }) : t('cloud.account.menuTitle')}
         >
           <AtSign size={12} className="shrink-0" aria-hidden="true" />
@@ -553,7 +553,7 @@ function AccountMenu({ email, accountPortalUrl, canManage, onSignOut, onEject, b
                 href={accountPortalUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-bold text-zinc-700 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-200 dark:hover:bg-zinc-700/60"
+                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-bold text-zinc-700 transition hover:bg-zinc-200/60 dark:text-zinc-200 dark:hover:bg-zinc-700/60"
               >
                 <UserCog size={15} className="shrink-0" aria-hidden="true" />
                 <span className="min-w-0 flex-1 truncate">{t('cloud.account.manage')}</span>
@@ -821,7 +821,7 @@ function IntervalToggle({ interval, setInterval, disabled }) {
           onClick={() => setInterval(iv)}
           disabled={disabled}
           aria-pressed={interval === iv}
-          className={`rounded-[10px] px-3 py-1.5 text-xs font-bold tracking-tight transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 ${interval === iv ? 'bg-white text-zinc-800 shadow-sm dark:bg-zinc-900 dark:text-zinc-100' : 'text-zinc-500 dark:text-zinc-400'}`}
+          className={`rounded-[10px] px-3 py-1.5 text-xs font-bold tracking-tight transition disabled:opacity-50 ${interval === iv ? 'bg-white text-zinc-800 shadow-sm dark:bg-zinc-900 dark:text-zinc-100' : 'text-zinc-500 dark:text-zinc-400'}`}
         >
           {t(`cloud.interval.${iv}`)}
         </button>
@@ -869,7 +869,7 @@ function PlanCards({ plan, setPlan, interval, setInterval, disabled, lanesNote =
               aria-checked={selected}
               onClick={() => setPlan(tier)}
               disabled={disabled}
-              className={`flex flex-col gap-2 rounded-2xl border p-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 ${selected ? 'border-brand bg-brand/5 dark:border-brand-light dark:bg-brand-light/10' : 'border-black/10 hover:border-black/20 dark:border-white/10 dark:hover:border-white/20'}`}
+              className={`flex flex-col gap-2 rounded-2xl border p-3 text-left transition disabled:opacity-50 ${selected ? 'border-brand bg-brand/5 dark:border-brand-light dark:bg-brand-light/10' : 'border-black/10 hover:border-black/20 dark:border-white/10 dark:hover:border-white/20'}`}
             >
               <span className="flex items-center justify-between gap-1.5">
                 <span className="text-sm font-bold tracking-tight text-zinc-800 dark:text-zinc-100">{t(`cloud.tier.${tier}`)}</span>
@@ -929,7 +929,7 @@ function OrderSummary({ plan, interval, brandsBilled, busy, error, onBack, onCon
   return (
     <div className="space-y-3 rounded-2xl border border-black/10 p-3 dark:border-white/10">
       <div className="flex items-center gap-2">
-        <button type="button" onClick={onBack} disabled={busy} aria-label={t('cloud.summary.back')} className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 dark:text-zinc-400 transition hover:bg-zinc-200/60 hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200">
+        <button type="button" onClick={onBack} disabled={busy} aria-label={t('cloud.summary.back')} className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 dark:text-zinc-400 transition hover:bg-zinc-200/60 hover:text-zinc-700 disabled:opacity-50 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200">
           <ChevronLeft size={16} aria-hidden="true" />
         </button>
         <h4 className="text-sm font-bold tracking-tight text-zinc-800 dark:text-zinc-100">{t('cloud.summary.title', { plan: t(`cloud.tier.${plan}`) })}</h4>
@@ -1074,7 +1074,7 @@ function CheckoutReturn({ onDismiss }) {
           <p className="font-bold">{tierLabel ? t('cloud.return.activeTitle', { plan: tierLabel }) : t('cloud.return.activeTitleGeneric')}</p>
           <p>{t('cloud.return.activeBody')}</p>
         </div>
-        <button type="button" onClick={onDismiss} aria-label={t('cloud.eject.dismiss')} className="shrink-0 rounded-md p-0.5 text-zinc-500 transition hover:bg-zinc-500/20 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-100">
+        <button type="button" onClick={onDismiss} aria-label={t('cloud.eject.dismiss')} className="shrink-0 rounded-md p-0.5 text-zinc-500 transition hover:bg-zinc-500/20 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100">
           <X size={13} aria-hidden="true" />
         </button>
       </div>
@@ -1089,7 +1089,7 @@ function CheckoutReturn({ onDismiss }) {
           <p className="font-bold">{t('cloud.return.incompleteTitle')}</p>
           <p>{t('cloud.return.incompleteBody')}</p>
         </div>
-        <button type="button" onClick={onDismiss} aria-label={t('cloud.eject.dismiss')} className="shrink-0 rounded-md p-0.5 text-amber-700/70 transition hover:bg-amber-500/20 hover:text-amber-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:text-amber-300/70 dark:hover:text-amber-100">
+        <button type="button" onClick={onDismiss} aria-label={t('cloud.eject.dismiss')} className="shrink-0 rounded-md p-0.5 text-amber-700/70 transition hover:bg-amber-500/20 hover:text-amber-900 dark:text-amber-300/70 dark:hover:text-amber-100">
           <X size={13} aria-hidden="true" />
         </button>
       </div>
@@ -1152,7 +1152,7 @@ function ClaimCodeField({ initialCode = null, onClaimed }) {
           placeholder={t('cloud.claim.placeholder')}
           autoComplete="off"
           spellCheck={false}
-          className="w-44 rounded-xl border border-black/10 bg-white px-2 py-1.5 font-mono text-sm tracking-wide text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:border-white/10 dark:bg-zinc-800 dark:text-zinc-200"
+          className="w-44 rounded-xl border border-black/10 bg-white px-2 py-1.5 font-mono text-sm tracking-wide text-zinc-700 dark:border-white/10 dark:bg-zinc-800 dark:text-zinc-200"
         />
         <button type="submit" disabled={busy || !code.trim()} aria-busy={busy} className={`flex items-center gap-1.5 ${BTN_OUTLINE}`}>
           {busy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : null}
@@ -1390,7 +1390,7 @@ function SubscriptionMeter({ deepLinkPlan = null, deepLinkInterval = null, deepL
                     value={capDollars}
                     onChange={(e) => setCapDollars(e.target.value)}
                     aria-label={t('cloud.cap.title')}
-                    className="w-24 rounded-xl border border-black/10 bg-white px-2 py-1.5 text-sm text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:border-white/10 dark:bg-zinc-800 dark:text-zinc-200"
+                    className="w-24 rounded-xl border border-black/10 bg-white px-2 py-1.5 text-sm text-zinc-700 dark:border-white/10 dark:bg-zinc-800 dark:text-zinc-200"
                   />
                   <button type="button" onClick={saveCap} disabled={busy != null} aria-busy={busy === 'cap'} className={`flex items-center gap-1.5 ${BTN_BRAND}`}>
                     {busy === 'cap' ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : null}

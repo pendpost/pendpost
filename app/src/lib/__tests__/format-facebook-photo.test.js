@@ -7,7 +7,7 @@ import { CAROUSEL_LANE_LIMITS } from '../../../../lib/carousel.mjs';
 
 // Public issue #7: a Facebook Page takes a single-photo post (type=image) and a multi-photo
 // post (type=carousel, image slides) next to the full-bleed reel. The format select offers
-// exactly those three on facebook, and nothing the FB lane would refuse.
+// exactly those and text posts on facebook, and nothing the FB lane would refuse.
 describe('facebook formats (issue #7)', () => {
   it('offers exactly the types the FB lane publishes (twin of FACEBOOK_TYPES)', () => {
     expect([...formatsForPlatform('facebook')].sort()).toEqual([...FACEBOOK_TYPES].sort());
@@ -19,13 +19,17 @@ describe('facebook formats (issue #7)', () => {
     expect(formatsForPlatform('facebook')).toContain('reel');
   });
 
-  it('no longer offers formats the FB lane refuses (text, video)', () => {
-    expect(formatsForPlatform('facebook')).not.toContain('text');
+  it('offers text with a link field, and no plain video, which the FB lane refuses', () => {
+    expect(formatsForPlatform('facebook')).toContain('text');
+    expect(fieldRelevance(['facebook'], 'text').link).toBe(true);
+    expect(fieldRelevance(['facebook'], 'text').image).toBe(false);
+    expect(fieldRelevance(['facebook'], 'image').link).toBe(false);
     expect(formatsForPlatform('facebook')).not.toContain('video');
   });
 
   it('stays in step with the server image lanes and carousel caps', () => {
-    for (const lane of PLATFORMS) {
+    // Bluesky is still being tried out and brings its own list (lib/bluesky-post.mjs BLUESKY_TYPES).
+    for (const lane of PLATFORMS.filter((p) => p !== 'bluesky')) {
       expect(formatsForPlatform(lane).includes('image'), lane).toBe(IMAGE_LANES.includes(lane));
     }
     expect(CAROUSEL_LANE_LIMITS.facebook.maxItems).toBe(10);

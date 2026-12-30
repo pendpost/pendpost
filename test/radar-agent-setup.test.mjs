@@ -96,7 +96,7 @@ try {
   ok(s.agent.validation.state === 'unproven', 'S1: no provider => unproven, NEVER failed (the operator has not failed at anything yet)');
   ok(s.agent.connected === false, 'S1: not connected');
   ok(Array.isArray(s.agent.missing) && s.agent.missing.some((m) => m.kind === 'secret'), 'missing[] names the secret the owner must mint');
-  ok(s.agent.connectAction === 'claude setup-token', 'connectAction is the command the OWNER runs in their own terminal');
+  ok(s.agent.connectAction === 'claude setup-token', 'connectAction is the command behind the button');
   ok(s.agent.playbook && s.agent.playbook.steps.length === 2, 'S2: the playbook is at most two steps');
   ok(!JSON.stringify(s.agent).includes('sk-ant'), 'the agent setup payload carries no credential material');
 
@@ -122,7 +122,7 @@ try {
   // ===== provider chosen, no credential yet =====
   s = setupStatus();
   ok(s.agent.validation.state === 'unproven' && s.agent.connected === false, 'provider chosen but no token => still unproven, not failed');
-  ok(s.agent.validation.fix === 'claude setup-token', 'the fix tells the operator exactly what to run');
+  ok(/Connect Claude Code/.test(s.agent.validation.fix) && s.agent.validation.command === 'claude setup-token', 'the fix names the button, the command rides beside it');
 
   // resolveAgentBin runs BEFORE the credential check inside probeAgent, so this probe must
   // resolve to a bin or it hits the "not installed" branch on any host WITHOUT a real

@@ -56,7 +56,7 @@ try {
   const mediaAbs = path.join(clientRoot('acme'), mediaRel);
   fs.mkdirSync(path.dirname(mediaAbs), { recursive: true });
   fs.writeFileSync(mediaAbs, Buffer.from('JPEGDATA-not-really', 'utf8'));
-  await createPost({ campaign: 'c1', post: { id: 'p1', type: 'reel', platforms: ['x'], caption: 'a pending post', scheduledAt: new Date(Date.now() + 86400_000).toISOString(), path: mediaRel }, actor: 'agent:claude' });
+  await createPost({ campaign: 'c1', post: { id: 'p1', type: 'reel', platforms: ['x'], caption: 'a pending post', xCaption: 'what X gets', scheduledAt: new Date(Date.now() + 86400_000).toISOString(), path: mediaRel }, actor: 'agent:claude' });
 
   // ---- fail-closed: no start with zero reviewers ----
   bootReviewServer();
@@ -100,6 +100,7 @@ try {
   const p1 = bundle.pending.find((p) => p.postId === 'p1');
   ok(p1 && typeof p1.contentHash === 'string' && p1.contentHash.length >= 12, 'the pending post carries a contentHash');
   ok(p1.media.includes(mediaRel), 'the pending post enumerates its media ref');
+  ok(p1.texts.length === 1 && p1.texts[0].platform === 'x' && p1.texts[0].text === 'what X gets', 'a platform with its own text shows the reviewer that text');
   ok(bundle.brand && bundle.brand.name === 'Acme Co', 'bundle carries brand identity');
 
   // ---- media containment: enumerated ref streams, traversal refused ----

@@ -247,7 +247,7 @@ function Handover({ issue }) {
         role="img"
         tabIndex={0}
         aria-label={sentence}
-        className="inline-flex min-h-[28px] items-center gap-1.5 rounded-lg text-[11px] text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-300"
+        className="inline-flex min-h-[28px] items-center gap-1.5 rounded-lg text-[11px] text-zinc-600 dark:text-zinc-300"
       >
         <From size={14} className="shrink-0 text-zinc-500 dark:text-zinc-400" aria-hidden="true" />
         <ArrowRight size={12} className="shrink-0 text-zinc-500 dark:text-zinc-400" aria-hidden="true" />

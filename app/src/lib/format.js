@@ -1,4 +1,4 @@
-import { AlertTriangle, BadgeCheck, CalendarClock, Check, CheckCircle, Clock, Copy, OctagonX, PauseCircle, Pencil, PlugZap, RefreshCw, Send, UserRound } from 'lucide-react';
+import { AlertTriangle, BadgeCheck, Ban, CalendarClock, Check, CheckCircle, Clock, Copy, OctagonX, PauseCircle, Pencil, PlugZap, RefreshCw, Send, UserRound } from 'lucide-react';
 import { getActiveLocale, makeT } from './i18n.js';
 // Circular on purpose: postIssue reads format.js helpers and format.js counts postIssue, both
 // only inside function bodies (never at module evaluation), which ESM resolves fine.
@@ -145,6 +145,18 @@ export function setPlannerDensity(value) {
     if (_plannerDensity === 'comfortable') localStorage.removeItem(PLANNER_DENSITY_KEY);
     else localStorage.setItem(PLANNER_DENSITY_KEY, _plannerDensity);
   } catch { /* ignore */ }
+}
+
+// "Free slots in the week" (planner "..." menu and Settings): per viewer, off by default.
+const WEEK_SLOTS_KEY = 'pendpost.weekSlots';
+export function getWeekSlots() {
+  try { return localStorage.getItem(WEEK_SLOTS_KEY) === '1'; } catch { return false; }
+}
+export function setWeekSlots(on) {
+  try {
+    if (on) localStorage.setItem(WEEK_SLOTS_KEY, '1');
+    else localStorage.removeItem(WEEK_SLOTS_KEY);
+  } catch { /* private mode - ignore */ }
 }
 
 // Planner "Needs you" tray fold (UX round 10): the owner can hide the tray, and the planner
@@ -325,6 +337,12 @@ export function fmtTime(iso) {
   return new Intl.DateTimeFormat(loc, { timeZone: TZ, hour: '2-digit', minute: '2-digit', ...hour12For(loc) }).format(new Date(iso));
 }
 
+// The same moment on another place's clock ("09:00", for "09:00 in New York").
+export function fmtTimeIn(iso, timeZone) {
+  const loc = dateLocale();
+  return new Intl.DateTimeFormat(loc, { timeZone, hour: '2-digit', minute: '2-digit', ...hour12For(loc) }).format(new Date(iso));
+}
+
 // The planner List's time column, sized to the clock fmtTime renders: a 12-hour "01:25 PM"
 // needs 68px to stay on one line, a 24-hour "13:25" fits the compact 44px. `indent` is the
 // column plus the row's 12px gap, so a line under the title starts on the title's edge.
@@ -419,7 +437,8 @@ export function fmtStampShort(iso) {
 // out lower case ("heute", "today"), wrong at the head of a line. Days compare in TZ.
 const DAY_WORDS = { '-1': 'format.day.yesterday', 0: 'format.day.today', 1: 'format.day.tomorrow' };
 const dayIndex = (key) => { const [y, m, d] = key.split('-').map(Number); return Date.UTC(y, m - 1, d) / 86400000; };
-export function fmtRowWhen(iso) {
+// `near`: no year within half a year either way, for a narrow field ("Mi 13. Jan · 09:00" in December).
+export function fmtRowWhen(iso, { near = false } = {}) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
   const key = dayKey(date);
@@ -427,7 +446,7 @@ export function fmtRowWhen(iso) {
   const word = DAY_WORDS[dayIndex(key) - dayIndex(todayKey)];
   if (word) return `${makeT(getActiveLocale())(word)} · ${fmtTime(iso)}`;
   const loc = dateLocale();
-  const withYear = key.slice(0, 4) !== todayKey.slice(0, 4);
+  const withYear = key.slice(0, 4) !== todayKey.slice(0, 4) && !(near && Math.abs(dayIndex(key) - dayIndex(todayKey)) < 180);
   const parts = new Intl.DateTimeFormat(loc, { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short', ...(withYear ? { year: 'numeric' } : {}) }).formatToParts(date);
   const german = loc.split('-')[0] === 'de';
   const day = parts.map((p, i) => {
@@ -436,6 +455,11 @@ export function fmtRowWhen(iso) {
     return p.value;
   }).join('').trim();
   return `${day} · ${fmtTime(iso)}`;
+}
+
+// The same inside a sentence, where the day word is lower case ("Moved to today · 12:30").
+export function fmtWhenIn(iso) {
+  return fmtRowWhen(iso).replace(/^\p{Lu}\p{Ll}+(?= ·)/u, (w) => w.toLocaleLowerCase(uiLocale()));
 }
 
 // Day + short month in the display locale, the abbreviation dot dropped like fmtRowWhen:
@@ -581,10 +605,10 @@ export function fmtInt(n) {
   return new Intl.NumberFormat(dateLocale()).format(Number(n) || 0);
 }
 
-// ── The status STAIRCASE: five fixed stops, red -> grey -> green ────────────────────
+// ── The status STAIRCASE: four fixed stops, red -> grey -> green ────────────────────
 // The owner wants status colour to read as a single lifecycle progression, not a
-// bag of hues: a post travels deep-red (rejected) -> light-red (halted/failed) ->
-// grey (not yet in motion) -> light-green (in motion, human-cleared) -> deep-green
+// bag of hues: a post travels light-red (halted/failed) -> grey (not yet in motion,
+// or set aside: parked and rejected) -> light-green (in motion, human-cleared) -> deep-green
 // (published). Defined ONCE here and spread into every status map below (STATE_META,
 // APPROVAL_META, STATUS_PILL_META, ROW_STATUS_META) so a bucket can never drift a
 // half-shade between the pill and the accent bar.
@@ -594,14 +618,13 @@ export function fmtInt(n) {
 // month view shows the pill's own glyph (r5-b1), since a dot was status by colour alone.
 // Every text pairing clears WCAG
 // 2.2 AA (>= 4.5:1) on BOTH app body backgrounds (light #f8fafc / dark #09090b);
-// measured ratios (light / dark): deepRed red-700 6.18 / red-300 10.48; lightRed
+// measured ratios (light / dark): lightRed
 // rose-700 6.01 / rose-300 10.52 (rose-600 is 4.49 and fails light, hence rose-700);
 // grey zinc-600 7.39 / zinc-300 13.46; lightGreen emerald-700 5.24 / emerald-400
 // 10.35; deepGreen emerald-800 7.34 / emerald-300 13.05. Colour is never the sole
 // signal - every pill still leads with its own lucide icon + carries a text label
 // (WCAG 1.4.1); the stops are told apart by icon + label, not hue alone.
 export const STAIR = {
-  rejected: { cls: 'bg-red-500/15 text-red-700 dark:text-red-300 ring-red-500/40', bar: 'bg-red-600', strip: 'bg-red-500/10' },
   halted: { cls: 'bg-rose-400/15 text-rose-700 dark:text-rose-300 ring-rose-400/30', bar: 'bg-rose-400', strip: 'bg-rose-400/10', ink: 'text-rose-700 dark:text-rose-300' },
   pending: { cls: 'bg-zinc-500/12 text-zinc-600 dark:text-zinc-300 ring-zinc-500/25', bar: 'bg-zinc-400', strip: 'bg-zinc-500/10', ink: 'text-zinc-600 dark:text-zinc-300' },
   inMotion: { cls: 'bg-emerald-400/15 text-emerald-700 dark:text-emerald-400 ring-emerald-400/30', bar: 'bg-emerald-400', strip: 'bg-emerald-400/10' },
@@ -639,8 +662,7 @@ export const STATE_META = {
   overdue: { cls: STAIR.halted.cls, Icon: OctagonX },
   // The platform refused it (lib/plans.mjs lastFailureFor). Same light-red HALTED stop
   // as overdue - both are stalled failures - but its own icon and label, because
-  // "overdue" reads as "pendpost was not running" and that is a lie here. Only a
-  // rejected post earns the DEEP red; a failure that pendpost can retry stays light.
+  // "overdue" reads as "pendpost was not running" and that is a lie here.
   'publish-failed': { cls: STAIR.halted.cls, Icon: AlertTriangle },
   // A publish that HICCUPED but is NOT terminal (lastFailure.terminal === false): the
   // platform stumbled (e.g. Instagram's intermittent rupload ProcessingFailedError) and
@@ -657,14 +679,15 @@ export const STATE_META = {
 
 // Structural only; labels resolve via t('approval.<key>'). `Icon`
 // is decorative (aria-hidden), mirroring the TimeChip tones (approved=CheckCircle,
-// pending=Clock, rejected=OctagonX) for cross-surface coherence. Draft + pending sit
+// pending=Clock, rejected=Ban) for cross-surface coherence. Draft + pending sit
 // on the GREY stop (not yet in motion); approved steps to light-green (human-cleared);
-// rejected is the deep-red terminus.
+// rejected is settled (the owner decided), so it sits on the grey stop too: red is kept for
+// a post that failed. Ten rejected drafts on one day once read as ten failures (28.12.2026).
 export const APPROVAL_META = {
   draft: { cls: STAIR.pending.cls, Icon: Pencil },
   pending: { cls: STAIR.pending.cls, Icon: Clock },
   approved: { cls: STAIR.inMotion.cls, Icon: CheckCircle },
-  rejected: { cls: STAIR.rejected.cls, Icon: OctagonX },
+  rejected: { cls: STAIR.pending.cls, Icon: Ban },
 };
 
 // FR1: the Planner scheduled-time chip carries approval/breaker meaning at a
@@ -684,6 +707,9 @@ export const TIME_CHIP_META = {
   approved: { tone: 'approved', cls: 'bg-zinc-900/60 text-white ring-white/20', Icon: CheckCircle },
   'needs-approval': { tone: 'needs-approval', cls: 'bg-amber-500/90 text-zinc-950 ring-amber-300/40', Icon: Clock },
   halted: { tone: 'halted', cls: 'bg-red-600/90 text-white ring-red-300/40', Icon: OctagonX },
+  // Settled, not an alarm: the same neutral glass as approved, with its own name and glyph.
+  // `legend: false` keeps the legend to the three tones that need decoding.
+  rejected: { tone: 'rejected', cls: 'bg-zinc-900/60 text-white ring-white/20', Icon: Ban, legend: false },
 };
 
 // A post is subject to the Meta breaker/lane only when it targets a Meta surface
@@ -693,14 +719,15 @@ export function postTouchesMeta(post) {
   return (post?.platforms || []).some((p) => p === 'facebook' || p === 'instagram');
 }
 
-// FR1: map a post (+ the active client's Meta lane signals) to one of the three
-// time-chip tones. Evaluated top to bottom, first match wins; halted overrides
-// everything. `lane` is { metaBlockedUntil, metaPaused } - both Meta-lane-only
+// FR1: map a post (+ the active client's Meta lane signals) to one of the time-chip
+// tones. Evaluated top to bottom, first match wins; a rejected post is settled (it never
+// publishes, so no lane can halt it), then halted overrides the rest. `lane` is { metaBlockedUntil, metaPaused } - both Meta-lane-only
 // and client-scoped. A missing approval is treated as draft (fail-closed: the
 // human approval gate must never read as clear-to-publish by omission).
 export function timeChipTone(post, lane = {}) {
-  // 1. HALTED (red) - overrides all.
-  if (post.approval === 'rejected') return 'halted';
+  // 0. REJECTED (neutral) - the owner decided, nothing is wrong.
+  if (post.approval === 'rejected') return 'rejected';
+  // 1. HALTED (red) - overrides the rest.
   if (lane.metaBlockedUntil && postTouchesMeta(post)) return 'halted'; // Meta 368 block
   if (lane.metaPaused && postTouchesMeta(post)) return 'halted'; // lane pause / META_PUBLISHING_PAUSED
   // 2. NEEDS APPROVAL (yellow).
@@ -712,10 +739,10 @@ export function timeChipTone(post, lane = {}) {
 
 // Triage-first: the ONE thing a manager scans for is "does this need me?". A post
 // needs attention when its collapsed status (postStatusKey) is draft / pending /
-// rejected / overdue - i.e. it is not yet settled (scheduled / posted / parked).
+// overdue - i.e. it is not yet settled (scheduled / posted / parked / rejected).
 // This is the single predicate the Planner card (accent + saturated pill) and the
 // month chip share, so the two surfaces can never disagree on what is "urgent".
-const ATTENTION_STATUS = new Set(['draft', 'pending', 'rejected', 'overdue']);
+const ATTENTION_STATUS = new Set(['draft', 'pending', 'overdue']);
 export function needsAttention(post) {
   return ATTENTION_STATUS.has(postStatusKey(post));
 }
@@ -733,7 +760,7 @@ export function needsAttention(post) {
 export const STATUS_PILL_META = {
   draft: { cls: STAIR.pending.cls, bar: STAIR.pending.bar, strip: STAIR.pending.strip, Icon: Pencil },
   pending: { cls: STAIR.pending.cls, bar: STAIR.pending.bar, strip: STAIR.pending.strip, Icon: Clock },
-  rejected: { cls: STAIR.rejected.cls, bar: STAIR.rejected.bar, strip: STAIR.rejected.strip, Icon: OctagonX },
+  rejected: { cls: STAIR.pending.cls, bar: '', strip: '', Icon: Ban },
   overdue: { cls: STAIR.halted.cls, bar: STAIR.halted.bar, strip: STAIR.halted.strip, Icon: OctagonX },
   // verify-failed filters under the 'overdue' "needs attention" bucket (postStatusKey)
   // but keeps its OWN visible treatment (postDisplayStatusKey): a post that fired and
@@ -795,7 +822,8 @@ export function postDisplayStatusKey(post) {
 //   - anything else (parked after the retry window, a hard refusal): red "Failed".
 export function failedDisplayKey(f) {
   if (!f || f.halted) return 'publish-failed';
-  if (f.recovery) return 'publish-needs-you';
+  // Nobody knows whether it went out: only his look settles it, and "Failed" would be a guess.
+  if (f.recovery || f.code === 'publish_unconfirmed') return 'publish-needs-you';
   return f.terminal === false ? 'publish-retrying' : 'publish-failed';
 }
 
@@ -867,10 +895,10 @@ export function blockedLanes(post, setup) {
 
 // The words that ask the owner for something (the needsAttention buckets, as words, plus
 // the refinements the owner must act on). Settled words (approved, scheduled,
-// fired-assumed, posted, parked) ask nothing (a phone List row shows every word since round 3).
+// fired-assumed, posted, parked, rejected) ask nothing (a phone List row shows every word since round 3).
 // publish-retrying is deliberately NOT here: pendpost retries on its own, so the owner has
 // nothing to do yet (it turns into publish-failed / publish-needs-you when that changes).
-export const ATTENTION_WORDS = new Set(['draft', 'pending', 'rejected', 'overdue', 'verify-failed', 'publish-failed', 'publish-needs-you', 'blocked', 'postYourself', 'edited']);
+export const ATTENTION_WORDS = new Set(['draft', 'pending', 'overdue', 'verify-failed', 'publish-failed', 'publish-needs-you', 'blocked', 'postYourself', 'edited']);
 
 // STATUS_PILL_META plus the words only postStatusWord introduces. The labels all resolve
 // from status.<key>; each new one is the word the detail surfaces already spoke
@@ -911,7 +939,15 @@ function titleizeBase(base) {
 // owner-facing select, and the YYYY-MM form would otherwise render the
 // meaningless "Meta Rollout 2026 06"). Both date forms route through dateLocale()
 // so the label matches every other on-screen date instead of a fixed dd.mm.yyyy.
+// A campaign made in the Studio has a name of its own (App hands them over with the plans); an
+// older one is known by its id, and its name is read from there.
+let _campaignNames = new Map();
+export function setCampaignNames(campaigns) {
+  _campaignNames = new Map((campaigns || []).filter((c) => c?.name).map((c) => [c.id, c.name]));
+}
+
 export function prettyCampaign(id) {
+  if (_campaignNames.has(id)) return _campaignNames.get(id);
   const ymd = String(id).match(/^(.*?)-(\d{4})-(\d{2})-(\d{2})$/);
   if (ymd) return `${titleizeBase(ymd[1])} · ${fmtDateShort(new Date(Number(ymd[2]), Number(ymd[3]) - 1, Number(ymd[4])))}`;
   const ym = String(id).match(/^(.*?)-(\d{4})-(\d{2})$/);
@@ -923,6 +959,7 @@ export function prettyCampaign(id) {
 // surfaces that ALREADY show a post's own date and must not render a second,
 // ambiguous campaign date next to it (PostDetail / Freigaben card / Planner row).
 export function campaignBaseLabel(id) {
+  if (_campaignNames.has(id)) return _campaignNames.get(id);
   return titleizeBase(String(id).replace(/-\d{4}-\d{2}(-\d{2})?$/, ''));
 }
 
@@ -1047,6 +1084,9 @@ export function postCaptionRun(post) {
 export function activeCampaigns(campaigns) {
   return (campaigns || []).filter((c) => c.active === true);
 }
+
+// The campaigns a NEW post may go into. The server refuses an archived one (campaign_archived).
+export const openCampaigns = (campaigns) => (campaigns || []).filter((c) => c.active !== false);
 
 // ── The ONE readiness judge for a "Respond for me" reply lane ──────────────────────────
 // Every surface that names a reply lane's state (the Radar Auto-Antwort lane list, the Settings
@@ -1223,8 +1263,10 @@ export function signalIsPostIdea(signal) {
 export function unconnectedLanes(post, setup) {
   const rows = setup?.platforms;
   if (!Array.isArray(rows) || !rows.length) return [];
+  // Reply-only lanes (Bluesky) have no Setup card and come beside the platforms (lib/setup.mjs).
+  const replyRows = Array.isArray(setup.replyLanes) ? setup.replyLanes : [];
   return (post?.platforms || []).filter((p) => {
-    const row = rows.find((r) => r.platform === p || r.platform === setupIdOf(p));
+    const row = [...rows, ...replyRows].find((r) => r.platform === p || r.platform === setupIdOf(p));
     return row ? row.status === 'incomplete' : false;
   });
 }
@@ -1279,7 +1321,7 @@ export function isAbsoluteHttpUrl(value) {
 // (markdown source, pre-render). youtube is the one lane with NO caption fallback
 // (yt-social.mjs buildMeta: snippet.description = post.description || '') - handing
 // over the caption there would hand over text the engine never publishes. Every
-// other lane (meta/linkedin/bluesky/gbp, and any future id) publishes the shared
+// other lane (gbp, and any future id) publishes the shared
 // caption, which the default row expresses.
 const LANE_TEXT_PRECEDENCE = {
   x: ['xCaption', 'caption'],
@@ -1293,6 +1335,10 @@ const LANE_TEXT_PRECEDENCE = {
   wordpress: ['body', 'caption'],
   ghost: ['body', 'caption'],
   youtube: ['description'],
+  instagram: ['igCaption', 'caption'],
+  facebook: ['fbCaption', 'caption'],
+  linkedin: ['liCaption', 'caption'],
+  bluesky: ['bskyCaption', 'caption'],
 };
 
 export function effectiveLaneText(post, platform) {
@@ -1302,6 +1348,19 @@ export function effectiveLaneText(post, platform) {
     if (value) return value;
   }
   return '';
+}
+
+// What posting by hand puts on the clipboard: the text of these platforms, or, where their texts
+// differ, every text under the names of the platforms it is for.
+export function handOffText(post, lanes, nameOf = (p) => p) {
+  const groups = new Map();
+  for (const p of lanes) {
+    const text = effectiveLaneText(post, p);
+    if (text) groups.set(text, [...(groups.get(text) || []), nameOf(p)]);
+  }
+  if (!groups.size) return String(post?.caption || '').trim();
+  if (groups.size === 1) return [...groups.keys()][0];
+  return [...groups].map(([text, names]) => `${names.join(', ')}:\n${text}`).join('\n\n');
 }
 
 export function handOffTarget(post, platform, accounts) {
@@ -1596,7 +1655,7 @@ export function gridDisplayAspect(post) {
 // client), so the extension ends the PATH, not the url: it may be followed by a query part.
 // Missing that read every unprobed still as a video, which errored into a document tile.
 export function isImageMedia(media) {
-  return media?.kind === 'image' || /\.(jpe?g|png)(?=$|[?&#])/i.test(media?.url || '');
+  return media?.kind === 'image' || /\.(jpe?g|png|webp|gif)(?=$|[?&#])/i.test(media?.url || '');
 }
 // A post with something to look at: a render, a cover, an album slide or a hero image. A text
 // post has none, so a media-first row (Planner List, Freigaben, Published) shows a quiet lane
@@ -1617,7 +1676,12 @@ export function postNeedsMedia(post) {
   return !['text', 'poll', 'nostr-longform'].includes(post?.type);
 }
 
-export const PLATFORMS = ['facebook', 'instagram', 'linkedin', 'youtube', 'x', 'telegram', 'discord', 'reddit', 'pinterest', 'tiktok', 'mastodon', 'wordpress', 'ghost', 'nostr', 'gbp'];
+export const PLATFORMS = ['facebook', 'instagram', 'linkedin', 'youtube', 'x', 'telegram', 'discord', 'reddit', 'pinterest', 'tiktok', 'mastodon', 'bluesky', 'wordpress', 'ghost', 'nostr', 'gbp'];
+
+// Posts on Bluesky are still being tried out: offered only where the owner switched them on
+// (posting.beta.blueskyPosts). An answer from Radar is not such a post and has no place in the form.
+export const blueskyOn = (posting) => posting?.beta?.blueskyPosts === true;
+export const isRadarReply = (post) => Boolean(post?.radarReplyTo);
 
 // The X developer portal where the operator tops up API credits (the account-level
 // fix for an HTTP 402 credits-depleted lane halt). Single-sourced in the setup
@@ -1698,14 +1762,14 @@ const PLATFORM_FORMATS = {
   // Issue #7: facebook's explicit, honest list - exactly what the meta engine's FB half
   // publishes (lib/capabilities.mjs FACEBOOK_TYPES, twin-guarded by
   // __tests__/format-facebook-photo.test.js): the full-bleed reel, a multi-photo Page post
-  // and a single-photo Page post. It no longer borrows text/video from TEXT_LANE_FORMATS:
-  // the FB lane always refused those, so offering them only stranded a post.
-  facebook: ['reel', 'carousel', 'image'],
+  // and a single-photo Page post, plus a text post with or without a link. No plain video:
+  // the FB lane refuses it, so offering it only stranded a post.
+  facebook: ['text', 'reel', 'carousel', 'image'],
   linkedin: POLL_CAROUSEL_FORMATS,
   // Byte lanes: media-kind-driven engines that upload a still image directly, so each ADDS
   // 'image' via its OWN array (the OPT_IN anti-leak rule), twin-guarded against IMAGE_LANES in
-  // capabilities.mjs. linkedin stays image-free above: its still images exist only as carousel
-  // slides / an article hero, never a single-image share.
+  // capabilities.mjs. linkedin stays image-free above: a single picture there is still being tried
+  // out, so the post form adds it where the owner switched it on (lib/betas.js).
   x: [...POLL_CAROUSEL_FORMATS, 'image'],
   telegram: [...POLL_CAROUSEL_FORMATS, 'image'],
   discord: [...POLL_CAROUSEL_FORMATS, 'image'],
@@ -1716,6 +1780,7 @@ const PLATFORM_FORMATS = {
   // would leak the format to fb/tiktok/nostr, none of which assemble one. It also uploads a
   // single still image by kind, so it ADDS 'image' the same way (twin-guarded by IMAGE_LANES).
   mastodon: [...POLL_LANE_FORMATS, 'carousel', 'image'],
+  bluesky: ['text', 'image', 'carousel'],
   wordpress: TEXT_LANE_FORMATS,
   ghost: TEXT_LANE_FORMATS,
   // Spec 18: nostr ADDS the NIP-23 long-form article to its own array (never via the
@@ -1855,7 +1920,7 @@ export function typeOptionLabel(t, platforms, type) {
 //   - linkedin text/article: title + liDescription + link + image.
 //   - instagram: firstComment (feed) OR interactiveStory + hashtags (story).
 //   - gbp: the local-post intent object.
-const CAPTION_PLATFORMS = ['facebook', 'instagram', 'linkedin', 'x', 'telegram', 'discord', 'reddit', 'pinterest', 'tiktok', 'mastodon', 'nostr', 'gbp'];
+const CAPTION_PLATFORMS = ['facebook', 'instagram', 'linkedin', 'x', 'telegram', 'discord', 'reddit', 'pinterest', 'tiktok', 'mastodon', 'nostr', 'gbp', 'bluesky'];
 
 // Which targeted platforms consume `field`, in PLATFORMS order (for the label
 // icons that show an operator exactly which networks a field feeds).
@@ -1872,6 +1937,10 @@ const FIELD_PLATFORMS = {
   tgCaption: ['telegram'],
   dcCaption: ['discord'],
   ttCaption: ['tiktok'],
+  igCaption: ['instagram'],
+  fbCaption: ['facebook'],
+  liCaption: ['linkedin'],
+  bskyCaption: ['bluesky'],
   redditText: ['reddit'],
   // Pinterest carries TWO overrides: pinDescription shadows the caption (the
   // engine's pinDescription || caption), pinTitle shadows post.title (which has
@@ -1901,7 +1970,7 @@ const FIELD_PLATFORMS = {
   newsletter: ['ghost'],
   emailSegment: ['ghost'],
   emailOnly: ['ghost'],
-  link: ['linkedin'],
+  link: ['linkedin', 'facebook'],
   image: ['linkedin', 'wordpress', 'ghost', 'nostr'],
   // Specs 17+39: the PUBLIC media URL for the URL-only lanes - the pinterest pin
   // image / video-pin cover, and the instagram feed IMAGE container. Distinct from
@@ -1912,7 +1981,8 @@ const FIELD_PLATFORMS = {
   // Specs 21+39: cross-lane image alt-text (X media metadata, WordPress attachment
   // alt_text/caption, Pinterest pin alt_text, Instagram feed-IMAGE container
   // alt_text - spec 39 closed the IG coverage gate).
-  altText: ['x', 'wordpress', 'pinterest', 'instagram'],
+  // LinkedIn, Facebook, Mastodon, Discord and Nostr send it on each picture too.
+  altText: ['x', 'wordpress', 'pinterest', 'instagram', 'facebook', 'linkedin', 'mastodon', 'discord', 'nostr', 'bluesky'],
   // Spec 13: rich long-form metadata - SEO meta title/description (Yoast/
   // RankMath on WordPress, native on Ghost) and the feature-image alt text (both
   // blog lanes). wpCategories is WordPress-only taxonomy, distinct from tags -
@@ -1928,6 +1998,7 @@ const FIELD_PLATFORMS = {
   // disclosure. Set through MCP/API only; PostDetail shows them read-only when set.
   youtubeCategoryId: ['youtube'],
   containsSyntheticMedia: ['youtube'],
+  madeForKids: ['youtube'],
   // The post's own language (a BCP-47 tag): YouTube declares the upload in it in place
   // of the brand's content language. Set through MCP/API; PostDetail shows it read-only.
   language: ['youtube'],
@@ -2017,6 +2088,10 @@ export function fieldRelevance(platforms = [], type = 'reel') {
     tgCaption: has('telegram'),
     dcCaption: has('discord'),
     ttCaption: has('tiktok'),
+    igCaption: has('instagram'),
+    fbCaption: has('facebook'),
+    liCaption: has('linkedin'),
+    bskyCaption: has('bluesky'),
     redditText: has('reddit'),
     pinTitle: has('pinterest'),
     pinDescription: has('pinterest'),
@@ -2039,7 +2114,7 @@ export function fieldRelevance(platforms = [], type = 'reel') {
     newsletter: has('ghost'),
     emailSegment: has('ghost'),
     emailOnly: has('ghost'),
-    link: liArticle,
+    link: liArticle || (has('facebook') && type === 'text'),
     image: liArticle || anyBlog || nostrLong,
     // Specs 17+39: the public media URL. The asymmetry is DELIBERATE and must not
     // be tidied into symmetry: pinterest is NOT type-gated because a pinterest
@@ -2051,8 +2126,12 @@ export function fieldRelevance(platforms = [], type = 'reel') {
     // Meaningful only alongside an uploadable image; each engine no-ops when the
     // post carries none (honest, avoids type-coupling in this relevance map).
     // Issue #7: a Facebook photo post carries it on every photo (alt_text_custom).
-    altText: has('x') || has('wordpress') || has('pinterest') || has('instagram')
-      || (has('facebook') && (type === 'image' || type === 'carousel')),
+    // Instagram and Facebook take it on pictures, not on reels, and so does LinkedIn; Mastodon and Discord on any upload.
+    altText: has('x') || has('wordpress') || has('pinterest')
+      || ((has('instagram') || has('facebook')) && (type === 'image' || type === 'carousel'))
+      || (has('linkedin') && (type === 'carousel' || type === 'image'))
+      || (has('bluesky') && (type === 'image' || type === 'carousel'))
+      || ((has('mastodon') || has('discord')) && !['text', 'poll', 'story'].includes(type)),
     // Spec 13: rich long-form metadata - SEO meta + feature-image alt apply to
     // either blog lane; wpCategories is WordPress-only (Ghost has no categories).
     metaTitle: anyBlog,
@@ -2066,6 +2145,7 @@ export function fieldRelevance(platforms = [], type = 'reel') {
     // Issue #39: YouTube category + synthetic-content disclosure (read-only review rows).
     youtubeCategoryId: has('youtube'),
     containsSyntheticMedia: has('youtube'),
+    madeForKids: has('youtube'),
     // The post's own language (read-only review row, YouTube is the lane that sends it).
     language: has('youtube'),
     // LinkedIn per-post author target - shown only when LinkedIn is a target lane.
@@ -2116,6 +2196,9 @@ export function fieldRelevance(platforms = [], type = 'reel') {
 // relevance map above for its own gating.
 const EDITABLE_FIELDS = [
   { key: 'caption', kind: 'textarea' },
+  { key: 'igCaption', kind: 'textarea' },
+  { key: 'fbCaption', kind: 'textarea' },
+  { key: 'liCaption', kind: 'textarea' },
   { key: 'xCaption', kind: 'textarea' },
   { key: 'xReplyTo', kind: 'input' },
   // B1: the Telegram/Discord message overrides sit with their lane's other
@@ -2129,6 +2212,7 @@ const EDITABLE_FIELDS = [
   { key: 'ttCaption', kind: 'textarea' },
   { key: 'mastodonCaption', kind: 'textarea' },
   { key: 'nostrCaption', kind: 'textarea' },
+  { key: 'bskyCaption', kind: 'textarea' },
   // Spec 25: Mastodon content-warning text - the sibling short-note override
   // fields carry it, so it sits with them here.
   { key: 'spoilerText', kind: 'input' },
@@ -2170,14 +2254,17 @@ const EDITABLE_FIELDS = [
 // Composer control, owner decision 2026-10-28) and ride here as read-only rows, shown
 // only when set, so the reviewer sees them before approving. language (the post's own
 // language, sent to YouTube in place of the brand language) rides the same way.
-const EXTRA_FIELDS = ['link', 'image', 'imageUrl', 'redditUrl', 'redditFlairId', 'redditSubreddit', 'isPromo', 'pinBoardSection', 'canonicalUrl', 'blogSlug', 'ghostEmail', 'newsletter', 'emailSegment', 'emailOnly', 'hashtags', 'gbp', 'interactiveStory', 'publishAsDraft', 'youtubeCategoryId', 'containsSyntheticMedia', 'language', 'liAuthor', 'tgCta', 'dcEmbed', 'ttInteraction', 'xReplySettings', 'poll'];
+const EXTRA_FIELDS = ['link', 'image', 'imageUrl', 'redditUrl', 'redditFlairId', 'redditSubreddit', 'isPromo', 'pinBoardSection', 'canonicalUrl', 'blogSlug', 'ghostEmail', 'newsletter', 'emailSegment', 'emailOnly', 'hashtags', 'gbp', 'interactiveStory', 'publishAsDraft', 'youtubeCategoryId', 'containsSyntheticMedia', 'madeForKids', 'language', 'liAuthor', 'tgCta', 'dcEmbed', 'ttInteraction', 'xReplySettings', 'poll'];
 
 // The platforms (in PLATFORMS order) that `field` feeds on THIS post — its
 // declared platform set intersected with the post's targets. Exported as the ONE rule a
 // field label uses to name its platforms: only the ones the post targets, never a hidden one.
-export function platformsForField(field, targeted) {
-  const set = FIELD_PLATFORMS[field] || [];
-  return set.filter((p) => targeted.includes(p));
+// The alt text depends on the format too (Instagram takes it on a picture, not on a reel), so
+// with a type only the platforms that really send it are named.
+export function platformsForField(field, targeted, type = null) {
+  const set = (FIELD_PLATFORMS[field] || []).filter((p) => targeted.includes(p));
+  if (field !== 'altText' || !type) return set;
+  return set.filter((p) => (p === 'nostr' ? type === 'text' : fieldRelevance([p], type).altText));
 }
 
 // Override collapse: which ONE caption field to HIDE so a post never shows two
@@ -2228,10 +2315,10 @@ export function fieldsForPost(post) {
   const collapsed = collapsedOverrideKey(platforms, post || {});
   const fields = EDITABLE_FIELDS
     .filter((f) => rel[f.key] && f.key !== collapsed)
-    .map((f) => ({ ...f, platforms: platformsForField(f.key, platforms) }));
+    .map((f) => ({ ...f, platforms: platformsForField(f.key, platforms, type) }));
   const extras = EXTRA_FIELDS
     .filter((k) => rel[k])
-    .map((k) => ({ key: k, platforms: platformsForField(k, platforms) }));
+    .map((k) => ({ key: k, platforms: platformsForField(k, platforms, type) }));
   return { rel, fields, extras };
 }
 
@@ -2264,6 +2351,7 @@ function platformConnected(platform, accounts) {
 export function platformEnabled(platform, posting) {
   const policy = posting?.platforms || {};
   if (platform === 'facebook') return policy.facebook === true;
+  if (platform === 'bluesky' && !blueskyOn(posting)) return false;
   return policy[platform] !== false;
 }
 
@@ -2547,7 +2635,7 @@ export const STATUS_FILTERS = [
   { key: 'needs-you', tone: 'err' },
   { key: 'draft', tone: 'neutral' },
   { key: 'pending', tone: 'warn' },
-  { key: 'rejected', tone: 'err' },
+  { key: 'rejected', tone: 'neutral' },
   { key: 'scheduled', tone: 'info' },
   { key: 'posted', tone: 'ok' },
   { key: 'overdue', tone: 'err' },
@@ -2799,7 +2887,7 @@ export function publishRunOutcome(res, postId) {
 
 // The informational per-run markers the scheduler writes into `ran` for a lane it
 // deliberately did not dispatch. None of them is a failure.
-const RUN_MARKER_CODES = new Set(['cloud_held', 'lane_halted', 'cloud_claim_wait', 'upload_paced']);
+const RUN_MARKER_CODES = new Set(['cloud_held', 'lane_halted', 'cloud_claim_wait', 'upload_paced', 'late_choice']);
 
 // P8 (owner, 19.11.2026): a full UTM link filled three lines of the post text. The editor shows
 // each link as a compact chip (domain and path) until the owner clicks in; the stored text, and

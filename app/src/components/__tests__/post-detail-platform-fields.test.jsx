@@ -7,6 +7,7 @@ import { TooltipProvider } from '../ui/Tooltip.jsx';
 import { ConfirmProvider } from '../ui/confirm.jsx';
 import { I18nProvider } from '../../lib/i18n.js';
 import { vi } from 'vitest';
+import { updatePost } from '../../lib/api.js';
 
 // Platform-aware content rendering: the detail dialog must show ONLY the fields a
 // targeted platform actually posts (the shared field-relevance model), so a
@@ -259,10 +260,10 @@ describe('PostDetail — platform-relevant fields', () => {
   // Spec 26: discord ALSO shows the two forum/thread-targeting fields
   // (dcThreadName/dcThreadId) - plain EDITABLE fields whenever discord targets
   // the post, distinct from the caption-only siblings above.
-  it('discord: shows the post text + the forum thread-targeting fields', () => {
+  it('discord: shows the post text, the alt text and the forum thread-targeting fields', () => {
     renderDetail(makePost({ type: 'video', platforms: ['discord'], caption: 'c' }));
     const labels = contentLabels();
-    expect(labels).toEqual(['Post text', 'Forum thread name', 'Existing thread id']);
+    expect(labels).toEqual(['Post text', 'Forum thread name', 'Existing thread id', 'Alt text']);
   });
 
   // Pinterest rides the shared caption, PLUS the spec-21 alt-text field and the
@@ -355,5 +356,99 @@ describe('PostDetail — platform-relevant fields', () => {
     unmount();
     const de = renderDetail(post, 'de-CH');
     expect(await axeClean(de.container)).toHaveNoViolations();
+  });
+});
+
+// docs/ux/writing-frame.md D6: an agent writes to the post while he is typing here.
+describe('PostDetail: the post changes while a text is being written', () => {
+  const v1 = { type: 'text', platforms: ['telegram'], caption: 'saved', firstComment: '' };
+  const tree = (post) => (
+    <QueryClientProvider client={new QueryClient()}>
+      <I18nProvider locale="en"><TooltipProvider><ConfirmProvider>
+        <PostDetail post={post} onClose={() => {}} onEdit={() => {}} />
+      </ConfirmProvider></TooltipProvider></I18nProvider>
+    </QueryClientProvider>
+  );
+  const box = () => screen.getByRole('textbox', { name: 'Post text' });
+  it('another field changed: what he typed stays', () => {
+    const view = render(tree(makePost(v1)));
+    fireEvent.change(box(), { target: { value: 'half a sen' } });
+    view.rerender(tree(makePost({ ...v1, rev: 2, scheduledAt: '2026-07-02T10:00:00Z' })));
+    expect(box()).toHaveValue('half a sen');
+  });
+  it('the same text changed: both versions stand there until he chooses', () => {
+    const view = render(tree(makePost(v1)));
+    fireEvent.change(box(), { target: { value: 'mine' } });
+    view.rerender(tree(makePost({ ...v1, rev: 2, caption: 'by the agent' })));
+    const group = screen.getByRole('group', { name: 'Post text' });
+    expect(group).toHaveTextContent('mine');
+    fireEvent.click(within(group).getByRole('button', { name: 'Take this one' }));
+    expect(box()).toHaveValue('by the agent');
+  });
+  it('another post in the same window starts from its own text', () => {
+    const view = render(tree(makePost(v1)));
+    fireEvent.change(box(), { target: { value: 'mine' } });
+    view.rerender(tree(makePost({ ...v1, id: 'p2', caption: 'second post' })));
+    expect(box()).toHaveValue('second post');
+  });
+  it('typed on while his own save runs: the new words stay, the saved ones are not in conflict', async () => {
+    let answer;
+    updatePost.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    const view = render(tree(makePost(v1)));
+    fireEvent.change(box(), { target: { value: 'first part' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
+    fireEvent.change(box(), { target: { value: 'first part and more' } });
+    await act(async () => { answer({ ok: true, rev: 2 }); });
+    view.rerender(tree(makePost({ ...v1, rev: 2, caption: 'first part' })));
+    expect(box()).toHaveValue('first part and more');
+    expect(screen.queryByRole('group', { name: 'Post text' })).toBeNull();
+  });
+  it('his own save came back changed (prose check): the field shows what was saved', async () => {
+    updatePost.mockResolvedValueOnce({ ok: true, rev: 2 });
+    const view = render(tree(makePost(v1)));
+    fireEvent.change(box(), { target: { value: 'typed' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save changes' })); });
+    view.rerender(tree(makePost({ ...v1, rev: 2, caption: 'typed, checked' })));
+    expect(box()).toHaveValue('typed, checked');
+  });
+  it('a save against an old version loads the new one and never tells him to close the window', async () => {
+    updatePost.mockRejectedValueOnce(Object.assign(new Error('stale'), { code: 'stale_write' }));
+    const load = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    render(tree(makePost(v1)));
+    fireEvent.change(box(), { target: { value: 'mine' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save changes' })); });
+    expect(await screen.findByText(/Your text is still here/)).toBeInTheDocument();
+    expect(load).toHaveBeenCalledWith({ queryKey: ['plans'] });
+    expect(box()).toHaveValue('mine');
+    load.mockRestore();
+  });
+  it('typed on, and his save came back changed by the check: nobody else is blamed for it', async () => {
+    let answer;
+    updatePost.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    const view = render(tree(makePost(v1)));
+    fireEvent.change(box(), { target: { value: 'typed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
+    fireEvent.change(box(), { target: { value: 'typed and more' } });
+    await act(async () => { answer({ ok: true, rev: 2 }); });
+    view.rerender(tree(makePost({ ...v1, rev: 2, caption: 'typed, checked' })));
+    expect(box()).toHaveValue('typed and more');
+    expect(screen.queryByRole('group', { name: 'Post text' })).toBeNull();
+  });
+  it('the new version is here before the save has answered: no false conflict, and a later change by an agent is one', async () => {
+    let answer;
+    updatePost.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    const view = render(tree(makePost(v1)));
+    fireEvent.change(box(), { target: { value: 'mine' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
+    fireEvent.change(box(), { target: { value: 'mine and more' } });
+    view.rerender(tree(makePost({ ...v1, rev: 2, caption: 'mine' })));
+    expect(screen.queryByRole('group', { name: 'Post text' })).toBeNull();
+    await act(async () => { answer({ ok: true, rev: 2 }); });
+    expect(box()).toHaveValue('mine and more');
+    view.rerender(tree(makePost({ ...v1, rev: 3, caption: 'by the agent' })));
+    expect(screen.getByRole('group', { name: 'Post text' })).toHaveTextContent('mine and more');
   });
 });

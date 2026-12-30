@@ -65,8 +65,8 @@ try {
 
   ok(/schedule: cmdSchedule/.test(wpSrc) && /release: cmdRelease/.test(wpSrc),
     'wordpress: schedule/release are wired into the COMMANDS map');
-  ok(/payload\.status = 'future'/.test(wpSrc) && /payload\.date_gmt/.test(wpSrc),
-    "wordpress: cmdSchedule creates the post with status 'future' + date_gmt");
+  ok(/status: 'future'/.test(wpSrc) && /date_gmt:/.test(wpSrc),
+    "wordpress: cmdSchedule gives the post status 'future' + date_gmt");
   const wpRelStart = wpSrc.indexOf('async function cmdRelease');
   const wpRelBody = wpSrc.slice(wpRelStart, wpSrc.indexOf('async function cmdStatus'));
   ok(wpRelStart >= 0 && /status: 'publish'/.test(wpRelBody) && !/buildPayload\(/.test(wpRelBody),
@@ -74,9 +74,9 @@ try {
 
   ok(/schedule: cmdSchedule/.test(ghostSrc) && /release: cmdRelease/.test(ghostSrc),
     'ghost: schedule/release are wired into the COMMANDS map');
-  ok(/body\.published_at = new Date\(dueMs\)\.toISOString\(\)/.test(ghostSrc) && /targetStatus = pastDue \? 'published' : 'scheduled'/.test(ghostSrc),
+  ok(/when = pastDue \? \{ status: 'published' \} : \{ status: 'scheduled', published_at: new Date\(dueMs\)\.toISOString\(\) \}/.test(ghostSrc),
     "ghost: cmdSchedule flips draft -> 'scheduled' + published_at");
-  ok(/newsletter=\$\{encodeURIComponent\(newsletterSlug\)\}/.test(ghostSrc) && /flipPath/.test(ghostSrc),
+  ok(/newsletter=\$\{encodeURIComponent\(newsletterSlug\)\}/.test(ghostSrc),
     'ghost: ?newsletter= rides on the scheduling transition (verified v5 semantics - email sends at publish)');
   const ghRelBody = ghostSrc.slice(ghostSrc.indexOf('async function cmdRelease'), ghostSrc.indexOf('async function cmdStatus'));
   ok(/status: 'published'/.test(ghRelBody) && !/buildDraftPayload\(/.test(ghRelBody),
@@ -118,11 +118,13 @@ try {
     'lanesOwed: a published status id no longer owes the lane');
 
   // ===== (3) the edit/cancel story: nativeHandoffs + power-off-safe jobs =====
-  ok(/mastodonScheduledId[^\n]*field: 'mastodonScheduledId', command: 'unschedule'/.test(writesSrc),
+  ok(/mastodon: \{ script: 'scripts\/mastodon-social\.mjs', command: 'unschedule' \}/.test(writesSrc),
     "nativeHandoffs cancels a mastodon queue entry via the engine's `unschedule`");
-  ok(/field: 'wordpressPostId'/.test(writesSrc) && /field: 'ghostPostId'/.test(writesSrc),
+  const { nativeHolds } = await import('../lib/slots.mjs');
+  const held = nativeHolds({ status: 'scheduled', platforms: ['wordpress', 'ghost'], scheduledAt: new Date(Date.now() + 3_600_000).toISOString(), wordpressPostId: '1', ghostPostId: '2' }).map((h) => h.field);
+  ok(held.includes('wordpressPostId') && held.includes('ghostPostId') && /wordpress: \{ script/.test(writesSrc) && /ghost: \{ script/.test(writesSrc),
     'nativeHandoffs covers the wordpress + ghost scheduled objects');
-  ok(/function nativeHandoffs\(post\)/.test(writesSrc) && /for \(const h of handoffs\) delete p\[h\.field\]/.test(writesSrc),
+  ok(/const nativeHandoffs = \(post\)/.test(writesSrc) && /for \(const h of handoffs\) \{ delete p\[h\.field\];/.test(writesSrc),
     'unschedule/reschedule cancel EVERY native object of a multi-platform post');
 
   for (const p of ['mastodon', 'wordpress', 'ghost']) {

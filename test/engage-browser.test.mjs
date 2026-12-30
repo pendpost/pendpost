@@ -50,7 +50,7 @@ const {
   checkBrowserBridge, playwrightMcpArgv, browserMcpServers, browserProfileDir,
   cacheCommunityRule, communityRuleFor, payloadMatches, auditTranscript,
   BROWSER_IDENTITY, BROWSER_LANES, PLAYWRIGHT_MCP_VERSION, PLAYWRIGHT_MCP_PACKAGE,
-  loginCommandFor, parseChildReport, staleBrowserReplies, canBrowserReverse,
+  loginCommandFor, openLaneLogin, parseChildReport, staleBrowserReplies, canBrowserReverse,
   connectCommandFor, discoverChromeProfiles, seedProfileFromChrome, SESSION_STORES,
   resolveSqliteBin, BROWSER_PROFILE_ROOT,
 } = browser;
@@ -164,9 +164,17 @@ try {
   // not_logged_in: the child saw a login form.
   let v = await probeBrowserLane({ lane: 'hackernews', runner: fakeRunner({ report: { lane: 'hackernews', code: 'auth_wall', handleSeen: '' } }) });
   ok(v.reason === 'not_logged_in' && v.usable === false, 'a login form reports not_logged_in, and the platform is unusable');
-  ok(String(v.detail || '').includes('scripts/engage-browser.mjs login'),
-    'and the detail is the ONE command that fixes it, not a description of the problem');
-  ok(v.detail.includes('--lane hackernews'), 'naming the platform, so it can be run without thinking');
+  ok(/press "Sign in"/.test(v.detail) && !/node |npx /.test(v.detail), 'the sentence names the button in the Studio, never a command');
+  ok(v.command.includes('scripts/engage-browser.mjs login') && v.command.includes('--lane hackernews'), 'an agent gets the exact command in its own field');
+
+  // ---- the button "Sign in" ----
+  const opened = [];
+  const spawnImpl = (bin, argv, opts) => { opened.push({ bin, argv, opts }); return { on() {}, unref() {} }; };
+  let w = openLaneLogin({ lane: 'hackernews', clientId: 'acme', spawnImpl });
+  ok(w.ok === true && opened.length === 1, 'the button opens one window');
+  ok(opened[0].argv.at(-1) === 'https://news.ycombinator.com/login' && opened[0].argv[0] === `--user-data-dir=${browserProfileDir('acme')}`, 'on the fixed address, in the project\'s own profile');
+  for (const lane of ['constructor', '__proto__', 'https://evil.example', '--gpu-launcher=x', '', undefined]) w = openLaneLogin({ lane, clientId: 'acme', spawnImpl });
+  ok(w.ok !== true && opened.length === 1, 'any other name opens nothing');
 
   // wrong_account: a handle was seen, and it is not ours.
   v = await probeBrowserLane({ lane: 'hackernews', runner: fakeRunner({ report: { lane: 'hackernews', code: 'ok', handleSeen: 'somebody-else' } }) });

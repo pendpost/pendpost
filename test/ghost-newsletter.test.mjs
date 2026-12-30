@@ -58,8 +58,8 @@ for (const [verb, fn] of [['cmdPublishDue', 'async function cmdPublishDue'], ['c
   const start = ghostSrc.indexOf(fn);
   const body = ghostSrc.slice(start, ghostSrc.indexOf('\nasync function', start + 1));
   const nlAt = body.indexOf('newsletterParamsFor(post)');
-  const draftAt = body.indexOf('buildDraftPayload(plan, post');
-  ok(nlAt !== -1 && draftAt !== -1 && nlAt < draftAt, `${verb}: newsletterParamsFor resolves BEFORE buildDraftPayload (no orphan draft on an invalid slug)`);
+  const draftAt = body.indexOf('putOut(abs, plan, post');
+  ok(nlAt !== -1 && draftAt !== -1 && nlAt < draftAt, `${verb}: newsletterParamsFor resolves BEFORE the draft is made (no orphan draft on an invalid slug)`);
 }
 // Fix #4: cmdRelease treats a 'sent' (email-only) post as a clean live no-op.
 ok(/gp\.status === 'published' \|\| gp\.status === 'sent'/.test(ghostSrc.slice(ghostSrc.indexOf('async function cmdRelease'))), "cmdRelease treats 'sent' like 'published' (no spurious ok:false on a sent email-only post)");

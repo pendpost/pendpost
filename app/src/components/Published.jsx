@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ShieldCheck, ExternalLink, Send, CalendarDays, List as ListIcon, ChevronLeft, ChevronRight, Recycle } from 'lucide-react';
+import { ShieldCheck, ExternalLink, Send, CalendarDays, List as ListIcon, ChevronLeft, ChevronRight, Recycle, Copy } from 'lucide-react';
 import { useAccounts, verifyPost } from '../lib/api.js';
 import { useT } from '../lib/i18n.js';
 import { StatusPill, CoverThumb, PlatformIcons, EYEBROW, PLATFORM_META, INNER_SURFACE, Skeleton, Segmented } from './ui.jsx';
+import { PostSigns } from './NetPost.jsx';
 import { Tip } from './ui/Tooltip.jsx';
 import ActionButton from './ui/ActionButton.jsx';
 import ActionError from './ui/ActionError.jsx';
@@ -56,7 +57,7 @@ function AccountStrip({ publicUrls, platforms, t }) {
               href={publicUrls[p]}
               target="_blank"
               rel="noopener noreferrer"
-              className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold transition hover:ring-1 hover:ring-brand/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${INNER_SURFACE}`}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold transition hover:ring-1 hover:ring-brand/40 ${INNER_SURFACE}`}
             >
               <Icon size={13} className={meta.color} aria-hidden="true" />
               {t('published.openAccount', { platform: meta.label })}
@@ -69,7 +70,7 @@ function AccountStrip({ publicUrls, platforms, t }) {
   );
 }
 
-function Row({ post, onOpen, t, recyclable = false, onRecycle }) {
+function Row({ post, onOpen, t, recyclable = false, onDuplicate }) {
   const queryClient = useQueryClient();
   const canVerify = post.derivedState === 'fired-assumed' || Boolean(post.verify);
   // ux-audit dim-1 G3/R1a: a verify-FAILED row carries its one recovery verb as a
@@ -116,7 +117,7 @@ function Row({ post, onOpen, t, recyclable = false, onRecycle }) {
         <button
           type="button"
           onClick={() => onOpen(post)}
-          className="flex min-w-0 flex-1 items-start gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+          className="flex min-w-0 flex-1 items-start gap-3 rounded-lg text-left"
         >
           {hasVisual(post) ? (
             <span data-row-media="" aria-hidden="true" className="block w-14 shrink-0">
@@ -126,6 +127,7 @@ function Row({ post, onOpen, t, recyclable = false, onRecycle }) {
           <span className="flex min-w-0 flex-1 flex-col gap-1">
             <span data-row-meta="" className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-zinc-600 dark:text-zinc-300">
               <PlatformIcons platforms={post.platforms || []} />
+              <PostSigns post={post} />
               <span>{rowTypeLabel(t, post.type)}</span>
               {post.scheduledAt ? <span>· {fmtTime(post.scheduledAt)}</span> : null}
               {(post.derivedState === 'fired-assumed' || post.derivedState === 'verify-failed') ? (
@@ -139,20 +141,19 @@ function Row({ post, onOpen, t, recyclable = false, onRecycle }) {
           </span>
         </button>
         <div className="flex shrink-0 items-center gap-1.5">
-          {/* Evergreen recycling (dim-3 M1): a proven old performer seeds a FRESH
-              draft through the normal gated create path - it never re-publishes or
-              edits the live post. Only shown when the recycling filter marked this
+          {/* Evergreen (dim-3 M1): a proven old performer can be duplicated right here into a
+              fresh draft - it never re-publishes or edits the live post. Only shown when the recycling filter marked this
               row a recyclable winner, so healthy rows stay uncluttered. */}
-          {recyclable && onRecycle ? (
-            <Tip label={t('published.recycle.tip')}>
+          {recyclable && onDuplicate ? (
+            <Tip label={t('published.duplicate.tip')}>
               <button
                 type="button"
-                onClick={() => onRecycle(post)}
-                aria-label={t('published.recycle.aria')}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-bold text-brand transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light dark:hover:bg-zinc-700/60"
+                onClick={() => onDuplicate(post)}
+                aria-label={t('published.duplicate.aria')}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-bold text-brand transition hover:bg-zinc-200/60 dark:text-brand-light dark:hover:bg-zinc-700/60"
               >
-                <Recycle size={14} aria-hidden="true" />
-                {t('published.recycle.action')}
+                <Copy size={14} aria-hidden="true" />
+                {t('post.duplicate')}
               </button>
             </Tip>
           ) : null}
@@ -177,7 +178,7 @@ function Row({ post, onOpen, t, recyclable = false, onRecycle }) {
   );
 }
 
-export default function Published({ campaigns = [], onOpen, platformFilter = [], isLoading = false, evergreen = [], onRecycle }) {
+export default function Published({ campaigns = [], onOpen, platformFilter = [], isLoading = false, evergreen = [], onDuplicate }) {
   const { data: accounts } = useAccounts();
   const t = useT();
   const [view, setView] = useState('list'); // 'list' | 'month'
@@ -302,13 +303,13 @@ export default function Published({ campaigns = [], onOpen, platformFilter = [],
         {/* Evergreen recycling filter (dim-3 M1): the one new persistent control
             here. Offered only in list view AND only when the engine flagged aged
             winners worth re-sharing, so it is never an empty toggle. ON narrows to
-            those posts (score-ranked) and reveals a Recycle action per row. */}
+            those posts (score-ranked) and reveals a Duplicate action per row. */}
         {view === 'list' && evergreenCount > 0 ? (
           <button
             type="button"
             onClick={() => setEvergreenOn((v) => !v)}
             aria-pressed={evergreenOn}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
+            className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold transition ${
               evergreenOn ? 'bg-brand text-white dark:bg-brand-light dark:text-zinc-900' : `${INNER_SURFACE} text-zinc-600 hover:ring-1 hover:ring-brand/40 dark:text-zinc-400`
             }`}
           >
@@ -332,7 +333,7 @@ export default function Published({ campaigns = [], onOpen, platformFilter = [],
               <button
                 type="button"
                 onClick={() => setRange('all')}
-                className="inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold text-brand transition hover:ring-1 hover:ring-brand/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light"
+                className="inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold text-brand transition hover:ring-1 hover:ring-brand/40 dark:text-brand-light"
               >
                 {t('published.empty.showAll')}
               </button>
@@ -351,13 +352,13 @@ export default function Published({ campaigns = [], onOpen, platformFilter = [],
         <div className="space-y-2">
           <div className="flex items-center gap-2">
             <Tip label={t('published.prevMonth')}>
-              <button type="button" onClick={() => stepMonth(-1)} aria-label={t('published.prevMonth')} className="rounded-lg p-1.5 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60">
+              <button type="button" onClick={() => stepMonth(-1)} aria-label={t('published.prevMonth')} className="rounded-lg p-1.5 transition hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60">
                 <ChevronLeft size={16} aria-hidden="true" />
               </button>
             </Tip>
             <h3 className="font-display text-sm font-bold">{fmtMonthYear(monthAnchor)}</h3>
             <Tip label={t('published.nextMonth')}>
-              <button type="button" onClick={() => stepMonth(1)} aria-label={t('published.nextMonth')} className="rounded-lg p-1.5 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60">
+              <button type="button" onClick={() => stepMonth(1)} aria-label={t('published.nextMonth')} className="rounded-lg p-1.5 transition hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60">
                 <ChevronRight size={16} aria-hidden="true" />
               </button>
             </Tip>
@@ -371,7 +372,7 @@ export default function Published({ campaigns = [], onOpen, platformFilter = [],
               <h3 className="mb-1.5 px-1 font-display text-sm font-bold text-zinc-500 dark:text-zinc-400">{g.header}</h3>
               <div className="space-y-1.5">
                 {g.entries.map((post) => (
-                  <Row key={`${post.campaign}/${post.id}`} post={post} onOpen={(p) => onOpen(p, posts)} t={t} recyclable={evergreenOn} onRecycle={onRecycle} />
+                  <Row key={`${post.campaign}/${post.id}`} post={post} onOpen={(p) => onOpen(p, posts)} t={t} recyclable={evergreenOn} onDuplicate={onDuplicate} />
                 ))}
               </div>
             </section>

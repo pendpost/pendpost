@@ -25,6 +25,10 @@ const saveConfigMock = vi.fn(() => Promise.resolve({ ok: true }));
 const recheckAgentMock = vi.fn(() => Promise.resolve({ ok: true }));
 const connectAgentMock = vi.fn(() => Promise.resolve({ ok: true }));
 const adoptAgentMock = vi.fn(() => Promise.resolve({ ok: true, provider: 'claude-code', stored: ['CLAUDE_CODE_OAUTH_TOKEN'] }));
+const startAgentLoginMock = vi.fn();
+const readAgentLoginMock = vi.fn();
+const sendAgentLoginCodeMock = vi.fn();
+const cancelAgentLoginMock = vi.fn(() => Promise.resolve({ ok: true }));
 const radarAgentScanMock = vi.fn(() => Promise.resolve({ ok: true }));
 let setup;
 let radarConfig;
@@ -43,6 +47,10 @@ vi.mock('../../lib/api.js', () => ({
   recheckAgent: (...a) => recheckAgentMock(...a),
   connectAgent: (...a) => connectAgentMock(...a),
   adoptAgent: (...a) => adoptAgentMock(...a),
+  startAgentLogin: (...a) => startAgentLoginMock(...a),
+  readAgentLogin: (...a) => readAgentLoginMock(...a),
+  sendAgentLoginCode: (...a) => sendAgentLoginCodeMock(...a),
+  cancelAgentLogin: (...a) => cancelAgentLoginMock(...a),
   radarAgentScan: (...a) => radarAgentScanMock(...a),
   connectPlatform: vi.fn(() => Promise.resolve({ ok: true })),
   connectStatus: vi.fn(() => Promise.resolve({ ok: true, state: 'idle' })),
@@ -93,6 +101,10 @@ beforeEach(() => {
   connectAgentMock.mockClear();
   adoptAgentMock.mockClear();
   radarAgentScanMock.mockClear();
+  startAgentLoginMock.mockReset().mockResolvedValue({ ok: true, state: 'running', code: null, authUrl: null });
+  readAgentLoginMock.mockReset().mockResolvedValue({ ok: true, state: 'idle', code: null, authUrl: null });
+  sendAgentLoginCodeMock.mockReset();
+  cancelAgentLoginMock.mockClear();
   radarConfig = { enabled: false, queries: [], agent: { provider: 'claude-code', dailyBudget: 1, maxPerRun: 20 } };
   setup = { ok: true, ready: true, summary: { connected: 0, validated: 0, skipped: 0, incomplete: 0, total: 0 }, platforms: [], agent: agentSetup() };
 });
@@ -129,7 +141,7 @@ describe('Setup "Your agent" card', () => {
     expect(card().textContent).toMatch(/cannot approve or post/i);
   });
 
-  it('is a TWO-step ceremony: mint the token, paste it back', async () => {
+  it('where no button and no text can help, the two steps stand open: create the token, paste it back', async () => {
     const user = userEvent.setup();
     renderSetup();
     await openCard(user);
@@ -274,7 +286,7 @@ describe('Setup "Your agent" card', () => {
     expect(list.getByRole('option', { name: 'Claude Code' })).not.toHaveAttribute('aria-disabled');
     const gemini = list.getByRole('option', { name: 'Gemini CLI (not yet verified)' });
     expect(gemini).toHaveAttribute('aria-disabled', 'true');
-    expect(card().textContent).toMatch(/not yet verified against the real CLI/);
+    expect(card().textContent).toMatch(/Gemini CLI: not tried with pendpost yet/);
   });
 
   it('choosing stays within the supported set (a disabled option can never become the chosen provider)', async () => {
@@ -334,8 +346,90 @@ describe('Setup "Your agent" card', () => {
     const user = userEvent.setup();
     renderSetup();
     await openCard(user);
+    expect(screen.queryByText(AGENT_CONNECT.http)).toBeNull(); // terminal lines only for who asks
+    await user.click(screen.getByText('Connect an agent to pendpost'));
+    const developers = await screen.findAllByRole('button', { name: 'For developers' });
+    await user.click(developers[developers.length - 1]);
     expect(screen.getByText(AGENT_CONNECT.http)).toBeInTheDocument();
     expect(screen.getByText(AGENT_CONNECT.stdio)).toBeInTheDocument();
     expect(screen.getByText(/"mcpServers"/)).toBeInTheDocument();
+  });
+});
+
+// No terminal for the person: one button runs the agent's own sign-in (lib/agent-login.mjs).
+describe('Setup "Your agent": the sign-in button', () => {
+  const SIGN_IN = 'https://claude.ai/oauth/authorize?code=true';
+  const open = async (login) => {
+    setup.agent = agentSetup({ login });
+    const user = userEvent.setup();
+    renderSetup();
+    await openCard(user);
+    return user;
+  };
+  const begin = async (user) => {
+    await user.click(within(card()).getByRole('button', { name: 'Connect Claude Code' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Open the sign-in page' }));
+  };
+
+  it('asks first and says what happens; no yes, no program', async () => {
+    const user = await open({ available: true, reason: null });
+    expect(within(card()).queryByText('claude setup-token')).toBeNull(); // folded away
+    expect(within(card()).getByRole('button', { name: 'For developers' })).toHaveAttribute('aria-expanded', 'false');
+    await user.click(within(card()).getByRole('button', { name: 'Connect Claude Code' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Connect Claude Code?' }));
+    expect(dialog.getByText(/in the background.*saves the key only on this computer.*one short question/)).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: /cancel/i }));
+    expect(startAgentLoginMock).not.toHaveBeenCalled();
+  });
+
+  it('waits with the sign-in link, a place for the code and a way out; once signed in it checks the agent', async () => {
+    const user = await open({ available: true, reason: null });
+    startAgentLoginMock.mockResolvedValue({ ok: true, state: 'running', code: null, authUrl: SIGN_IN });
+    sendAgentLoginCodeMock.mockResolvedValue({ ok: true, state: 'connected', code: null, authUrl: null });
+    await begin(user);
+    expect(await within(card()).findByRole('link', { name: 'Open the sign-in page' })).toHaveAttribute('href', SIGN_IN);
+    expect(within(card()).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    await user.type(within(card()).getByLabelText(/shows a code/), 'abc123#state');
+    await user.click(within(card()).getByRole('button', { name: 'Send' }));
+    expect(sendAgentLoginCodeMock).toHaveBeenCalledWith('abc123#state');
+    await waitFor(() => expect(recheckAgentMock).toHaveBeenCalledTimes(1));
+  });
+
+  it('Cancel ends the run', async () => {
+    const user = await open({ available: true, reason: null });
+    await begin(user);
+    await user.click(await within(card()).findByRole('button', { name: 'Cancel' }));
+    expect(cancelAgentLoginMock).toHaveBeenCalledTimes(1);
+    expect(within(card()).getByRole('button', { name: 'Connect Claude Code' })).toBeEnabled();
+    expect(within(card()).queryByRole('alert')).toBeNull();
+  });
+
+  it('a run that ends without a key says why in one sentence', async () => {
+    const user = await open({ available: true, reason: null });
+    startAgentLoginMock.mockResolvedValue({ ok: true, state: 'failed', code: 'refused', authUrl: null });
+    await begin(user);
+    expect(await within(card()).findByRole('alert')).toHaveTextContent('The code was not accepted. Start again and use the new code.');
+    expect(recheckAgentMock).not.toHaveBeenCalled();
+  });
+
+  it('a reload in the middle picks the running sign-in up again', async () => {
+    readAgentLoginMock.mockResolvedValue({ ok: true, state: 'running', code: null, authUrl: SIGN_IN });
+    await open({ available: true, reason: null });
+    expect(await within(card()).findByRole('link', { name: 'Open the sign-in page' })).toBeInTheDocument();
+    expect(startAgentLoginMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['not_installed', /not on this computer yet/, /install Claude Code/],
+    ['no_terminal', /cannot open the sign-in by itself/, /claude setup-token/],
+  ])('%s: says so and offers a text for the person\'s AI, no button that would fail', async (reason, says, text) => {
+    const user = await open({ available: false, reason });
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(window.navigator, 'clipboard', { value: { writeText }, configurable: true });
+    expect(card().textContent).toMatch(says);
+    expect(within(card()).queryByRole('button', { name: 'Connect Claude Code' })).toBeNull();
+    await user.click(within(card()).getByRole('button', { name: 'Copy text for your AI' }));
+    expect(writeText.mock.calls[0][0]).toMatch(text);
+    expect(writeText.mock.calls[0][0]).toMatch(/never create, read, copy or store a token/);
   });
 });

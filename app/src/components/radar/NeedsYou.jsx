@@ -28,6 +28,8 @@ import { Tip } from '../ui/Tooltip.jsx';
 import InfoTip from '../ui/InfoTip.jsx';
 import { SOURCE_META, sourceLabel } from './RadarFeed.jsx';
 import { RowMenu } from '../ui/RowMenu.jsx';
+import { ABOUT_PEOPLE } from '../../lib/radarList.js';
+import LaneSignIn from './LaneSignIn.jsx';
 import useRecheck from '../../lib/useRecheck.js';
 
 // Collapsed height of the strip, in rows (row 8e3: never more than five without asking).
@@ -39,17 +41,15 @@ const RESOLVED_MS = 5000;
 // context; this is the ask itself, which is why it is plain visible text and never a tooltip.
 //
 // The two LANE asks borrow the ledger's own lines, key for key (autonomy.engage.lane.notLoggedIn /
-// .wrongAccount). They used to say strictly less here - "Not logged in on Quora" against the
-// ledger's "Not logged in · Log in to Quora in Chrome, then [Check again]" - so the surface that
-// interrupts you named the problem while the surface you had to go looking for named the fix.
-// Both now end on the same "then", and the row's own primary IS the Check again they point at.
+// .wrongAccount) and its "Sign in" (LaneSignIn), so the surface that interrupts you offers the same
+// way out as the one you go looking for. The row's primary is the Check again after it.
 function reasonFor(ask, t, clientName) {
   const platform = sourceLabel(t, ask.lane);
   if (ask.kind === 'question') return t('radar.ask.reason.question', { question: ask.question });
   if (ask.kind === 'confirm') return t('radar.ask.reason.confirm', { reason: ask.reasonLine });
   if (ask.kind === 'handoff') return t('radar.ask.reason.handoff', { platform, reason: ask.reasonLine });
-  if (ask.kind === 'login') return t('autonomy.engage.lane.notLoggedIn', { platform });
-  return t('autonomy.engage.lane.wrongAccount', { other: ask.reasonLine || '?', platform, client: clientName });
+  if (ask.kind === 'login') return t('autonomy.engage.lane.notLoggedIn');
+  return t('autonomy.engage.lane.wrongAccount', { other: ask.reasonLine || '?', client: clientName });
 }
 
 // The agent's words, shown to a human. The label sits on its OWN line rather than inline: the
@@ -83,7 +83,9 @@ function AskRow({ ask, resolvedLine, onResolved, clientName, t }) {
   const meta = SOURCE_META[ask.lane] || { Icon: Radio, color: '' };
   const Glyph = meta.Icon;
   const platform = sourceLabel(t, ask.lane);
-  const sig = ask.signal || null;
+  const sig = ask.signal || ask.about || null;
+  // The thread left the feed: the engine refuses every send, so none is offered.
+  const gone = ask.gone === true;
 
   // The resolved state: one line, no controls. It replaces the row in place rather than
   // removing it, so the owner's eye lands on the confirmation where the row was.
@@ -126,6 +128,7 @@ function AskRow({ ask, resolvedLine, onResolved, clientName, t }) {
   // Exactly one primary, resolved by kind (canon #4). Disabled states are real states here:
   // Send is dead until there is an answer to send, and that is the whole gate on it.
   const primary = (() => {
+    if (gone) return { label: t('radar.ask.drop'), Icon: Check, disabled: false, onClick: () => run(() => engageDismiss(ask.id), { resolveWith: t('radar.ask.dropped') }) };
     if (ask.kind === 'question') {
       return {
         label: t('radar.ask.send'),
@@ -188,7 +191,7 @@ function AskRow({ ask, resolvedLine, onResolved, clientName, t }) {
     setTimeout(() => setCopied(false), 2500);
   };
   const menuItems = [
-    ...(['question', 'confirm'].includes(ask.kind)
+    ...(!gone && ['question', 'confirm'].includes(ask.kind)
       // DEVIATION from S4, recorded: for a `confirm` this edits the text that will be posted,
       // which is what the spec describes. A `question` has no server field for an edited
       // draft (engage_answer takes the ANSWER, and the agent writes the reply from it), so
@@ -196,10 +199,10 @@ function AskRow({ ask, resolvedLine, onResolved, clientName, t }) {
       // whose edit would be silently discarded.
       ? [{ key: 'edit', label: t('radar.ask.edit'), Icon: Pencil, run: () => setEditing((v) => !v) }]
       : []),
-    ...(ask.kind === 'handoff'
+    ...(ask.kind === 'handoff' || (gone && (ask.draft || ask.finalText))
       ? [{ key: 'copy', label: copied ? t('radar.ask.copied') : t('radar.ask.copy'), Icon: Copy, run: copyDraft }]
       : []),
-    { key: 'skip', label: t('radar.ask.skip'), Icon: SkipForward, run: () => run(() => engageDismiss(ask.id), { resolveWith: t('radar.ask.skip') }) },
+    !gone && { key: 'skip', label: t('radar.ask.skip'), Icon: SkipForward, run: () => run(() => engageDismiss(ask.id), { resolveWith: t('radar.ask.skip') }) },
   ];
 
   return (
@@ -231,9 +234,14 @@ function AskRow({ ask, resolvedLine, onResolved, clientName, t }) {
               instead, below, because for a confirm the draft IS the decision. */}
           {ask.draft && ask.kind !== 'confirm' ? <TextBlock label={t('radar.ask.draft')} text={ask.draft} /> : null}
           {/* THE one line that says why this needs a human. */}
-          <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-200">{reasonFor(ask, t, clientName)}</p>
+          <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-200">{gone ? t('radar.ask.gone') : reasonFor(ask, t, clientName)}</p>
+          {ask.kind === 'login' || ask.kind === 'switchAccount' ? (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <LaneSignIn lane={ask.lane} label={platform} disabled={check.busy} checked={Boolean(error)} />
+            </div>
+          ) : null}
 
-          {ask.kind === 'question' ? (
+          {ask.kind === 'question' && !gone ? (
             <label className="block space-y-1">
               <span className="text-[11px] text-zinc-600 dark:text-zinc-400">{t('radar.ask.answer.label')}</span>
               {editing ? (
@@ -255,7 +263,7 @@ function AskRow({ ask, resolvedLine, onResolved, clientName, t }) {
             )
           ) : null}
 
-          {ask.kind === 'handoff' ? (
+          {ask.kind === 'handoff' && !gone ? (
             <label className="block space-y-1">
               <span className="text-[11px] text-zinc-600 dark:text-zinc-400">{t('radar.copyPosted.linkLabel')}</span>
               <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={t('radar.copyPosted.linkPlaceholder')} className={`${FIELD} w-full`} />
@@ -291,7 +299,8 @@ function AskRow({ ask, resolvedLine, onResolved, clientName, t }) {
  * The strip. Renders NOTHING when there is nothing open, which is the state it is designed to
  * spend most of its life in.
  */
-export default function NeedsYou({ enabled = true, t }) {
+// `machineOnly`: what is about a login only; questions about people stand among the people Discovered shows.
+export default function NeedsYou({ enabled = true, machineOnly = false, t }) {
   const { data, isLoading, isError, refetch } = useEngageAsks(enabled);
   const { activeClient } = useActiveClient();
   // The same name the ledger's wrong-account line uses, so "switch to the X account" names the
@@ -304,7 +313,7 @@ export default function NeedsYou({ enabled = true, t }) {
   const timers = useRef([]);
   useEffect(() => () => { timers.current.forEach(clearTimeout); }, []);
 
-  const open = useMemo(() => (Array.isArray(data?.asks) ? data.asks.filter((a) => a && a.status === 'open') : []), [data]);
+  const open = useMemo(() => (Array.isArray(data?.asks) ? data.asks.filter((a) => a && a.status === 'open' && !(machineOnly && ABOUT_PEOPLE.includes(a.kind))) : []), [data, machineOnly]);
   const rows = useMemo(() => {
     const live = open.filter((a) => !resolved[a.id]);
     // A row the refetch has already dropped still shows its confirmation until its timer fires.

@@ -101,6 +101,14 @@ try {
   const upd2 = await w.updatePost({ campaign: 'yt', postId: 'p2', ifRev: upd.rev, actor: 'owner', fields: { containsSyntheticMedia: null } });
   ok(upd2.ok === true && upd2.post.editedSinceApproval !== true, 'clearing it again restores the approved fingerprint');
 
+  // ===== write-yt: made for kids =====
+  ok(postContentHash({ ...LEGACY, madeForKids: false }) === GOLDEN_SHORT && postContentHash({ ...LEGACY, madeForKids: true }) !== GOLDEN_SHORT, 'madeForKids: only true changes the hash, so approved posts stay approved');
+  const kids = await w.createPost({ campaign: 'yt', actor: 'agent:test', post: { ...base, id: 'kids', madeForKids: true, firstComment: 'Hi' } });
+  ok(kids.ok === true && dto('kids').madeForKids === true && dto('p1').madeForKids === false, 'madeForKids is kept and read back, no is the default');
+  ok((await w.createPost({ campaign: 'yt', actor: 'agent:test', post: { ...base, id: 'kids2', madeForKids: 'yes' } })).code === 'invalid_input', 'madeForKids takes yes or no only');
+  const kidsWarn = (await w.platformValidate({ campaign: 'yt', postId: 'kids' })).platforms.youtube.warnings;
+  ok(kidsWarn.some((x) => /made for kids \(/.test(x)) && kidsWarn.some((x) => /first comment will not go out/.test(x)), 'the check says both before the approval');
+
   // ===== CONFIG =====
   const { getConfig, getPosting, setConfig } = await import('../lib/config.mjs');
   ok(getPosting().youtube?.defaultCategoryId === '27', `posting.youtube.defaultCategoryId defaults to 27 (got ${JSON.stringify(getPosting().youtube)})`);
@@ -130,6 +138,7 @@ try {
   ok(m1.snippet.categoryId === '28' && m1.status.containsSyntheticMedia === true, 'buildMeta: the post category wins and the disclosure rides status');
   const m2 = yt.buildMeta({ title: 'T' }, { language: 'en', defaultCategoryId: '22' });
   ok(m2.snippet.categoryId === '22' && !('containsSyntheticMedia' in m2.status), 'buildMeta: brand default when unset; disclosure not sent when unset');
+  ok(yt.buildMeta({ title: 'T', madeForKids: true }).status.selfDeclaredMadeForKids === true && m2.status.selfDeclaredMadeForKids === false, 'buildMeta: the answer for made for kids goes out, no when unset');
   const m3 = yt.buildMeta({ title: 'T', containsSyntheticMedia: false });
   ok(m3.snippet.categoryId === '27' && !('containsSyntheticMedia' in m3.status), 'buildMeta: 27 is the last fallback; false is not sent');
 

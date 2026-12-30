@@ -14,6 +14,7 @@ import { itemsFor, formatNoteDate } from '../../lib/whatsNew.js';
 // body to the recent notes and back, never a second dialog on top. Each item is
 // a row: art tile, title, one sentence, and "Show me" when it has a known spot.
 let news = null;
+let waiting = {}; // the update block of GET /api/dashboard-update, beside `running`
 vi.mock('../../lib/whatsNew.js', async (importOriginal) => ({
   ...(await importOriginal()),
   useWhatsNew: () => ({ data: news }),
@@ -47,7 +48,7 @@ const RECENT = [
 const RELEASES = 'https://pendpost.com/changelog';
 const wrap = (node, locale = 'en') => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  qc.setQueryData(['dashboard-update'], { update: { running: { version: '2.10.0', commit: 'a1b2c3d4e5f6a7b8' } } });
+  qc.setQueryData(['dashboard-update'], { update: { running: { version: '2.10.0', commit: 'a1b2c3d4e5f6a7b8' }, ...waiting } });
   return render(
     <QueryClientProvider client={qc}>
       <I18nProvider locale={locale}><TooltipProvider>{node}</TooltipProvider></I18nProvider>
@@ -158,6 +159,27 @@ describe('Help and feedback: the version line', () => {
     const line = screen.getByText('pendpost 2.10.0');
     expect(line).toHaveAttribute('title', 'a1b2c3d');
     expect(screen.queryByText(/a1b2c3d/)).toBeNull();
+  });
+
+  it('offers a waiting change of the same version here, and starts it', async () => {
+    waiting = { available: true, canApply: true, quiet: false, state: null, target: { version: '2.10.0', commit: 'ffff' } };
+    const onClose = vi.fn();
+    const started = vi.fn();
+    window.addEventListener('pendpost:start-update', started);
+    try {
+      wrap(<FeedbackDialog onClose={onClose} />);
+      await userEvent.click(screen.getByRole('button', { name: 'Install small improvements' }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(started).toHaveBeenCalledTimes(1);
+    } finally {
+      waiting = {};
+      window.removeEventListener('pendpost:start-update', started);
+    }
+  });
+
+  it('shows no update link when nothing waits', () => {
+    wrap(<FeedbackDialog onClose={() => {}} />);
+    expect(screen.queryByRole('button', { name: /install|update/i })).toBeNull();
   });
 
   it('swaps to the recent notes and back, in one dialog', async () => {

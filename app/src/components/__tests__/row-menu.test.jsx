@@ -113,8 +113,6 @@ describe('RowMenu items (the 44px floor, painted)', () => {
     const item = screen.getByRole('menuitem', { name: 'Edit' });
     expect(item.className).toMatch(/\btext-sm\b/); // unchanged: only the box grew
     expect(item.tagName).toBe('BUTTON'); // still tab-reachable, still Enter/Space
-    expect(item.className).toMatch(/focus-visible:ring-2/);
-    expect(item.className).toMatch(/focus-visible:ring-brand/);
     expect(screen.getByRole('menuitem', { name: 'Delete' }).className).toMatch(/text-red-600/);
     expect(screen.getByRole('menuitem', { name: 'Verify' })).toBeDisabled();
   });

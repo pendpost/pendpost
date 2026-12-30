@@ -103,11 +103,11 @@ describe('planner header controls: 44px hit area, painted box unchanged', () => 
     expect(tok(cluster, 'max-sm:gap-y-3')).toBe(true);
   });
 
-  // The campaign filter is the house Select now: a button, so it carries the same TAP_TARGET box
+  // The campaign filter opens a menu: a button, so it carries the same TAP_TARGET box
   // as its neighbours, and it wears the text fields' surface at the header's 32px.
   it('the campaign select paints 32px with the field outline and carries the 44px hit area', () => {
     renderApp();
-    const select = screen.getByRole('combobox', { name: /campaign|kampagne/i });
+    const select = screen.getByRole('button', { name: /^(campaign|kampagne):/i });
     for (const t of ['h-8', 'after:h-11', 'after:min-w-11', 'ring-1', 'ring-zinc-900/10', 'dark:ring-white/10']) expect(tok(select, t), t).toBe(true);
   });
 

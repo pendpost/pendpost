@@ -559,7 +559,7 @@ try {
   await cloud.connectWorkspace({ baseUrl: 'https://cloud.test', workspaceId: 'ws_test' });
   setBrandAlwaysOn(CLIENT, true);
   // Pushed and acknowledged while alsoStory was still off (the real ack path)...
-  const reel = (id) => base({ id, type: 'reel', platforms: ['instagram'], path: 'data/media/reel.mp4', caption: `cloud reel ${id}` });
+  const reel = (id) => base({ id, type: 'reel', platforms: ['instagram'], path: 'data/media/reel.mp4', caption: `cloud reel ${id}`, scheduledAt: minutesAgo(30) });
   writePlan([reel('ca1'), reel('ca2'), reel('cn1')]);
   await cloud.pushApprovedJobs();
   let st = loadState();

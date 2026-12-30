@@ -7,7 +7,7 @@ import AtRiskMark, { AtRiskLine, atRiskText } from '../AtRiskMark.jsx';
 import { I18nProvider, makeT } from '../../lib/i18n.js';
 import { TooltipProvider } from '../ui/Tooltip.jsx';
 import { ConfirmProvider } from '../ui/confirm.jsx';
-import { systemRows, needsYouCount } from '../../lib/needsYou.js';
+import { systemRows, needsYouCount, withoutTwice } from '../../lib/needsYou.js';
 
 // P11 (owner decision 19.11.2026): a lane whose most recent publish failed marks its upcoming
 // posts at risk (post.atRisk from the engine, lib/lane-risk.mjs): a glyph on the planner card
@@ -53,6 +53,15 @@ function wrap(ui) {
 const health = { ready: false, setup: { ready: true, platforms: [] }, blockerCodes: [{ code: 'blocker.laneAtRisk', params: { platform: 'x', campaign: 'launch', postId: 'd00-x', count: 2, reason: risk.message, code: risk.code } }] };
 
 describe('systemRows: blocker.laneAtRisk', () => {
+  it('one failed post is one line and counts once; two failed posts keep their own', () => {
+    const rows = systemRows(health, { posts: [failed, upcoming], activeClientId: 'acme' });
+    const group = (posts) => ({ lane: 'x', cause: 'failure.media', posts });
+    expect(withoutTwice([group([failed])], rows)).toEqual([]);
+    expect(needsYouCount([group([failed])], rows)).toBe(1);
+    expect(needsYouCount([group([failed, { ...failed, id: 'other' }])], rows)).toBe(2);
+    expect(withoutTwice([{ ...group([failed]), lane: 'linkedin' }], rows)).toHaveLength(1);
+  });
+
   it('becomes ONE at-risk row per lane with the count and the failed post', () => {
     const rows = systemRows(health, { posts: [failed, upcoming], activeClientId: 'acme' });
     expect(rows).toHaveLength(1);

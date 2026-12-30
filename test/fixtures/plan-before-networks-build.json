@@ -1,0 +1,172 @@
+{
+ "campaign": "before",
+ "folder": "",
+ "posts": [
+  {
+   "id": "li-text",
+   "platforms": [
+    "linkedin"
+   ],
+   "type": "text",
+   "caption": "A text for LinkedIn",
+   "scheduledAt": "2027-02-01T09:00:00Z",
+   "status": "planned",
+   "executionMode": "fully-scheduled",
+   "approval": "approved",
+   "approvalBy": "owner",
+   "approvalAt": "2026-12-20T08:00:00.000Z",
+   "approvedContentHash": "cb0f1f06477e"
+  },
+  {
+   "id": "li-video",
+   "platforms": [
+    "linkedin",
+    "youtube"
+   ],
+   "type": "video",
+   "title": "Clip",
+   "caption": "A clip",
+   "path": "data/media/clip.mp4",
+   "scheduledAt": "2027-02-01T09:00:00Z",
+   "status": "planned",
+   "executionMode": "fully-scheduled",
+   "approval": "approved",
+   "approvalBy": "owner",
+   "approvalAt": "2026-12-20T08:00:00.000Z",
+   "approvedContentHash": "378c076dde26"
+  },
+  {
+   "id": "li-carousel",
+   "platforms": [
+    "linkedin",
+    "instagram"
+   ],
+   "type": "carousel",
+   "caption": "Slides",
+   "mediaItems": [
+    {
+     "path": "data/media/a.jpg"
+    },
+    {
+     "path": "data/media/b.jpg"
+    }
+   ],
+   "altText": "Two slides",
+   "scheduledAt": "2027-02-01T09:00:00Z",
+   "status": "planned",
+   "executionMode": "fully-scheduled",
+   "approval": "approved",
+   "approvalBy": "owner",
+   "approvalAt": "2026-12-20T08:00:00.000Z",
+   "approvedContentHash": "37f0a83dc2f2"
+  },
+  {
+   "id": "li-poll",
+   "platforms": [
+    "linkedin",
+    "x"
+   ],
+   "type": "poll",
+   "caption": "Which one?",
+   "poll": {
+    "options": [
+     "One",
+     "Two"
+    ],
+    "durationMinutes": 1440
+   },
+   "scheduledAt": "2027-02-01T09:00:00Z",
+   "status": "planned",
+   "executionMode": "fully-scheduled",
+   "approval": "approved",
+   "approvalBy": "owner",
+   "approvalAt": "2026-12-20T08:00:00.000Z",
+   "approvedContentHash": "639e80fd9925"
+  },
+  {
+   "id": "ig-image",
+   "platforms": [
+    "instagram",
+    "facebook"
+   ],
+   "type": "image",
+   "caption": "Picture",
+   "igCaption": "Own text",
+   "path": "data/media/a.jpg",
+   "imageUrl": "https://example.com/a.jpg",
+   "scheduledAt": "2027-02-01T09:00:00Z",
+   "status": "planned",
+   "executionMode": "fully-scheduled",
+   "approval": "approved",
+   "approvalBy": "owner",
+   "approvalAt": "2026-12-20T08:00:00.000Z",
+   "approvedContentHash": "3be8c5881137"
+  },
+  {
+   "id": "ig-reel",
+   "platforms": [
+    "instagram"
+   ],
+   "type": "reel",
+   "caption": "Reel",
+   "path": "data/media/clip.mp4",
+   "alsoStory": true,
+   "scheduledAt": "2027-02-01T09:00:00Z",
+   "status": "planned",
+   "executionMode": "fully-scheduled",
+   "approval": "approved",
+   "approvalBy": "owner",
+   "approvalAt": "2026-12-20T08:00:00.000Z",
+   "approvedContentHash": "406d7e1b6fc9"
+  },
+  {
+   "id": "bsky-reply",
+   "platforms": [
+    "bluesky"
+   ],
+   "type": "text",
+   "caption": "An answer",
+   "radarReplyTo": {
+    "source": "bluesky",
+    "url": "https://bsky.app/profile/example.com/post/abc",
+    "externalId": "at://did:plc:example/app.bsky.feed.post/abc"
+   },
+   "scheduledAt": "2027-02-01T09:00:00Z",
+   "status": "planned",
+   "executionMode": "fully-scheduled",
+   "approval": "approved",
+   "approvalBy": "owner",
+   "approvalAt": "2026-12-20T08:00:00.000Z",
+   "approvedContentHash": "b067b5a7ca8d"
+  },
+  {
+   "id": "old-nulls",
+   "platforms": [
+    "x",
+    "mastodon"
+   ],
+   "type": "text",
+   "caption": "Older post",
+   "title": null,
+   "link": null,
+   "tags": "",
+   "scheduledAt": "2027-02-01T09:00:00Z",
+   "status": "planned",
+   "executionMode": "fully-scheduled",
+   "approval": "approved",
+   "approvalBy": "owner",
+   "approvalAt": "2026-12-20T08:00:00.000Z",
+   "approvedContentHash": "ae1a76358de9"
+  }
+ ],
+ "sha256": {
+  "li-text": "3abc53a38b7b54720a9ec0ebad4ecd0d5ea3b1216022f65e6e9d94d964f2d7fa",
+  "li-video": "3572f90dfc97b266474457357ceee26e2c224cc460eff3eb36b88dba180659fb",
+  "li-carousel": "e81078fa95eb1ad1950ea00f19e59659fc1a54583c5ee4d7f0c7f69826df7988",
+  "li-poll": "56bd6ce6be4a6cdbf8b154bca8421cde1254db0b7f853f44d1e1766c10b9e848",
+  "ig-image": "d22826215d2073a743d44c15f7768f2a785ef5b7a280d9316e26bd99babe67b2",
+  "ig-reel": "83a9f019800d8c4ba7d2eb57a32b7615ffeda837138cbf2df0e0c7d5c77a6b9b",
+  "bsky-reply": "c82af45bb8546f1dfb167fb448e64ee71ab3cc8a11cb4b23573ec78d1fd78c47",
+  "old-nulls": "d5b27a77e9957e2442312de58c40659cb08ac85fae58f765c24fe77ee4e5b7c4"
+ }
+}

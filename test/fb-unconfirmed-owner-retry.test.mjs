@@ -129,11 +129,11 @@ try {
   ok(ask.code === 'needs_confirm' && ask.error === 'publish_unconfirmed', `owner: needs_confirm with error publish_unconfirmed (${ask.code}/${ask.error})`);
   ok(/Page/.test(ask.message) && /mark/i.test(ask.message) && /without checking/i.test(ask.message), 'owner: the message says look at the Page, mark it posted, or publish without the check');
   ok(readPost('strand').fbPublishPending && readPost('strand').publishHold, 'owner: nothing changed before the confirm');
-  // MCP reschedule dispatches straight to reschedulePost (lib/mcp.mjs WRITE_TOOLS), so the
-  // replies above are the MCP replies; the tool tells the agent the rule up front.
+  // An agent never counts as the owner (lib/caller.mjs), so over /mcp the park stays; the tool tells
+  // the agent the rule up front.
   const tool = TOOLS.find((t) => t.name === 'reschedule');
   ok(/publish_unconfirmed/.test(tool.description) && /owner/.test(tool.description) && /without checking the Page/.test(tool.description), 'MCP: the reschedule tool says only the owner releases an unconfirmed publish, and what it does');
-  ok(/owner/.test(tool.inputSchema.properties.confirm.description), 'MCP: the confirm flag names the owner retry');
+  ok(!/owner/.test(tool.inputSchema.properties.confirm.description), 'MCP: the confirm flag promises an agent no owner retry');
 
   // ---- the owner confirms: marker cleared, the post publishes ----
   const yes = await reschedulePost({ campaign: CAMP, postId: 'strand', scheduledAt: SLOT, confirm: true, actor: 'owner' });

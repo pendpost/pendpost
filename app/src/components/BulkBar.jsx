@@ -77,7 +77,7 @@ export function BarAction({ id, icon: Icon, label, onClick, disabled = false, re
             onClick?.(e);
             buttonProps.onClick?.(e);
           }}
-          className={`${TAP_TARGET} inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${IDLE_VARIANTS[tone] || IDLE_VARIANTS.subtle} ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
+          className={`${TAP_TARGET} inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl transition ${IDLE_VARIANTS[tone] || IDLE_VARIANTS.subtle} ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
         >
           {busy ? <Loader2 size={15} className="motion-safe:animate-spin" aria-hidden="true" /> : <Icon size={15} aria-hidden="true" />}
         </button>

@@ -105,7 +105,7 @@ export default function ZapModal({ campaign, postId, onClose }) {
           <button
             type="submit"
             disabled={!valid || busy}
-            className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-brand px-2.5 py-2 text-xs font-bold text-white transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${DISABLED_PRIMARY}`}
+            className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-brand px-2.5 py-2 text-xs font-bold text-white transition hover:opacity-90 ${DISABLED_PRIMARY}`}
           >
             <Zap size={13} aria-hidden="true" /> {busy ? t('postDetail.action.saveLoading') : t('zap.modal.submit')}
           </button>

@@ -23,3 +23,11 @@ export const AGENT_CONNECT_JSON = JSON.stringify(
   null,
   2,
 );
+
+// With a key pendpost knows which agent calls (lib/agent-keys.mjs). What the owner copies is a text
+// for the agent (setup.agent.prompt), never a terminal line; the lines stand under "For developers".
+export const agentAddress = () => (import.meta.env?.DEV || !globalThis.location?.origin?.startsWith('http')
+  ? 'http://127.0.0.1:8090/mcp' : `${globalThis.location.origin}/mcp`);
+export const connectLine = (key, url = agentAddress()) => `claude mcp add --scope user --transport http pendpost ${url} --header "X-Pendpost-Agent-Key: ${key}"`;
+export const connectJson = (key) => JSON.stringify(
+  { mcpServers: { pendpost: { command: 'npx', args: ['-y', 'pendpost', '--stdio'], env: { PENDPOST_AGENT_KEY: key } } } }, null, 2);

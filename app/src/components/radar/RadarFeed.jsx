@@ -4,14 +4,13 @@ import {
   ExternalLink, Reply, CircleSlash, Pencil, Radio, Globe, Pin, Bot, ChevronDown,
   Search, Check, FileText, Loader2, MessageSquareReply, Copy, Sprout, AtSign, Link2,
   MessageCircleQuestion, Clock, CircleDashed, Undo2, AlertTriangle, Pause, Ban,
-  X, RefreshCw, Trash2, ThumbsUp, ThumbsDown, Rss, CircleDot, ArrowUpDown, FilePlus,
+  Trash2, ThumbsUp, ThumbsDown, Rss, CircleDot, FilePlus, Eye,
 } from 'lucide-react';
 import { Popover, PopoverTrigger, PopoverContent, PopoverClose } from '../ui/Popover.jsx';
 import { fmtRelative, fmtTime, mastodonThreadUrl, isAbsoluteHttpUrl, agentNoteIsForeign, agentNoteExcerpt, AGENT_JOB_CAP_MINUTES } from '../../lib/format.js';
 import { radarBacklogTriage, radarMarkCopyPosted, radarDraftComparison, markPosted, engageCancel, engageUndo, engageCommunityRecheck, errAlert, errReason } from '../../lib/api.js';
-import { PLATFORM_META, INNER_SURFACE, FIELD, FIELD_MULTILINE, EYEBROW, FilterChip, Segmented } from '../ui.jsx';
-import { MultiSelectDropdown } from '../ui/MultiSelectDropdown.jsx';
-import { PILL_BASE, PILL_TONES, BTN_PRIMARY, BTN_QUIET, BTN_GHOST, BTN_ICON, PROJECT_CHIP, TAP_TARGET, MENU_ITEM, MENU_ITEM_TONES } from '../ui/recipes.js';
+import { PLATFORM_META, INNER_SURFACE, FIELD, FIELD_MULTILINE, EYEBROW } from '../ui.jsx';
+import { PILL_BASE, PILL_TONES, BTN_PRIMARY, BTN_QUIET, BTN_GHOST, BTN_ICON, PROJECT_CHIP, TAP_TARGET } from '../ui/recipes.js';
 import { RowMenu } from '../ui/RowMenu.jsx';
 import { DISABLED_PRIMARY } from '../ui/tokens.js';
 import { ClientAvatar } from '../ClientSwitcher.jsx';
@@ -22,9 +21,7 @@ import { Select } from '../ui/Select.jsx';
 import { useLint, LintPanel } from '../Composer.jsx';
 import { useLocale } from '../../lib/i18n.js';
 import InfoTip from '../ui/InfoTip.jsx';
-import { jumpToSignal, signalDomId } from '../../lib/radarJump.js';
 import useRecheck from '../../lib/useRecheck.js';
-import { tCount } from '../../lib/i18n.js';
 
 // A failed Radar action is { text, raw, known } from lib/api.js errAlert (or errReason for a
 // "<verb> ging nicht. {reason}" line): one plain sentence, with the server's or the engine's raw
@@ -408,7 +405,7 @@ function AgentNote({ text, t, className = '', stopped = false }) {
   const locale = useLocale();
   const foreign = agentNoteIsForeign(text, locale);
   const body = 'text-[11px] text-zinc-500 dark:text-zinc-400';
-  const summaryCls = `-my-3.5 -mx-2 block cursor-pointer list-none rounded-lg px-2 py-3.5 ${body} [&::-webkit-details-marker]:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`;
+  const summaryCls = `-my-3.5 -mx-2 block cursor-pointer list-none rounded-lg px-2 py-3.5 ${body} [&::-webkit-details-marker]:hidden`;
   const toggle = (
     <>
       <span className="ml-1 font-bold text-brand group-open:hidden dark:text-brand-light">{t('radar.agent.job.note.more')}</span>
@@ -482,9 +479,9 @@ function retryLaneList(names, t) {
 // light seed on a dark ground and read as disabled next to a bright card link. The vertical
 // padding buys a 44px tap target (WCAG 2.5.8: 16px line + 2 x 14px); the matching negative margin hands the space back
 // to the layout, so no line grows and nothing shifts.
-const INLINE_ACTION = 'inline-flex items-center gap-1 rounded-lg -mx-2 -my-3.5 px-2 py-3.5 font-bold text-brand underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 disabled:no-underline dark:text-brand-light';
+const INLINE_ACTION = 'inline-flex items-center gap-1 rounded-lg -mx-2 -my-3.5 px-2 py-3.5 font-bold text-brand underline-offset-2 hover:underline disabled:opacity-50 disabled:no-underline dark:text-brand-light';
 
-function JobRow({ job, queries = [], onStop, stopping, t, onNavigate, onRetry, retryBusy, laneNames = [] }) {
+function JobRow({ job, queries = [], onStop, stopping, t, onNavigate, onFind = null, onRetry, retryBusy, laneNames = [] }) {
   // Hooks before the early return (rules of hooks): the disclosure survives the job settling,
   // so a transcript opened mid-run stays open on the finished row.
   const [logOpen, setLogOpen] = useState(false);
@@ -724,16 +721,13 @@ function JobRow({ job, queries = [], onStop, stopping, t, onNavigate, onRetry, r
               {activity.map((a, i) => {
                 const Icon = ACTIVITY_ICON[a.kind] || Bot;
                 // A "finding reported" line links to the signal it announced (the server logs
-                // the ingest keys; the row carries the matching DOM id). First key that is
-                // actually rendered wins - a deduped/dismissed finding just isn't there.
-                const jump = a.kind === 'found' && Array.isArray(a.keys) && a.keys.length ? () => {
-                  for (const k of a.keys) if (jumpToSignal(k)) return;
-                } : null;
+                // the ingest keys). Without one that is still there the line is plain text.
+                const jump = a.kind === 'found' && Array.isArray(a.keys) && onFind ? onFind(a.keys) : null;
                 return (
                   <li key={`${a.ts}-${i}`} className="flex min-w-0 items-start gap-1.5 text-[11px] text-zinc-600 dark:text-zinc-400">
                     <Icon size={11} className="mt-0.5 shrink-0" aria-hidden="true" />
                     {jump ? (
-                      <button type="button" onClick={jump} className="min-w-0 flex-1 break-words text-left underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
+                      <button type="button" onClick={jump} className="min-w-0 flex-1 break-words text-left underline-offset-2 hover:underline">
                         {activityText(a, t)}
                       </button>
                     ) : (
@@ -766,213 +760,6 @@ function JobRow({ job, queries = [], onStop, stopping, t, onNavigate, onRetry, r
         </p>
       ) : null}
     </section>
-  );
-}
-
-// The status views. Three of them are the feed's STATE and ride one Segmented (R2, round 10):
-// Offen ('new', the open worklist and the default landing view), Beantwortet ('done') and Alle
-// ('all'). Offen and Beantwortet partition Alle exactly (isOpen = !isDone in Radar.jsx), so the
-// three read as one honest switch. Offen and Alle are the ANCHORS: always rendered, even at 0
-// (an empty worklist shows its own "all clear" state). Beantwortet hides at 0, like every other
-// view: a clickable zero filters to a guaranteed-empty list.
-// Only 'done' maps to Beantwortet. 'repliedToYou' is answered too, but the author answering back
-// is a live turn, the hottest OPEN item, so it stays inside Offen and is not "handled".
-// The rarer views (no `segment`) are narrower slices of the same feed and get no chip of their
-// own: they sit in one "Filter" menu, each only while its count is above zero. 'actionable'
-// ("zu beantworten") is a strict subset of Offen (an unanswered reply-worthy signal is never
-// done), so it is a slice there, not a peer of the state switch.
-const SIGNAL_FILTERS = [
-  { key: 'new', label: 'radar.state.open', segment: true, count: (c) => c.newCount },
-  { key: 'done', label: 'radar.state.done', segment: true, count: (c) => c.done },
-  { key: 'all', label: 'radar.state.all', segment: true, count: (c) => c.signals },
-  // Direction C: "replied to you" leads the slices (an author answering back is the hottest open
-  // item in the feed) and carries the reply glyph so it reads distinct from the rest.
-  { key: 'repliedToYou', label: 'radar.stats.repliedToYou', icon: MessageSquareReply, count: (c) => c.repliedToYou },
-  { key: 'actionable', label: 'radar.stats.actionable', count: (c) => c.actionable },
-  // Karma builder: the warm-up items (comments + post ideas) surfaced to warm a cold Reddit account.
-  { key: 'karma', label: 'radar.stats.karma', count: (c) => c.karma },
-  // R9 brand mentions (reputation): the signals a mention query surfaced.
-  { key: 'mention', label: 'radar.stats.mention', count: (c) => c.mention },
-  { key: 'watched', label: 'radar.stats.watched', count: (c) => c.watched },
-];
-
-// One option in a single-choice menu (the Filter slices, the sort menu): a 44px MENU_ITEM row
-// with a check on the chosen one. menuitemradio + aria-checked so a screen reader hears the
-// choice, not just the label. Picking closes the menu.
-function MenuChoice({ checked, onSelect, Icon = null, children }) {
-  return (
-    <PopoverClose asChild>
-      <button type="button" role="menuitemradio" aria-checked={checked} onClick={onSelect} className={`${MENU_ITEM} ${MENU_ITEM_TONES.default}`}>
-        {Icon ? <Icon size={14} className="shrink-0" aria-hidden="true" /> : null}
-        <span className="min-w-0 flex-1 truncate">{children}</span>
-        {checked ? <Check size={14} className="shrink-0 text-brand dark:text-brand-light" aria-hidden="true" /> : null}
-      </button>
-    </PopoverClose>
-  );
-}
-const MENU_HEADING = 'px-2.5 pb-0.5 pt-1.5 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400';
-
-// The state switch plus the Filter menu for the rarer slices. Single choice across both, as the
-// old chip row was: picking a slice leaves no segment pressed, and picking the active slice again
-// returns to Offen.
-function StatFilters({ counts, value, onChange, t }) {
-  const segments = SIGNAL_FILTERS.filter((f) => f.segment && (f.key !== 'done' || f.count(counts) > 0));
-  const slices = SIGNAL_FILTERS.filter((f) => !f.segment && f.count(counts) > 0);
-  const activeSlice = slices.find((f) => f.key === value) || null;
-  const sliceLabel = activeSlice ? tCount(t, activeSlice.label, activeSlice.count(counts)) : t('radar.filter.more');
-  // The trigger shows the active slice ("3 beobachtet"); its name keeps the menu's own word in
-  // front ("Filter: 3 beobachtet"), so a screen reader still hears what the button opens.
-  const sliceName = activeSlice ? t('radar.filter.active', { view: sliceLabel }) : sliceLabel;
-  return (
-    <>
-      <Segmented
-        label={t('radar.filter.label')}
-        value={value}
-        onChange={onChange}
-        options={segments.map((f) => ({ key: f.key, label: t(f.label, { n: f.count(counts) }) }))}
-      />
-      {slices.length ? (
-        <Popover>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              aria-haspopup="menu"
-              aria-label={sliceName}
-              className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ring-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${TAP_TARGET} ${
-                activeSlice
-                  ? 'bg-brand/10 text-brand ring-brand/30 dark:bg-brand-light/10 dark:text-brand-light dark:ring-brand-light/30'
-                  : 'text-zinc-500 ring-zinc-900/10 hover:bg-zinc-200/40 dark:text-zinc-400 dark:ring-white/10 dark:hover:bg-zinc-800/40'
-              }`}
-            >
-              {sliceLabel}
-              <ChevronDown size={12} aria-hidden="true" />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent align="start" role="menu" aria-label={t('radar.filter.more')} className="w-52 p-1">
-            {slices.map((f) => (
-              <MenuChoice key={f.key} checked={value === f.key} Icon={f.icon} onSelect={() => onChange(value === f.key ? 'new' : f.key)}>
-                {tCount(t, f.label, f.count(counts))}
-              </MenuChoice>
-            ))}
-          </PopoverContent>
-        </Popover>
-      ) : null}
-    </>
-  );
-}
-
-// The "found when" windows. 'all' is the no-filter anchor. Alle / 24h / 7d stay visible as one
-// Segmented (R2): the everyday grains. The fine grains (1h, 6h) still filter exactly as before but
-// live in the sort menu's time section, so the row carries three options, not five.
-export const WHEN_WINDOWS_MS = { '1h': 3600e3, '6h': 6 * 3600e3, '24h': 24 * 3600e3, '7d': 7 * 24 * 3600e3 };
-const WHEN_KEYS = ['all', '24h', '7d'];
-const WHEN_MENU_KEYS = ['1h', '6h'];
-const SORT_KEYS = ['priority', 'found', 'posted'];
-export const EMPTY_DIM_FILTERS = { platforms: [], priorities: [], queries: [], when: 'all', latestRun: false };
-export const dimFiltersActive = (v) => v.platforms.length > 0 || v.priorities.length > 0 || v.queries.length > 0 || v.when !== 'all' || v.latestRun === true;
-
-// Sort as one icon menu at the row's end (R2): priority (best chances first), newly found (radar
-// ingest time) or newly posted (the post's own time), then the fine time windows. The trigger
-// names the current sort, so the choice is readable without opening it.
-function SortMenu({ sortBy, onSort, when, onWhen, t }) {
-  const label = t('radar.sort.tip', { sort: t(`radar.sort.${sortBy}`) });
-  return (
-    <Popover>
-      <Tip label={label}>
-        <PopoverTrigger asChild>
-          {/* The shared icon-button look (BTN_ICON), like the Approvals toolbar's sort toggle. */}
-          <button type="button" aria-haspopup="menu" aria-label={label} className={`${BTN_ICON} ${TAP_TARGET}`}>
-            <ArrowUpDown size={15} aria-hidden="true" />
-          </button>
-        </PopoverTrigger>
-      </Tip>
-      <PopoverContent align="end" role="menu" aria-label={t('radar.sort.label')} className="w-52 p-1">
-        <p className={MENU_HEADING} aria-hidden="true">{t('radar.sort.label')}</p>
-        {SORT_KEYS.map((k) => (
-          <MenuChoice key={k} checked={sortBy === k} onSelect={() => onSort(k)}>{t(`radar.sort.${k}`)}</MenuChoice>
-        ))}
-        <div role="separator" className="mx-2 my-1 h-px bg-zinc-900/10 dark:bg-white/10" />
-        <p className={MENU_HEADING} aria-hidden="true">{t('radar.dim.when')}</p>
-        {WHEN_MENU_KEYS.map((k) => (
-          <MenuChoice key={k} checked={when === k} onSelect={() => onWhen(when === k ? 'all' : k)}>{t(`radar.when.${k}`)}</MenuChoice>
-        ))}
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-// The ONE control row above the feed (R2, round 10), replacing three stacked rows: the state
-// switch (+ the Filter slices), then the dimensions (platform / priority / search, the found
-// window, latest run), then sort at the trailing end. Every dimension narrows WITHIN the state.
-// Long lists (platforms, searches) collapse into MultiSelectDropdown and show only with more than
-// one option; Priorität is a filter here and only a sort WORD inside the sort menu. Latest run is
-// a single toggle, inert with a reason when no scan has run yet (canon: prevent at the control,
-// never a dead option). Dimension value/onChange is a plain patch merge so the parent owns the
-// state. flex-wrap: at 375px the row wraps, it never overflows.
-export function FeedFilterRow({ counts, value, onChange, sortBy, onSort, options, dims, onDims, latestRunAvailable, latestRunTip, t }) {
-  const toggle = (dim, key) => {
-    const cur = dims[dim];
-    onDims({ [dim]: cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key] });
-  };
-  return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <StatFilters counts={counts} value={value} onChange={onChange} t={t} />
-      <div role="group" aria-label={t('radar.dim.label')} className="flex flex-wrap items-center gap-1.5">
-        {options.platforms.length > 1 ? (
-          <MultiSelectDropdown label={t('radar.dim.platform')} options={options.platforms} selected={dims.platforms} onToggle={(k) => toggle('platforms', k)} />
-        ) : null}
-        <MultiSelectDropdown label={t('radar.dim.priority')} options={options.priorities} selected={dims.priorities} onToggle={(k) => toggle('priorities', k)} />
-        {options.queries.length > 1 ? (
-          <MultiSelectDropdown label={t('radar.dim.query')} options={options.queries} selected={dims.queries} onToggle={(k) => toggle('queries', k)} />
-        ) : null}
-        <Segmented label={t('radar.dim.when')} value={dims.when} options={WHEN_KEYS.map((k) => ({ key: k, label: t(`radar.when.${k}`) }))} onChange={(k) => onDims({ when: k })} />
-        {latestRunAvailable ? (
-          <FilterChip active={dims.latestRun} onClick={() => onDims({ latestRun: !dims.latestRun })} icon={RefreshCw} label={t('radar.dim.latestRun')} />
-        ) : (
-          <Tip label={latestRunTip}>
-            <span className="inline-flex cursor-help items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold text-zinc-500 ring-1 ring-zinc-900/5 dark:text-zinc-400 dark:ring-white/10">
-              <RefreshCw size={12} aria-hidden="true" />{t('radar.dim.latestRun')}
-            </span>
-          </Tip>
-        )}
-      </div>
-      <div className="ml-auto">
-        <SortMenu sortBy={sortBy} onSort={onSort} when={dims.when} onWhen={(k) => onDims({ when: k })} t={t} />
-      </div>
-    </div>
-  );
-}
-
-// The applied-filters strip: one removable pill per active dimension value + a Clear-all, and
-// the honest "N of TOTAL shown" count. It renders only when a filter is on, so the calm default
-// carries no chrome. Removing a pill re-widens exactly that dimension (recognition over recall:
-// what is applied is visible, not remembered).
-export function ActiveFilterStrip({ value, options, onChange, shown, total, t }) {
-  if (!dimFiltersActive(value)) return null;
-  const labelFor = (dim, key) => (options[dim].find((o) => o.key === key) || {}).label || key;
-  const pill = (dim, key, text) => (
-    <button
-      key={`${dim}:${key}`}
-      type="button"
-      onClick={() => onChange(dim === 'when' ? { when: 'all' } : dim === 'latestRun' ? { latestRun: false } : { [dim]: value[dim].filter((k) => k !== key) })}
-      className={`inline-flex items-center gap-1 rounded-full bg-brand/10 px-2 py-0.5 text-[11px] font-bold text-brand ring-1 ring-brand/30 transition hover:bg-brand/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-brand-light/10 dark:text-brand-light dark:ring-brand-light/30 ${TAP_TARGET}`}
-    >
-      <span className="max-w-[10rem] truncate">{text}</span>
-      <X size={11} aria-hidden="true" />
-    </button>
-  );
-  return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-[11px] font-bold text-zinc-500 dark:text-zinc-400">{t('radar.filters.shown', { n: shown, total })}</span>
-      {value.platforms.map((k) => pill('platforms', k, labelFor('platforms', k)))}
-      {value.priorities.map((k) => pill('priorities', k, labelFor('priorities', k)))}
-      {value.queries.map((k) => pill('queries', k, labelFor('queries', k)))}
-      {value.when !== 'all' ? pill('when', value.when, t(`radar.when.${value.when}`)) : null}
-      {value.latestRun ? pill('latestRun', 'on', t('radar.dim.latestRun')) : null}
-      <button type="button" onClick={() => onChange(EMPTY_DIM_FILTERS)} className={`rounded-full px-2 py-0.5 text-[11px] font-bold text-zinc-500 underline-offset-2 transition hover:text-zinc-700 hover:underline dark:text-zinc-400 dark:hover:text-zinc-200 ${TAP_TARGET}`}>
-        {t('radar.filters.clear')}
-      </button>
-    </div>
   );
 }
 
@@ -1026,14 +813,13 @@ function TuneLine({ item, mode, onAction, t }) {
 
 // The "By search" lens (owner ask: "a lot of results are low quality - let me see which query
 // found them"). Instead of a flat feed, ONE row per saved search, most-signals-first, so a
-// junk-producing query is obvious by its volume. Each row closes the loop: SHOW its signals in
-// the feed, TUNE it in Settings, or DISMISS all of them at once (watched are never swept). This
+// junk-producing query is obvious by its volume. Each row closes the loop: TUNE it in Settings, or DISMISS all of them at once (watched are never swept). This
 // turns "hide bad rows one by one" into "fix the source of the noise".
 // Relevance plan 1d/1e: the count line also carries the search's precision (since Radar 2.0 step 1:
 // the share of the finds the owner rated that they acted on, from the server's per-search
 // counters; unrated finds count neither way), and under it sit
 // the tuner's lines for that search (TuneLine). No new screen: the loop lives where the noise is read.
-export function QueryQualityList({ groups, onShow, onTune, onDismissAll, onTuneAction, clearing, t }) {
+export function QueryQualityList({ groups, onTune, onDismissAll, onTuneAction, clearing, t }) {
   if (!groups.length) return <p className="px-1 py-3 text-xs text-zinc-500 dark:text-zinc-400">{t('radar.byQuery.empty')}</p>;
   return (
     <ol className="space-y-2">
@@ -1061,17 +847,16 @@ export function QueryQualityList({ groups, onShow, onTune, onDismissAll, onTuneA
                   <>
                     <span aria-hidden="true"> · </span>
                     <Tip label={t('radar.byQuery.precision.tip', { acted, rated })}>
-                      <span tabIndex={0} className="cursor-help rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">{t('radar.byQuery.precision', { p: precision })}</span>
+                      <span tabIndex={0} className="cursor-help rounded">{t('radar.byQuery.precision', { p: precision })}</span>
                     </Tip>
                   </>
                 ) : null}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              {g.tunable ? <button type="button" onClick={() => onShow(g.id)} className={`${BTN_QUIET} ${TAP_TARGET}`}>{t('radar.byQuery.filter')}</button> : null}
               {g.tunable ? <button type="button" onClick={() => onTune(g.id)} className={`${BTN_GHOST} ${TAP_TARGET}`}>{t('radar.byQuery.tune')}</button> : null}
               {clearable ? (
-                <button type="button" disabled={clearing} onClick={() => onDismissAll(g.signals)} className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-zinc-500 transition hover:bg-red-500/10 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 dark:text-zinc-400 dark:hover:text-red-300 ${TAP_TARGET}`}>
+                <button type="button" disabled={clearing} onClick={() => onDismissAll(g.signals)} className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-zinc-500 transition hover:bg-red-500/10 hover:text-red-600 disabled:opacity-50 dark:text-zinc-400 dark:hover:text-red-300 ${TAP_TARGET}`}>
                   <Trash2 size={12} aria-hidden="true" />{t('radar.byQuery.dismissAll', { n: clearable })}
                 </button>
               ) : null}
@@ -1087,20 +872,6 @@ export function QueryQualityList({ groups, onShow, onTune, onDismissAll, onTuneA
       })}
     </ol>
   );
-}
-
-// The intent score, rendered as a quiet tier WORD, not a loud number. The feed is sorted by
-// priority, so ORDER carries the ranking; the tier word is a calm secondary cue and the exact
-// figure (plus whether an agent actually READ the thread) lives in the chip's tooltip. This is
-// the canon's "priority by order, not loud badges".
-const TIER_HIGH = 60;
-const TIER_MED = 30;
-function tierOf(score) {
-  const n = Number(score);
-  if (!Number.isFinite(n)) return 'low';
-  if (n >= TIER_HIGH) return 'high';
-  if (n >= TIER_MED) return 'medium';
-  return 'low';
 }
 
 // ---- S5: what "Respond for me" did or will do with this signal (spec 50 §4) --------------
@@ -1254,7 +1025,7 @@ function EngageStatus({ signal, t, onRecheckRules, recheckBusy, recheckNote = ''
     <span
       tabIndex={0}
       aria-describedby={detailText ? id : undefined}
-      className="inline-flex items-center gap-1 rounded-full text-[11px] text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-300"
+      className="inline-flex items-center gap-1 rounded-full text-[11px] text-zinc-600 dark:text-zinc-300"
     >
       <Icon size={11} aria-hidden="true" className={state.spin ? 'animate-spin' : undefined} />
       {state.text}
@@ -1265,7 +1036,7 @@ function EngageStatus({ signal, t, onRecheckRules, recheckBusy, recheckNote = ''
     <span className="inline-flex flex-wrap items-center gap-1.5">
       <Tip label={detailText || undefined}>
         {state.href
-          ? <a href={state.href} target="_blank" rel="noreferrer" aria-describedby={detailText ? id : undefined} className="inline-flex items-center gap-1 rounded-full text-[11px] text-zinc-600 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-300">
+          ? <a href={state.href} target="_blank" rel="noreferrer" aria-describedby={detailText ? id : undefined} className="inline-flex items-center gap-1 rounded-full text-[11px] text-zinc-600 underline-offset-2 hover:underline dark:text-zinc-300">
             <Icon size={11} aria-hidden="true" />{state.text}<ExternalLink size={10} aria-hidden="true" />
           </a>
           : body}
@@ -1309,7 +1080,7 @@ function QueryChip({ id, label, query, onEdit, onDelete, t }) {
         {/* The interactive chip reads as a control, not as meta text: the BTN_QUIET hairline
             ring + hover wash (the house "this does something" affordance), at meta density so
             the row does not grow. TAP_TARGET carries the 44px hit area invisibly. */}
-        <button type="button" aria-label={t('radar.signal.query.tip', { query: label })} className={`inline-flex max-w-[10rem] items-center gap-1 rounded-lg px-1.5 py-0.5 text-xs text-zinc-600 ring-1 ring-zinc-900/10 transition hover:bg-zinc-900/5 hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-300 dark:ring-white/10 dark:hover:bg-white/5 dark:hover:text-zinc-100 ${TAP_TARGET}`}>
+        <button type="button" aria-label={t('radar.signal.query.tip', { query: label })} className={`inline-flex max-w-[10rem] items-center gap-1 rounded-lg px-1.5 py-0.5 text-xs text-zinc-600 ring-1 ring-zinc-900/10 transition hover:bg-zinc-900/5 hover:text-zinc-800 dark:text-zinc-300 dark:ring-white/10 dark:hover:bg-white/5 dark:hover:text-zinc-100 ${TAP_TARGET}`}>
           {chip}
         </button>
       </PopoverTrigger>
@@ -1354,7 +1125,7 @@ function QueryChip({ id, label, query, onEdit, onDelete, t }) {
 // The intent-tag vocabulary the fact row can humanize (lib/radar.mjs spec 32 §4); an
 // unknown tag renders nothing rather than a raw enum (canon: humanize machine labels).
 const SIGNAL_TAGS = ['buying-question', 'alternative-seeking', 'competitor-mention', 'pain-described'];
-function SignalRow({ signal, accounts, watched, grouped = false, isNew = false, replyIncapable, copyCapable, isKarma = false, isPostIdea = false, isMention = false, campaigns, radarReplies, draftMinScore = 30, queryLabel, queryOf, onDeleteQuery, onQueueReply, onApproveDraft, onDismiss, onLess, onMore, onWatch, onNavigate, onNewPost, onOpenPost, onDraftNow, draftingNow = false, draftFailed = false, agentBusy = false, agentReady = false, t }) {
+function SignalRow({ signal, accounts, watched, replyIncapable, copyCapable, isKarma = false, isPostIdea = false, isMention = false, campaigns, radarReplies, draftMinScore = 30, queryLabel, queryOf, onDeleteQuery, onQueueReply, onApproveDraft, onDismiss, onLess, onMore, onWatch, accountWatched = null, onWatchAccount = null, onNavigate, onNewPost, onOpenPost, onDraftNow, draftingNow = false, draftFailed = false, agentBusy = false, agentReady = false, t }) {
   const src = signalMeta(signal);
   const SrcIcon = src.Icon;
   const [replyOpen, setReplyOpen] = useState(false);
@@ -1578,22 +1349,13 @@ function SignalRow({ signal, accounts, watched, grouped = false, isNew = false, 
     // selection. Deliberately NOT a <button> - that would nest the card's own controls
     // inside an interactive element (Tier 1 nested-interactive).
     <li
-      id={signalDomId(`${signal.source} ${signal.externalId}`)}
+      id={`radar-sig-${encodeURIComponent(`${signal.source} ${signal.externalId}`)}`}
       onClick={(e) => {
         if (e.target.closest('button, a, input, select, textarea, label')) return;
         if (window.getSelection()?.toString()) return;
         toggleExpanded();
       }}
-      // Focusable only while a jump (lib/radarJump.js) lands here: the keyboard-focus ring.
-      className={`focus:outline-none focus:ring-2 focus:ring-brand ${grouped
-        // Grouped lead: the group wrapper owns the border + padding, so the lead renders bare
-        // (no ring/padding of its own) and the whole group reads as one card. A watched lead
-        // keeps only its tint; an unseen lead gets the quieter brand wash.
-        ? `space-y-2 ${watched ? 'rounded-lg bg-brand/5 p-2' : isNew ? 'rounded-lg bg-brand/[0.04] p-2' : ''}`
-        // Unseen rows carry a quiet brand wash + accent ring (found since your last visit), a
-        // dialled-down twin of the watched tint, scannable at 15-20 items. The wash is the only
-        // visible cue now (R3); the word rides an sr-only span. Watched wins when a row is both.
-        : `space-y-2 rounded-xl p-3 ring-1 transition ${watched ? 'bg-brand/5 ring-brand/30' : isNew ? 'bg-brand/[0.04] ring-brand/20' : 'ring-zinc-900/5 hover:bg-zinc-900/[0.02] dark:ring-white/10 dark:hover:bg-white/[0.03]'}`}`}
+      className={`space-y-2 rounded-xl p-3 ring-1 transition ${watched ? 'bg-brand/5 ring-brand/30' : 'ring-zinc-900/5 hover:bg-zinc-900/[0.02] dark:ring-white/10 dark:hover:bg-white/[0.03]'}`}
     >
       {/* ZONE 1 - META. Author is plain text; the thread link is the Open pill below (one URL,
           one control). Status sits right-aligned, one pill, always a next step. */}
@@ -1603,11 +1365,18 @@ function SignalRow({ signal, accounts, watched, grouped = false, isNew = false, 
         {/* Found since your last visit: the row's brand wash says it (R3 retired the "Frisch"
             chip as a second voice for the same fact). A screen reader gets the word, since the
             wash is colour only. */}
-        {isNew ? <span className="sr-only">{t('radar.signal.new')}</span> : null}
         <span className="text-sm font-bold">{signal.author || t('radar.signal.unknownAuthor')}</span>
         {/* Relationship memory (spec 49 R12): the "Nth exchange" chip beside the signal
             author, keyed on this lane (S2a). An 'unknown'/empty author never keys (S2b). */}
         {signal.author ? <HistoryChip lane={signal.source} handle={signal.author} slot="author" /> : null}
+        {/* Watching the ACCOUNT lifts everything it writes. Keeping this one post for later is in the
+            menu, under its own word. */}
+        {onWatchAccount ? (
+          <button type="button" onClick={() => onWatchAccount(signal)} aria-pressed={accountWatched === true} aria-label={t(accountWatched ? 'radar.watch.remove' : 'radar.watch.addOne', { name: signal.author })} className={`${BTN_QUIET} ${TAP_TARGET}`}>
+            {accountWatched ? <Check size={12} aria-hidden="true" /> : <Eye size={12} aria-hidden="true" />}
+            {t(accountWatched ? 'radar.watch.on' : 'radar.watch.do')}
+          </button>
+        ) : null}
         {/* All-projects overview: which project this signal belongs to. Stamped by App
             only in that mode (single-client mode never sets clientName, so nothing
             renders). The avatar carries the accent, the name carries the meaning -
@@ -1686,7 +1455,7 @@ function SignalRow({ signal, accounts, watched, grouped = false, isNew = false, 
             // beyond the JobRow line - this says so, in the card, with the one recovery move.
             <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
               {t('radar.signal.draftFailed')}
-              <button type="button" onClick={runDraftNow} disabled={agentBusy} className="font-semibold text-brand underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:cursor-not-allowed disabled:opacity-50 disabled:no-underline dark:text-brand-light">
+              <button type="button" onClick={runDraftNow} disabled={agentBusy} className="font-semibold text-brand underline-offset-2 hover:underline disabled:cursor-not-allowed disabled:opacity-50 disabled:no-underline dark:text-brand-light">
                 {t('radar.signal.draftRetry')}
               </button>
             </span>
@@ -1757,7 +1526,7 @@ function SignalRow({ signal, accounts, watched, grouped = false, isNew = false, 
             // The allowed exception (UX issue 10): this pill's only behaviour is "open the draft",
             // so it stays a button-shaped pill with cursor-pointer + underline-on-hover.
             <Tip label={draft?.scheduledAt ? t('radar.reply.autoApproved.tip', { time: fmtRelative(draft.scheduledAt) }) : t('radar.reply.autoApproved.tip.generic')}>
-              <button type="button" onClick={() => (draft?.postId && onOpenPost ? onOpenPost({ campaign: draft.campaign, id: draft.postId }) : onNavigate?.('freigaben'))} className={`${PILL_BASE} ${PILL_TONES.ok} cursor-pointer underline-offset-2 transition hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`}>
+              <button type="button" onClick={() => (draft?.postId && onOpenPost ? onOpenPost({ campaign: draft.campaign, id: draft.postId }) : onNavigate?.('freigaben'))} className={`${PILL_BASE} ${PILL_TONES.ok} cursor-pointer underline-offset-2 transition hover:underline`}>
                 <Check size={11} aria-hidden="true" />{t('radar.reply.autoApproved')}
               </button>
             </Tip>
@@ -1992,7 +1761,7 @@ function SignalRow({ signal, accounts, watched, grouped = false, isNew = false, 
                 type="button"
                 disabled={engageBusy}
                 onClick={() => runEngage(() => engageUndo(engageRow.actionId), 'radar.undo.error').then(() => setUndoOpen(false))}
-                className={`inline-flex items-center gap-1 rounded-lg bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${DISABLED_PRIMARY} ${TAP_TARGET}`}
+                className={`inline-flex items-center gap-1 rounded-lg bg-red-600 px-2 py-0.5 text-[11px] font-bold text-white transition hover:opacity-90 ${DISABLED_PRIMARY} ${TAP_TARGET}`}
               >
                 {t('radar.undo.delete')}
               </button>
@@ -2061,4 +1830,4 @@ function SignalRow({ signal, accounts, watched, grouped = false, isNew = false, 
 // RowMenu + sourceLabel are exported for the "Needs you" strip (spec 50 P5a): an ask row and a
 // signal row must carry the SAME overflow and the same platform words, and a second copy of
 // either is how two surfaces drift apart.
-export { SignalRow, JobRow, AgentNote, BacklogRow, EngageStatus, sourceLabel, signalMeta, signalLabel, tierOf, SOURCE_META, SIGNAL_FILTERS, JOB_OWNED_LANE_REASONS, INLINE_ACTION };
+export { SignalRow, JobRow, BacklogRow, sourceLabel, signalMeta, signalLabel, SOURCE_META, JOB_OWNED_LANE_REASONS, INLINE_ACTION };

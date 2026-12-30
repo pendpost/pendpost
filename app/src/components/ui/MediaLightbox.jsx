@@ -22,7 +22,7 @@ import { Tip } from './Tooltip.jsx';
 
 // Edge control shared by both arrows: 44px (WCAG 2.5.5) and vertically centred at the
 // viewport edge, the conventional gallery position.
-const STEP_BTN = 'absolute top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-black/55 text-white backdrop-blur transition hover:bg-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70';
+const STEP_BTN = 'absolute top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-black/55 text-white backdrop-blur transition hover:bg-black/70';
 
 export function MediaLightbox({ kind, src, poster, startAt = 0, count = 1, index = 0, onIndex, onClose }) {
   const t = useT();
@@ -89,7 +89,7 @@ export function MediaLightbox({ kind, src, poster, startAt = 0, count = 1, index
                 type="button"
                 onClick={close}
                 aria-label={t('ui.player.exit')}
-                className="absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-full bg-black/55 text-white backdrop-blur transition hover:bg-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                className="absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-full bg-black/55 text-white backdrop-blur transition hover:bg-black/70"
               >
                 <X size={16} aria-hidden="true" />
               </button>

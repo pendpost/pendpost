@@ -132,7 +132,7 @@ export default function ReadinessChecklist({ hideWhenReady = false, collapsible 
             aria-expanded={open}
             aria-controls={open ? 'readiness-content' : undefined}
             aria-label={!open && blockerCount ? t('readiness.expandCount', { count: blockerCount }) : (open ? t('readiness.collapse') : t('readiness.expand'))}
-            className="flex min-h-[24px] items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-zinc-500 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60"
+            className="flex min-h-[24px] items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-bold text-zinc-500 transition hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:bg-zinc-700/60"
           >
             {!open && blockerCount ? (
               // Pair the count with an AlertCircle glyph so the collapsed badge
@@ -171,7 +171,7 @@ export default function ReadinessChecklist({ hideWhenReady = false, collapsible 
                   <button
                     type="button"
                     onClick={() => onNavigate('setup')}
-                    className={`group flex w-full items-start gap-2 rounded-xl px-3 py-2 text-left transition hover:ring-1 hover:ring-brand/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${INNER_SURFACE}`}
+                    className={`group flex w-full items-start gap-2 rounded-xl px-3 py-2 text-left transition hover:ring-1 hover:ring-brand/40 ${INNER_SURFACE}`}
                   >
                     <AlertCircle size={15} className="mt-0.5 shrink-0 text-zinc-600 dark:text-zinc-400" aria-hidden="true" />
                     <span className="min-w-0 flex-1">
@@ -190,7 +190,7 @@ export default function ReadinessChecklist({ hideWhenReady = false, collapsible 
                     <button
                       type="button"
                       onClick={() => onOpenPost(item.post)}
-                      className={`group flex w-full items-start gap-2 rounded-xl px-3 py-2 text-left transition hover:ring-1 hover:ring-brand/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${INNER_SURFACE}`}
+                      className={`group flex w-full items-start gap-2 rounded-xl px-3 py-2 text-left transition hover:ring-1 hover:ring-brand/40 ${INNER_SURFACE}`}
                     >
                       <AlertCircle size={15} className="mt-0.5 shrink-0 text-zinc-600 dark:text-zinc-400" aria-hidden="true" />
                       <span className="min-w-0 flex-1">
@@ -209,7 +209,7 @@ export default function ReadinessChecklist({ hideWhenReady = false, collapsible 
                         type="button"
                         onClick={() => onResumeLane(item.lane)}
                         disabled={busyLane != null}
-                        className="flex shrink-0 items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-[11px] font-bold transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 dark:border-zinc-600 dark:hover:bg-zinc-700/60"
+                        className="flex shrink-0 items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-[11px] font-bold transition hover:bg-zinc-200/60 disabled:opacity-50 dark:border-zinc-600 dark:hover:bg-zinc-700/60"
                       >
                         {busyLane === item.lane ? <Loader2 size={11} className="animate-spin" aria-hidden="true" /> : null}
                         {t('readiness.resumeLane')}
@@ -221,7 +221,7 @@ export default function ReadinessChecklist({ hideWhenReady = false, collapsible 
                     <button
                       type="button"
                       onClick={() => onNavigate('setup')}
-                      className={`group flex w-full items-start gap-2 rounded-xl px-3 py-2 text-left transition hover:ring-1 hover:ring-brand/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${INNER_SURFACE}`}
+                      className={`group flex w-full items-start gap-2 rounded-xl px-3 py-2 text-left transition hover:ring-1 hover:ring-brand/40 ${INNER_SURFACE}`}
                     >
                       <AlertCircle size={15} className="mt-0.5 shrink-0 text-zinc-600 dark:text-zinc-400" aria-hidden="true" />
                       <span className="min-w-0 flex-1 text-xs">{item.text}</span>
@@ -247,7 +247,7 @@ export default function ReadinessChecklist({ hideWhenReady = false, collapsible 
                 disabled={busy || !ready}
                 aria-label={!ready ? t('readiness.scheduler.waiting') : t('readiness.startScheduler')}
                 title={!ready ? t('readiness.scheduler.waiting') : undefined}
-                className={`flex items-center gap-1.5 rounded-xl bg-brand px-3 py-2 text-xs font-bold text-white transition hover:bg-brand/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-brand-light dark:text-zinc-900 ${DISABLED_PRIMARY}`}
+                className={`flex items-center gap-1.5 rounded-xl bg-brand px-3 py-2 text-xs font-bold text-white transition hover:bg-brand/90 dark:bg-brand-light dark:text-zinc-900 ${DISABLED_PRIMARY}`}
               >
                 {busy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
                 {t('readiness.startScheduler')}

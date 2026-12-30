@@ -60,6 +60,11 @@ const posts = [
   { id: 'carbig', type: 'carousel', mediaItems: [{ path: 'data/media/img0.jpg' }, { path: 'data/media/big.jpg' }], ...base },
   { id: 'reel', type: 'reel', path: 'data/media/clip.mp4', ...base },
   { id: 'video', type: 'video', path: 'data/media/clip.mp4', ...base },
+  { id: 'txt', type: 'text', ...base },
+  { id: 'lnk', type: 'text', ...base, caption: '', link: 'https://a.example/x' },
+  { id: 'empty', type: 'text', ...base, caption: ' ' },
+  { id: 'badlink', type: 'text', ...base, link: 'a.example/x' },
+  { id: 'txtpic', type: 'text', path: 'data/media/img0.jpg', ...base },
   { id: 'mix', type: 'carousel', mediaItems: slides(2).map((s, i) => ({ ...s, url: `https://cdn.example.test/${i}.jpg` })), ...base, platforms: ['instagram', 'facebook'] },
 ];
 fs.writeFileSync(path.join(campDir, 'post-plan.json'), JSON.stringify({ campaign: 'fbv', timezone: 'UTC', folder: '', posts }, null, 2));
@@ -106,7 +111,16 @@ try {
   fb = await fbOf('reel');
   ok(clean(fb), 'reel: unchanged, no blocking problem');
   fb = await fbOf('video');
-  ok(has(fb, /the FB lane publishes reels, single photos and multi-photo posts/), `video: still refused, with the honest type list (${JSON.stringify(fb.problems)})`);
+  ok(has(fb, /the FB lane publishes reels, single photos and multi-photo posts, and text posts/), `video: still refused, with the honest type list (${JSON.stringify(fb.problems)})`);
+
+  // net-fb: text and link posts.
+  ok(clean(await fbOf('txt')), 'text: a plain text post has no blocking problem');
+  fb = await fbOf('lnk');
+  ok(clean(fb) && has({ problems: fb.warnings }, /no caption/), `text: a link alone is enough, with the note about an unconfirmed publish (${JSON.stringify(fb.warnings)})`);
+  ok(code(await fbOf('empty'), 'validate.fbTextMissing'), 'text: neither text nor link is refused (coded)');
+  ok(code(await fbOf('badlink'), 'validate.fbLinkInvalid'), 'text: half a web address is refused (coded)');
+  fb = await fbOf('txtpic');
+  ok(clean(fb) && has({ problems: fb.warnings }, /without the picture/), 'text: a picture that would be left out is said before the approval');
 
   const mix = (await platformValidate({ campaign: 'fbv', postId: 'mix' })).platforms;
   ok(clean(mix.facebook) && clean(mix.instagram), 'mixed IG+FB carousel with per-slide urls: both halves ready');
@@ -119,6 +133,8 @@ try {
   ok(!lanesOwed({ ...norm('img'), ids: { ...norm('img').ids, fbPostId: '111_1' } }).includes('meta'), 'lanesOwed: fbPostId fences the lane (idempotent)');
   ok(!lanesOwed(norm('video')).includes('meta'), 'lanesOwed: a FB plain video still owes nothing (no engine path)');
 
+  ok(lanesOwed(norm('txt')).includes('meta'), 'lanesOwed: a FB text post owes the meta lane');
+
   // ---- (3) the cloud gate (owner decision 2026-10-14) ----
   ok(cloudFiresPost({ type: 'image', platforms: ['facebook'] }, false) === true, 'cloud: a FB single photo is cloud-fired (it uploads local bytes, no presigned URL)');
   ok(cloudFiresPost({ type: 'carousel', platforms: ['facebook'] }, false) === true, 'cloud: a Facebook-ONLY album is exempt from carouselViaCloud');
@@ -127,11 +143,18 @@ try {
   ok(cloudFiresPost({ type: 'carousel', platforms: ['facebook', 'linkedin'] }, false) === false, 'cloud: an album shared with another lane is not FB-only, so it follows the flag');
   ok(cloudFiresPost({ type: 'image', platforms: ['facebook', 'instagram'] }, false) === false, 'cloud: an IG+FB feed image follows the flag (the IG half needs the public URL path)');
   ok(cloudFiresPost({ type: 'reel', platforms: ['facebook'] }, false) === true, 'cloud: a FB reel is unaffected');
+  ok(cloudFiresPost({ type: 'text', platforms: ['facebook'] }, false) === false, 'cloud: a FB text post stays local until the cloud says it publishes them');
+  const { refreshCloudCapabilities } = await import('../lib/cloud-client.mjs');
+  await refreshCloudCapabilities({ capabilities: async () => ({ source: 'cloud', facebookText: true }) });
+  ok(cloudFiresPost({ type: 'text', platforms: ['facebook'] }, false) === true && norm('txt').cloudFires === true, 'cloud: then it goes to the cloud');
+  await refreshCloudCapabilities({ capabilities: async () => ({ source: 'cloud' }) });
+  ok(cloudFiresPost({ type: 'text', platforms: ['facebook', 'x'] }, false) === false && cloudFiresPost({ type: 'text', platforms: ['x'] }, false) === true, 'cloud: other text posts are unaffected');
   ok(norm('img').cloudFires === true && norm('car').cloudFires === true && norm('mix').cloudFires === false, 'the post DTO carries the same verdict (cloudFires) for the Studio');
 
   // ---- (4) the credential-free mock loop ----
   for (const [id, post] of [
     ['loop-img', { type: 'image', path: 'data/media/img0.jpg', altText: 'Geigenboden' }],
+    ['loop-txt', { type: 'text', link: 'https://a.example/x' }],
     ['loop-car', { type: 'carousel', mediaItems: slides(3) }],
   ]) {
     const created = await createPost({ campaign: 'fbv', post: { id, platforms: ['facebook'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'Wochenrückblick', ...post }, actor: 'agent:claude' });
@@ -145,7 +168,7 @@ try {
     ok(Boolean(p.ids.fbPostId) && !p.ids.fbReelId, `${id}: the mock publish minted fbPostId (got ${p.ids.fbPostId})`);
     ok(p.derivedState === 'posted', `${id}: posted (state=${p.derivedState})`);
     const raw = JSON.parse(fs.readFileSync(path.join(campDir, 'post-plan.json'), 'utf8')).posts.find((x) => x.id === id);
-    const want = post.type === 'carousel' ? 'publish-carousel' : 'publish-photo';
+    const want = post.type === 'carousel' ? 'publish-carousel' : post.type === 'text' ? 'publish-text' : 'publish-photo';
     ok((raw.attempts || []).some((a) => a.platform === 'facebook' && a.action === want && a.ok === true), `${id}: the mock records a ${want} attempt (live parity)`);
     const v = await verifyPost({ campaign: 'fbv', postId: id, actor: 'owner' });
     ok(v.ok === true, `${id}: verify_post runs (${JSON.stringify(v).slice(0, 160)})`);

@@ -159,7 +159,7 @@ export default function ConnectionStatus({ allClients = false, onNavigate, onSho
             type="button"
             aria-label={t('connection.aria')}
             aria-describedby={dot ? dotId : undefined}
-            className={`${TAP_TARGET} flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-zinc-200/60 transition hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:hover:bg-zinc-700/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`}
+            className={`${TAP_TARGET} flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-zinc-200/60 transition hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:hover:bg-zinc-700/60`}
           >
             <Icon size={14} aria-hidden="true" />
             {dot ? (
@@ -217,7 +217,7 @@ export default function ConnectionStatus({ allClients = false, onNavigate, onSho
                 <button
                   type="button"
                   onClick={() => { onNavigate?.('cloud'); setOpen(false); }}
-                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-[11px] font-bold text-zinc-600 transition hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${TAP_TARGET}`}
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-[11px] font-bold text-zinc-600 transition hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60 ${TAP_TARGET}`}
                 >
                   {t('connection.issue.more', { n: moreIssues })}
                   <ArrowRight size={12} aria-hidden="true" />
@@ -239,7 +239,7 @@ export default function ConnectionStatus({ allClients = false, onNavigate, onSho
             <button
               type="button"
               onClick={() => { onShowAtRisk(); setOpen(false); }}
-              className={`flex items-center justify-between gap-2 rounded-xl bg-brand px-3 py-2 text-xs font-bold text-white transition hover:opacity-90 dark:bg-brand-light dark:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${TAP_TARGET}`}
+              className={`flex items-center justify-between gap-2 rounded-xl bg-brand px-3 py-2 text-xs font-bold text-white transition hover:opacity-90 dark:bg-brand-light dark:text-zinc-900 ${TAP_TARGET}`}
             >
               {t('connection.viewAtRisk')}
               <ArrowRight size={13} aria-hidden="true" />
@@ -251,7 +251,7 @@ export default function ConnectionStatus({ allClients = false, onNavigate, onSho
           <button
             type="button"
             onClick={() => { onNavigate?.('cloud'); setOpen(false); }}
-            className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${TAP_TARGET} ${cloudConnected ? 'bg-zinc-200/60 text-zinc-700 hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:text-zinc-200 dark:hover:bg-zinc-700/60' : 'bg-brand text-white hover:opacity-90 dark:bg-brand-light dark:text-zinc-900'}`}
+            className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-bold transition ${TAP_TARGET} ${cloudConnected ? 'bg-zinc-200/60 text-zinc-700 hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:text-zinc-200 dark:hover:bg-zinc-700/60' : 'bg-brand text-white hover:opacity-90 dark:bg-brand-light dark:text-zinc-900'}`}
           >
             {cloudConnected ? t('connection.manage') : t('connection.setup')}
             <ArrowRight size={13} aria-hidden="true" />
@@ -263,7 +263,7 @@ export default function ConnectionStatus({ allClients = false, onNavigate, onSho
               href={SERVICES_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-bold text-zinc-600 transition hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${TAP_TARGET}`}
+              className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-bold text-zinc-600 transition hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60 ${TAP_TARGET}`}
             >
               {t('connection.viewPlans')}
               <ExternalLink size={13} aria-hidden="true" />

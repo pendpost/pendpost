@@ -93,11 +93,11 @@ const ok = (c, m) => { assert.ok(c, m); console.log(`  ok - ${m}`); pass += 1; }
 // ===== 2. the media-less TYPE predicate: plans.mjs vs the scheduler inline copy =====
 {
   const schedulerSrc = fs.readFileSync(path.join(REPO, 'lib', 'scheduler.mjs'), 'utf8');
-  // The scheduler's inline copy is a chain of `post.type !== '<t>'` guards before
+  // The scheduler's inline copy is a chain of `post.type === '<t>'` tests before
   // the media.exists gate - extract every excluded type from that one line.
-  const line = schedulerSrc.split('\n').find((l) => /post\.type !== '/.test(l) && /media\.exists/.test(l));
-  ok(line, 'scheduler.mjs carries the inline media-predicate line (post.type !== ... && !post.media.exists)');
-  const schedTypes = [...line.matchAll(/post\.type !== '([^']+)'/g)].map((x) => x[1]).sort();
+  const line = schedulerSrc.split('\n').find((l) => /post\.type === '/.test(l) && /media\.exists/.test(l));
+  ok(line, 'scheduler.mjs carries the inline media-predicate line (post.type === ... || post.media.exists)');
+  const schedTypes = [...line.matchAll(/post\.type === '([^']+)'/g)].map((x) => x[1]).sort();
   // The canonical list, derived by probing postNeedsMedia itself (no regex on plans.mjs
   // needed - the exported function IS the source of truth).
   const ALL_TYPES = ['reel', 'story', 'video', 'text', 'youtube-short', 'youtube-longform', 'poll', 'carousel', 'image', 'nostr-longform'];

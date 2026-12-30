@@ -13,7 +13,7 @@ import { TAP_TARGET } from './recipes.js';
 
 // TAP_TARGET: an invisible 44px hit box around the small text action, so it is easy to hit
 // without painting a bigger control next to a one-line alert.
-const ACTION_CLS = `${TAP_TARGET} inline-flex shrink-0 items-center gap-1 rounded text-[11px] font-bold text-brand underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light`;
+const ACTION_CLS = `${TAP_TARGET} inline-flex shrink-0 items-center gap-1 rounded text-[11px] font-bold text-brand underline-offset-2 hover:underline dark:text-brand-light`;
 
 // `trailing`: an optional node at the end of the row (the post detail's Copy prompt button).
 // `details`: render the raw line in a Details disclosure under the sentence (selectable, one
@@ -44,7 +44,7 @@ export default function ActionError({ error, className = '', boxed = false, onEd
       {trailing}
       {details && error.raw && error.raw !== error.text ? (
         <details className="w-full text-[11px] text-zinc-600 dark:text-zinc-300" data-error-details="">
-          <summary className="inline-flex min-h-11 cursor-pointer list-none items-center rounded font-bold text-zinc-500 hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-200">
+          <summary className="inline-flex min-h-11 cursor-pointer list-none items-center rounded font-bold text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200">
             {t('issue.details')}
           </summary>
           <p className="select-text whitespace-pre-wrap break-words pb-1 font-mono">{error.raw}</p>

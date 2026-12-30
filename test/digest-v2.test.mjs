@@ -36,7 +36,7 @@ const writePlans = (posts) => {
 };
 writePlans([]);
 
-const { getConfig, setConfig, getPosting } = await import('../lib/config.mjs');
+const { getConfig, setConfig, getPosting, CONFIG_OWNER_ACTION } = await import('../lib/config.mjs');
 const { notifyDailyDigest } = await import('../lib/notify.mjs');
 const { generateDigest } = await import('../lib/insights.mjs');
 const { loadState, saveState } = await import('../lib/state.mjs');
@@ -51,10 +51,10 @@ try {
   // ================= piece 1: delivery =================
   ok(getPosting().digest?.notify === true, 'posting.digest.notify defaults ON (delivery is the default, silence is the opt-in)');
 
-  let res = setConfig({ ifRev: getConfig().rev, actor: 'owner', set: { posting: { digest: { notify: false } } } });
+  let res = setConfig({ ifRev: getConfig().rev, actor: 'owner', [CONFIG_OWNER_ACTION]: true, set: { posting: { digest: { notify: false } } } });
   ok(res.ok === true && getPosting().digest.notify === false, 'the owner can turn the digest notification off via posting.digest.notify');
-  ok(setConfig({ ifRev: getConfig().rev, actor: 'owner', set: { posting: { digest: { notify: 'no' } } } }).code === 'invalid_input', 'digest.notify must be a boolean');
-  ok(setConfig({ ifRev: getConfig().rev, actor: 'owner', set: { posting: { digest: { junk: 1 } } } }).code === 'invalid_input', 'digest refuses an unknown key');
+  ok(setConfig({ ifRev: getConfig().rev, actor: 'owner', [CONFIG_OWNER_ACTION]: true, set: { posting: { digest: { notify: 'no' } } } }).code === 'invalid_input', 'digest.notify must be a boolean');
+  ok(setConfig({ ifRev: getConfig().rev, actor: 'owner', [CONFIG_OWNER_ACTION]: true, set: { posting: { digest: { junk: 1 } } } }).code === 'invalid_input', 'digest refuses an unknown key');
 
   // Gate OFF: no delivery, no window stamp.
   res = await notifyDailyDigest();
@@ -63,7 +63,7 @@ try {
 
   // Gate ON (default): delivered, window stamped; mock mode never pops a real popup
   // (unprovable here, but the mock guard is the same one notifyRadarScanDone uses).
-  setConfig({ ifRev: getConfig().rev, actor: 'owner', set: { posting: { digest: { notify: true } } } });
+  setConfig({ ifRev: getConfig().rev, actor: 'owner', [CONFIG_OWNER_ACTION]: true, set: { posting: { digest: { notify: true } } } });
   res = await notifyDailyDigest();
   ok(res.delivered === true, 'with the gate on, the digest notification delivers');
   ok(typeof loadState().notify?.lastDigestAt === 'string', 'delivery stamps state.notify.lastDigestAt (the autonomy-report window anchor)');

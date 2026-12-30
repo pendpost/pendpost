@@ -28,7 +28,7 @@ const Input = forwardRef(function Input({ label, error = null, hint = null, clas
           placeholder=" "
           aria-invalid={error ? 'true' : undefined}
           aria-describedby={describedBy}
-          className={`peer w-full rounded-xl border-0 px-3 pb-1.5 pt-5 text-sm ${FIELD_SURFACE} focus-visible:outline-none focus-visible:ring-2 ${error ? 'ring-1 ring-red-500/60 focus-visible:ring-red-500' : 'focus-visible:ring-brand'} disabled:cursor-not-allowed disabled:opacity-60 ${className}`}
+          className={`peer w-full rounded-xl border-0 px-3 pb-1.5 pt-5 text-sm ${FIELD_SURFACE} ${error ? 'ring-1 ring-red-500/60' : ''} disabled:cursor-not-allowed disabled:opacity-60 ${className}`}
           {...props}
         />
         <label

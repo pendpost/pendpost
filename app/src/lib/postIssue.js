@@ -17,17 +17,9 @@
 //     fix: { type, lane, agent } }
 // `cause` is the stable group key `${fix.type}:${lane}` ('cloud:*' for the one cloud cause).
 import { postStatusWord, blockedLanes, liveFailure, setupIdOf } from './format.js';
+import { isNotConnectedFailure } from './failureKey.js';
 
-// A credential the lane never had, as opposed to one it had and lost. The engine records it
-// as not_connected (scripts/bluesky-social.mjs publish-due); Bluesky replies parked before
-// that split carry the old needs_scope code with the "not set" message, so both read true.
-// The fix is a first connect ("Connect"), never "Reconnect" or "a permission is missing".
-const NOT_SET_RE = /\b[A-Z][A-Z0-9_]+ \/ [A-Z][A-Z0-9_]+ not set\b|\bis not connected\b/;
-export function isNotConnectedFailure(f) {
-  if (!f) return false;
-  if (f.code === 'not_connected') return true;
-  return NOT_SET_RE.test(String(f.message || ''));
-}
+export { isNotConnectedFailure };
 
 function make(kind, post, { type, lane, lanes = [lane], code = null, cause = null }) {
   return {

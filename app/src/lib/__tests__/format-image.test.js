@@ -62,7 +62,8 @@ describe('the image TYPE is offered on exactly the image-capable lanes', () => {
   // again (the exact class of bug that stranded 7 live X image posts). Mirrors
   // lane-readiness-twin.test.js. IMAGE_OFFERED above documents intent; this proves parity.
   it('matches IMAGE_LANES (the single source of truth) on every platform', () => {
-    for (const lane of PLATFORMS) {
+    // Bluesky is still being tried out and brings its own list (lib/bluesky-post.mjs BLUESKY_TYPES).
+    for (const lane of PLATFORMS.filter((p) => p !== 'bluesky')) {
       expect(formatsForPlatform(lane).includes('image'), lane).toBe(IMAGE_LANES.includes(lane));
     }
   });

@@ -63,7 +63,7 @@ function renderEditComposer(post, locale = 'en') {
 
 describe('Composer — alt-text field (spec 21)', () => {
   it('shows for a Pinterest-only post', () => {
-    renderEditComposer(basePost(['pinterest']));
+    renderEditComposer(basePost(['pinterest'], { media: { file: 'a.png', exists: true, url: '/media?p=a.png', cover: null, path: '/tmp/assets/a.png' } }));
     // The label names only the platforms this post targets, never a hidden one.
     expect(screen.getByLabelText('Alt text (Pinterest)')).toBeInTheDocument();
   });
@@ -85,8 +85,21 @@ describe('Composer — alt-text field (spec 21)', () => {
 
   // Spec 39 closed the IG coverage gate: the feed IMAGE container takes alt_text.
   it('shows for an Instagram post (spec 39: the feed IMAGE container attach point)', () => {
-    renderEditComposer(basePost(['instagram', 'x', 'linkedin']));
-    expect(screen.getByLabelText('Alt text (X, Instagram)')).toBeInTheDocument();
+    renderEditComposer(basePost(['instagram', 'x', 'linkedin'], { type: 'image', media: { file: 'a.png', exists: true, url: '/media?p=a.png', cover: null, path: '/tmp/assets/a.png' } }));
+    expect(screen.getByLabelText('Alt text (X, Instagram, LinkedIn)')).toBeInTheDocument();
+  });
+
+  it('names only the platforms that send it for this format', () => {
+    renderEditComposer(basePost(['instagram', 'x', 'mastodon'], { type: 'video', media: { file: 'a.png', exists: true, url: '/media?p=a.png', cover: null, path: '/tmp/assets/a.png' } }));
+    expect(screen.getByLabelText('Alt text (X, Mastodon)')).toBeInTheDocument();
+  });
+
+  it('waits for a picture, and says when its description is missing', () => {
+    const { unmount } = renderEditComposer(basePost(['instagram', 'x'], { type: 'image' }));
+    expect(screen.queryByLabelText(/^Alt text/)).not.toBeInTheDocument();
+    unmount();
+    renderEditComposer(basePost(['instagram', 'x'], { type: 'image', media: { file: 'a.png', exists: true, url: '/media?p=a.png', cover: null, path: '/tmp/assets/a.png' } }));
+    expect(screen.getByText('Missing. The post goes out without it too.')).toBeInTheDocument();
   });
 
   it('has no axe violations with the alt-text field rendered', async () => {

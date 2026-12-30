@@ -513,7 +513,6 @@ describe('NeedsYouTray: the count is the lines, and a line is one target', () =>
     const { onOpenPost } = renderTray({ posts: [li('l1')] });
     const open = screen.getByRole('button', { name: 'Open post' });
     expect(open).toHaveAccessibleDescription(/LinkedIn: a permission is missing/);
-    expect(open.className).toContain('focus-visible:ring-2');
     open.focus();
     await user.keyboard('{Enter}');
     expect(onOpenPost).toHaveBeenCalledTimes(1);

@@ -64,6 +64,8 @@ export const isOfflineFailure = (f) => OFFLINE_RE.test(`${f?.code ?? ''} ${f?.me
 export function lineClass(post, failure) {
   if (!failure) return 'unknown';
   if (retryAtOf(post)) return 'wait';
+  // Nobody confirmed it: he looks first, in the post (components/BlueskyPost.jsx MaybeOut).
+  if (failure.code === 'publish_unconfirmed' && ['linkedin', 'bluesky'].includes(failure.lane)) return 'look';
   const recovery = failure.recovery || null;
   if (recovery === 'reconnect') return 'reconnect';
   if (recovery === 'edit') return 'content';
@@ -90,7 +92,9 @@ const SHORT = {
   'failure.credits': 'tray.reason.credits',
   'failure.tooLarge': 'tray.reason.tooLarge',
   'failure.media': 'tray.reason.media',
+  'failure.mediaUrlDead': 'tray.reason.mediaUrlDead',
   'failure.processing': 'tray.reason.processing',
+  'failure.lateHeld': 'tray.reason.lateHeld',
   'failure.apiDisabled': 'tray.reason.apiDisabled',
   'failure.notConfigured': 'tray.reason.notConnected',
   'issue.notConnected': 'tray.reason.notConnected',
@@ -148,6 +152,7 @@ export function lineReason(t, row, { ua, hostOs, count = 0, short = false } = {}
     const date = fmtDayMonth(failure.at);
     if (date) return say('tray.reason.expiredOn', { date });
   }
+  if (key === 'failure.unconfirmed') return say('tray.reason.unconfirmed');
   if (SHORT[key]) return say(SHORT[key]);
   if (!key || REFUSED.has(key)) {
     const status = failureStatus(failure.message);
@@ -234,6 +239,7 @@ export function deterministicFix(cls) {
     case 'content': return { kind: 'edit', labelKey: 'issue.fix.edit' };
     case 'reconnect': return { kind: 'reconnect', labelKey: 'issue.fix.reconnect' };
     case 'setup': return { kind: 'setup', labelKey: 'postDetail.failure.openSetup' };
+    case 'look': return { kind: 'open', labelKey: 'tray.system.open' };
     case 'stopped': return { kind: 'open', labelKey: 'tray.action.postYourself' };
     default: return null;
   }

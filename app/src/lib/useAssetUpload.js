@@ -7,7 +7,10 @@ import { useT } from './i18n.js';
 // Map the known fragments to a stable i18n key; everything else falls back to a
 // generic key so the owner never sees a raw server string. Lifted verbatim from
 // the Assets library (its only prior home) so every upload surface maps the same.
-export function uploadErrorKey(raw) {
+const PDF_REASONS = ['not_pdf', 'too_big', 'too_many_pages', 'locked', 'broken'];
+export function uploadErrorKey(raw, reason = null) {
+  const pdf = String(reason || '').replace(/^pdf_/, '');
+  if (PDF_REASONS.includes(pdf)) return `net.pdf.refused.${pdf}`;
   const msg = String(raw || '').toLowerCase();
   if (msg.includes('too large') || msg.includes('413') || msg.includes('exceed')) return 'assets.upload.errorTooLarge';
   if (msg.includes('unsupported') || msg.includes('content-type') || msg.includes('type')) return 'assets.upload.errorFormat';
@@ -48,7 +51,7 @@ export function useAssetUpload({ onUploaded } = {}) {
         queryClient.invalidateQueries({ queryKey: ['assets'] });
         if (onUploaded) onUploaded(file.name);
       } catch (err) {
-        setUploads((u) => u.map((x) => (x.name === file.name ? { ...x, state: 'error', error: t(uploadErrorKey(err.message)) } : x)));
+        setUploads((u) => u.map((x) => (x.name === file.name ? { ...x, state: 'error', error: t(uploadErrorKey(err.message, err.reason), { file: file.name }) } : x)));
       }
     }
   };

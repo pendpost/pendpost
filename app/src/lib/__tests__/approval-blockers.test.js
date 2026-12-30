@@ -57,6 +57,7 @@ describe('skipCauses / skipLine: grouped by cause, never a post id', () => {
     expect(causes.map((c) => [c.kind, c.platform, c.count])).toEqual([['offline', 'linkedin', 15], ['off', 'facebook', 4]]);
     expect(causes[1].label).toBe('Facebook ist in diesem Projekt aus');
     expect(causes[0].label).toBe('LinkedIn nicht verbunden');
+    expect(shortCause(en, { platform: 'linkedin', code: 'validate.liDocMissing', params: { file: 'a-long-name-of-a-file.pdf' } })).toBe('PDF for LinkedIn is missing');
     expect(JSON.stringify(causes)).not.toMatch(/r21\d-fb-launch|till-\d/);
   });
   it('a server refusal groups by its plain reason', () => {

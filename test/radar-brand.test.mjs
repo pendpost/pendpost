@@ -77,8 +77,29 @@ try {
   // ===== (draft) unset => PRODUCT_FACTS is the fallback (the pendpost tenant is unchanged) =====
   const draftDefault = radarDraftPrompt(sig, { campaign: 'c1', clientId: 'pendpost' });
   ok(draftDefault.includes(PENDPOST_MARKER), 'with no brand set, PRODUCT_FACTS is the fallback - pendpost\'s draft is byte-for-byte as before');
-  const draftEmpty = radarDraftPrompt(sig, { brand: { facts: '' }, campaign: 'c1' });
+  const draftEmpty = radarDraftPrompt(sig, { brand: { facts: '' }, campaign: 'c1', clientId: 'pendpost' });
   ok(draftEmpty.includes(PENDPOST_MARKER), 'an empty facts string also falls back to PRODUCT_FACTS');
+
+  // ===== another project without facts: Radar works on, and nothing it writes is about pendpost =====
+  const { judgePrompt } = await import('../lib/radar-judge.mjs');
+  const { radarTunePrompt } = await import('../lib/radar-tuner.mjs');
+  const { radarTriagePrompt } = await import('../lib/radar-prompt.mjs');
+  const { listRadar } = await import('../lib/writes.mjs');
+  for (const clientId of ['northwind', 'default', null]) {
+    const all = {
+      draft: radarDraftPrompt(sig, { brand: { facts: '' }, campaign: 'c1', clientId }),
+      judge: judgePrompt({ brand: { facts: '' }, clientId, searches: [{ alias: 's1', query: { id: 'q', label: 'coaching clients' } }], items: [] }),
+      tune: radarTunePrompt({ brand: null, clientId, queries: [], stats: {}, feedback: {} }),
+      triage: radarTriagePrompt({ signals: sig, brand: null, policy: { clientId } }),
+    };
+    for (const [k, p] of Object.entries(all)) ok(!p.includes(PENDPOST_MARKER) && !p.includes('https://pendpost.com') && !/name pendpost/.test(p) && /State nothing about the brand/.test(p), `${k} for ${clientId}: no word about pendpost, and nothing may be claimed`);
+    ok(all.judge.includes('coaching clients'), 'the judge still has the search to judge by');
+  }
+  ok(!/name pendpost/.test(draftBrand) && /name the brand/.test(draftBrand), 'a project WITH facts is told to name itself, not pendpost');
+  set({ brand: { facts: '' } });
+  ok((await listRadar({})).factsMissing === true, 'the Studio is told that the facts are missing');
+  set({ brand: { facts: FACTS } });
+  ok((await listRadar({})).factsMissing === false, 'and that they are there');
 
   // ===== (scan) brand injects a top-of-prompt block + a supply-vs-demand line =====
   const scanBrand = radarScanPrompt([{ id: 'q1', label: 'S' }], 20, 'northwind', null, null, null,

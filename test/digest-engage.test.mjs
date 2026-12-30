@@ -133,8 +133,8 @@ try {
 
   // ---- 7. Row 9e: no push channel -------------------------------------------------------------
   const noPush = render({ mode: 'live' }, { telegramChatId: '' }).join('\n');
-  ok(/No phone push is set up/.test(noPush) && /owner-chat/.test(noPush),
-    'a Live client with no Telegram chat id gets the setup line, naming the exact command - the digest is where the owner would otherwise never learn it');
+  ok(/No phone push is set up/.test(noPush) && /open the bell/.test(noPush) && !/npx|node /.test(noPush),
+    'a Live client with no Telegram chat id gets the setup line, naming the place in the Studio, never a command - the digest is where the owner would otherwise never learn it');
   ok(!/No phone push/.test(text), 'a client that HAS one is not nagged');
   ok(!/No phone push/.test(render({ mode: 'dry_run' }, { telegramChatId: '' }).join('\n')),
     'and a dry-run client is not nagged either - nothing can need them yet');

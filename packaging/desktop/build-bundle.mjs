@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // packaging/desktop/build-bundle.mjs - assemble the desktop "runtime bundle".
 //
-// The macOS .dmg and the Windows installer both ship the SAME bundle: the
+// The macOS .dmg, the Windows installer and the Linux packages ship the SAME bundle: the
 // published pendpost file set (server + lib + the built dashboard + the clean
 // example data + the shipped contract docs) plus a pinned, checksum-verified Node
 // runtime for the target platform. The app is a thin native shell over
@@ -14,12 +14,13 @@
 // fails the build on any leak; assertCleanStage() is the same guard inline.
 //
 // Layout produced under <out>/runtime/:
-//   runtime/node            (macOS, universal x64+arm64)  | node.exe (Windows)
+//   runtime/node            (macOS universal, Linux x64)  | node.exe (Windows x64)
 //   runtime/server.mjs, lib/, scripts/, bin/, app/dist/, data/{plans,media,captions}/, ...
 //
 // CLI:
 //   node packaging/desktop/build-bundle.mjs --platform mac  --out build/desktop-mac
 //   node packaging/desktop/build-bundle.mjs --platform win  --out build/desktop-win
+//   node packaging/desktop/build-bundle.mjs --platform linux --out build/desktop-linux
 //   node packaging/desktop/build-bundle.mjs --platform mac  --out X --skip-node   (offline stage only)
 //
 // Cert-free: this script needs NO signing material. Signing/notarization happen in
@@ -43,6 +44,7 @@ export const NODE_VERSION = '22.23.4';
 const NODE_ASSET = {
   'darwin-x64': { name: `node-v${NODE_VERSION}-darwin-x64.tar.gz`, bin: `node-v${NODE_VERSION}-darwin-x64/bin/node` },
   'darwin-arm64': { name: `node-v${NODE_VERSION}-darwin-arm64.tar.gz`, bin: `node-v${NODE_VERSION}-darwin-arm64/bin/node` },
+  'linux-x64': { name: `node-v${NODE_VERSION}-linux-x64.tar.gz`, bin: `node-v${NODE_VERSION}-linux-x64/bin/node` },
   'win-x64': { name: `node-v${NODE_VERSION}-win-x64.zip`, bin: `node-v${NODE_VERSION}-win-x64/node.exe` },
 };
 
@@ -207,7 +209,14 @@ export async function downloadNode({ platform, destDir }) {
       fs.copyFileSync(bin, out);
       return out;
     }
-    throw new Error(`unsupported platform: ${platform} (expected mac | win)`);
+    if (platform === 'linux') {
+      const bin = extractNodeBinary('linux-x64', await fetchVerifiedArchive('linux-x64', work, shasums), work);
+      const out = path.join(destDir, 'node');
+      fs.copyFileSync(bin, out);
+      fs.chmodSync(out, 0o755);
+      return out;
+    }
+    throw new Error(`unsupported platform: ${platform} (expected mac | win | linux)`);
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
@@ -266,8 +275,8 @@ function parseArgs(argv) {
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
-  if (!opts.platform || !['mac', 'win'].includes(opts.platform)) {
-    throw new Error('usage: build-bundle.mjs --platform <mac|win> --out <dir> [--skip-node] [--skip-build]');
+  if (!opts.platform || !['mac', 'win', 'linux'].includes(opts.platform)) {
+    throw new Error('usage: build-bundle.mjs --platform <mac|win|linux> --out <dir> [--skip-node] [--skip-build]');
   }
   if (!opts.out) opts.out = path.join(REPO_ROOT, 'build', `desktop-${opts.platform}`);
   await buildBundle(opts);

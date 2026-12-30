@@ -54,12 +54,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveMode, isMockableCommand } from '../lib/mode.mjs';
-import { recordAttempt, INVALID_CONTENT } from '../lib/publish-hold.mjs';
+import { holdStops, recordAttempt, INVALID_CONTENT } from '../lib/publish-hold.mjs';
+import { sendBlind, refused, radarAnswer } from '../lib/lost-answer.mjs';
 import { runMockCommand } from '../lib/drivers/mock-driver.mjs';
 import { isPollPost, pollOptions, pollDurationMinutes, pollBlocker, pollBlockRow, POLL_LANE_LIMITS } from '../lib/poll.mjs';
 import { isCarouselPost, carouselItems, carouselBlocker, carouselBlockRow, carouselUnsupported } from '../lib/carousel.mjs';
 import { avSyncBlocker, avSyncBlockRow } from '../lib/assets.mjs';
 import { envPath, describeFetchFailure } from '../lib/util.mjs';
+import { effectiveLaneText } from '../lib/capabilities.mjs';
 import { enforceCeremonyClient } from '../lib/cli-client.mjs';
 import { laneReadiness } from '../lib/lane-readiness.mjs';
 import { classifySubRules } from '../lib/reddit-norms.mjs';
@@ -240,7 +242,7 @@ function resolveMediaPath(plan, post) {
 }
 
 const isReddit = (post) => (post.platforms || []).includes('reddit');
-const bodyText = (post) => (post.redditText || post.caption || '').trim();
+const bodyText = (post) => effectiveLaneText(post, 'reddit');
 
 // Title: explicit per-platform/post title, else the first non-empty caption line.
 function titleFor(post) {
@@ -391,6 +393,11 @@ function mimeForRender(absPath, kind) {
 // this, the engine would throw "submit returned no id" for an album that is ALREADY
 // LIVE, record a failure, and re-lease, re-upload and re-submit the whole gallery every
 // sweep: duplicate live posts, the exact ban pattern this file's header warns about.
+function submittedId(data) {
+  const d = data?.json?.data?.post || data?.json?.data || {};
+  return d.name || (d.id ? `t3_${bareId(d.id)}` : null);
+}
+
 function isMediaSubmitAck(data) {
   const d = data?.json?.data?.post || data?.json?.data || {};
   return Boolean(d.websocket_url || d.user_submitted_page) && !d.name && !d.id;
@@ -399,6 +406,8 @@ function isMediaSubmitAck(data) {
 // The submit kinds whose success can arrive WITHOUT an id, and which therefore must ride
 // resolveMediaPostId + the sentinel rather than throwing.
 const ID_LESS_ACK_KINDS = new Set(['image', 'video', 'gallery']);
+
+const replyIdOf = (r, target) => String(r?.json?.json?.data?.things?.[0]?.data?.name || `reply_${target}`);
 
 // The anti-duplicate sentinel: a media submit that SUCCEEDED but whose id we could not
 // resolve still stamps a non-null redditPostId so lanesOwed / eligibility / deriveState
@@ -728,10 +737,11 @@ export async function cmdPublishDue(args) {
     if (!isReddit(post)) continue;
     if (post.executionMode !== 'fully-scheduled') continue;
     if (post.status !== 'planned') continue;
+    if (post.redditPostId) continue; // out already; the post is still open for another network
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI runs; the scheduler's lanesOwed already drops a
     // held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'reddit')) {
       console.log(`[skip] ${post.id}: publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry.`);
       continue;
     }
@@ -762,11 +772,27 @@ export async function cmdPublishDue(args) {
       // never a broken target.
       const target = String(rr.parentExternalId || rr.externalId);
       const form = new URLSearchParams({ api_type: 'json', thing_id: target, text: body });
-      const { ok, status, json } = await radarHttp('https://oauth.reddit.com/api/comment', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'User-Agent': userAgent(), 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: form.toString(),
-      });
+      let answer;
+      try {
+        answer = await sendBlind({ abs, post, lane: 'reddit', idField: 'redditPostId', idOf: (r) => replyIdOf(r, target), call: async () => {
+          const r = await radarHttp('https://oauth.reddit.com/api/comment', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}`, 'User-Agent': userAgent(), 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: form.toString(),
+          });
+          return radarAnswer(r, { refusal: Boolean(r.json?.json?.errors?.length) });
+        } });
+      } catch (err) {
+        if (!err.publishCode && !err.answer) throw err;
+        if (err.publishCode) {
+          appendAttempt(post, { ts: new Date().toISOString(), platform: 'reddit', action: 'publish', ok: false, errorCode: err.publishCode, errorMessage: err.message.slice(0, 300), actor: ACTOR });
+          await savePlan(abs, plan, [post.id]);
+          RUN.results.push({ postId: post.id, platform: 'reddit', action: 'publish', ok: false, errorCode: err.publishCode, errorMessage: err.message.slice(0, 300) });
+          continue;
+        }
+        answer = err.answer;
+      }
+      const { ok, status, json } = answer;
       const apiErrors = json?.json?.errors;
       if (!ok || (Array.isArray(apiErrors) && apiErrors.length)) {
         const gone = status === 404 || (Array.isArray(apiErrors) && apiErrors.some((e) => /DELETED|NOT_FOUND|TOO_OLD|THREAD_LOCKED/i.test(String(e))));
@@ -777,7 +803,7 @@ export async function cmdPublishDue(args) {
         RUN.results.push({ postId: post.id, platform: 'reddit', action: 'publish', ok: false, errorCode: code, errorMessage: `reddit reply HTTP ${status}${apiErrors ? ` ${JSON.stringify(apiErrors).slice(0, 120)}` : ''}` });
         continue;
       }
-      post.redditPostId = String(json?.json?.data?.things?.[0]?.data?.name || `reply_${target}`);
+      post.redditPostId = replyIdOf(answer, target);
       post.status = 'posted';
       post.postedAt = new Date(now).toISOString();
       await savePlan(abs, plan, [post.id]);
@@ -911,10 +937,23 @@ export async function cmdPublishDue(args) {
     console.log(`[info] ${post.id}: submitting ${kind} post to r/${sr}...`);
     try {
       let data;
+      // The one call that puts it out. A refusal comes with a 200 and json.errors.
+      const submit = (pathname, init) => sendBlind({
+        abs, post, lane: 'reddit', idField: 'redditPostId',
+        idOf: (r) => submittedId(r) || (ID_LESS_ACK_KINDS.has(kind) && isMediaSubmitAck(r) ? REDDIT_SUBMITTED_SENTINEL : null),
+        call: async () => {
+          const r = await reddit(token, 'POST', pathname, init);
+          const errs = r?.json?.errors;
+          if (Array.isArray(errs) && errs.length) {
+            throw refused(new Error(`submit rejected: ${errs.map((e) => (Array.isArray(e) ? e.join(' ') : String(e))).join('; ').slice(0, 200)}`));
+          }
+          return r;
+        },
+      });
       if (pollPost) {
         // /api/submit_poll_post takes a JSON body: options 2-6, duration in DAYS 1-7.
         const durationDays = Math.max(1, Math.min(7, Math.round(pollDurationMinutes(post) / 1440) || 1));
-        data = await reddit(token, 'POST', '/api/submit_poll_post', { body: { sr, title, text, options: pollOptions(post), duration: durationDays } });
+        data = await submit('/api/submit_poll_post', { body: { sr, title, text, options: pollOptions(post), duration: durationDays } });
       } else if (kind === 'gallery') {
         // E1: POST /api/submit_gallery_post.json with a JSON body (the submit_poll_post
         // precedent), NOT /api/submit with kind=gallery. items[].media_id is the LEASE's
@@ -932,7 +971,7 @@ export async function cmdPublishDue(args) {
           if (!up.assetId) throw new Error(`gallery slide ${path.basename(abs)} returned no asset_id - refusing to submit a partial album`);
           items.push({ media_id: up.assetId, caption: '' });
         }
-        data = await reddit(token, 'POST', '/api/submit_gallery_post.json', {
+        data = await submit('/api/submit_gallery_post.json', {
           body: { sr, title, items, api_type: 'json', ...flairFields(post) },
         });
       } else if (kind === 'image' || kind === 'video') {
@@ -941,21 +980,17 @@ export async function cmdPublishDue(args) {
         const upload = await leaseAndUpload(token, mediaPath, mimetype);
         const form = { api_type: 'json', sr, title, kind, url: upload.url, ...flairFields(post) };
         if (kind === 'video') form.video_poster_url = posterUrl;
-        data = await reddit(token, 'POST', '/api/submit', { form });
+        data = await submit('/api/submit', { form });
       } else {
         const form = ext
           ? { api_type: 'json', sr, title, kind: 'link', url: ext, ...flairFields(post) }
           : { api_type: 'json', sr, title, kind: 'self', text, ...flairFields(post) };
-        data = await reddit(token, 'POST', '/api/submit', { form });
-      }
-      const errs = data?.json?.errors;
-      if (Array.isArray(errs) && errs.length) {
-        throw new Error(`submit rejected: ${errs.map((e) => (Array.isArray(e) ? e.join(' ') : String(e))).join('; ').slice(0, 200)}`);
+        data = await submit('/api/submit', { form });
       }
       // submit_poll_post nests the created post under json.data.post; /api/submit
       // returns it directly under json.data. Fall back across both shapes.
       const d = data?.json?.data?.post || data?.json?.data || {};
-      let name = d.name || (d.id ? `t3_${bareId(d.id)}` : null);
+      let name = submittedId(data);
       let permalinkPath = typeof d.url === 'string' ? d.url.replace(/^https?:\/\/(www\.)?reddit\.com/i, '') : null;
       let idNote = null;
 
@@ -992,9 +1027,9 @@ export async function cmdPublishDue(args) {
       console.log(`[ok] ${post.id}: submitted to r/${sr} (${name}).`);
       published += 1;
     } catch (err) {
-      appendAttempt(post, { ts: new Date().toISOString(), platform: 'reddit', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
+      appendAttempt(post, { ts: new Date().toISOString(), platform: 'reddit', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
-      RUN.results.push({ postId: post.id, platform: 'reddit', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300) });
+      RUN.results.push({ postId: post.id, platform: 'reddit', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300) });
       console.error(`[err] ${post.id}: Reddit submit failed - ${err.message}`);
       continue;
     }
@@ -1052,17 +1087,24 @@ async function cmdVerify(args) {
 async function cmdInsights(args) {
   const { plan } = loadPlan(args.plan);
   let token = null;
-  try { token = await mintToken(); } catch { console.log('[info] Reddit insights: could not authenticate - skipping.'); return; }
   const eligible = (plan.posts || []).filter((p) => isReddit(p) && p.redditPostId && !isSentinelReddit(p.redditPostId));
   const targets = args.only
     ? eligible.filter((p) => p.id === args.only)
     : measurableInsightsPosts(eligible);
+  if (!targets.length) return;
+  try { token = await mintToken(); } catch (err) {
+    // No login, no numbers for any post: one row for the lane, so the sweep does not count it as
+    // read. mintToken never puts the password or the secret into its message.
+    RUN.results.push({ postId: null, platform: 'reddit', action: 'insights', ok: false, errorCode: 'engine_failure', errorMessage: describeFetchFailure(err).slice(0, 300) });
+    console.log('[warn] Reddit insights: could not authenticate.');
+    return;
+  }
   for (const post of targets) {
     try {
       const data = await reddit(token, 'GET', `/api/info?id=${encodeURIComponent(post.redditPostId)}`);
       const child = data?.data?.children?.[0]?.data;
       if (!child) { RUN.results.push({ postId: post.id, platform: 'reddit', action: 'insights', ok: true, metrics: {} }); continue; }
-      RUN.results.push({ postId: post.id, platform: 'reddit', action: 'insights', ok: true, metrics: { score: child.score ?? 0, num_comments: child.num_comments ?? 0, upvote_ratio: child.upvote_ratio ?? null } });
+      RUN.results.push({ postId: post.id, platform: 'reddit', action: 'insights', ok: true, metrics: { score: child.score ?? null, num_comments: child.num_comments ?? null, upvote_ratio: child.upvote_ratio ?? null } });
     } catch (err) {
       RUN.results.push({ postId: post.id, platform: 'reddit', action: 'insights', ok: false, errorCode: 'engine_failure', errorMessage: describeFetchFailure(err).slice(0, 200) });
     }

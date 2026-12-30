@@ -12,7 +12,7 @@ const memo = new Map();
 // The fields that decide whether an approve can pass: what is published and where.
 const CONTENT_FIELDS = [
   'type', 'platforms', 'caption', 'title', 'description', 'body', 'link', 'image', 'imageUrl', 'altText',
-  'xCaption', 'mastodonCaption', 'nostrCaption', 'tgCaption', 'dcCaption', 'ttCaption', 'redditText',
+  'xCaption', 'mastodonCaption', 'nostrCaption', 'tgCaption', 'dcCaption', 'ttCaption', 'igCaption', 'fbCaption', 'liCaption', 'bskyCaption', 'bskyCard', 'igPeople', 'redditText',
   'pinTitle', 'pinDescription', 'liDescription', 'spoilerText', 'mediaItems',
 ];
 

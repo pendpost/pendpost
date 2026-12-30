@@ -30,12 +30,12 @@ vi.mock('../../lib/api.js', () => ({
 import { updatePost } from '../../lib/api.js';
 
 const LABEL = {
-  tgCaption: 'Message text (Telegram)',
-  dcCaption: 'Message text (Discord)',
-  ttCaption: 'Caption (TikTok)',
+  tgCaption: 'Post text (Telegram)',
+  dcCaption: 'Post text (Discord)',
+  ttCaption: 'Post text (TikTok)',
   redditText: 'Post text (Reddit)',
   pinTitle: 'Pin title (Pinterest)',
-  pinDescription: 'Pin description (Pinterest)',
+  pinDescription: 'Post text (Pinterest)',
 };
 
 function basePost(platforms, extra = {}) {
@@ -91,10 +91,11 @@ describe('Composer — B1 per-lane prose overrides', () => {
     expect(screen.queryByLabelText(LABEL.tgCaption)).not.toBeInTheDocument();
   });
 
-  it('a multi-lane telegram + discord post offers BOTH overrides even while empty', () => {
+  it('several platforms: one box, and a row above it with every one of them', () => {
     renderEditComposer(basePost(['telegram', 'discord']));
-    expect(screen.getByLabelText(LABEL.tgCaption)).toBeInTheDocument();
-    expect(screen.getByLabelText(LABEL.dcCaption)).toBeInTheDocument();
+    expect(screen.getByLabelText('Post text')).toHaveValue('a caption');
+    expect(screen.getByRole('button', { name: 'Text for Telegram' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Text for Discord' })).toBeInTheDocument();
   });
 
   it('pinterest: pinTitle always shows (it shadows the title), pinDescription collapses while empty', () => {
@@ -119,6 +120,7 @@ describe('Composer — B1 per-lane prose overrides', () => {
   it('save round-trips an edited tgCaption through updatePost', async () => {
     const user = userEvent.setup();
     renderEditComposer(basePost(['telegram', 'discord'], { tgCaption: 'old' }));
+    await user.click(screen.getByRole('button', { name: 'Text for Telegram, own text' }));
     const field = screen.getByLabelText(LABEL.tgCaption);
     await user.clear(field);
     await user.type(field, 'new telegram text');

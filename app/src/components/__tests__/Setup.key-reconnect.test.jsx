@@ -118,6 +118,29 @@ describe('Setup: key-based lanes reconnect in place (D5)', () => {
     expect(region.textContent).toContain(raw);
   });
 
+  // Someone new to Nostr has no key and no way to make one without a terminal: the first connect
+  // offers it. A stored key is an identity, so a reconnect never does.
+  it('the first Nostr connect can create the key; the reconnect of a stored key never offers it', async () => {
+    const lane = connectedLane('nostr', 'Nostr', 'NOSTR_PRIVATE_KEY must be nsec1... (bech32) or 64-char hex');
+    lanes = [lane];
+    focusLane = 'nostr';
+    const user = userEvent.setup();
+    const { unmount } = renderSetup();
+    await user.click(within(screen.getByRole('region', { name: 'Nostr' })).getByRole('button', { name: 'Reconnect' }));
+    expect(screen.queryByRole('button', { name: /no key yet/ })).toBeNull();
+    unmount();
+
+    lanes = [{ ...lane, status: 'incomplete', connected: false, validation: null, playbook: null, missing: [{ kind: 'secret', label: 'key', how: 'cli', action: 'node scripts/nostr-social.mjs auth' }] }];
+    renderSetup();
+    const card = within(screen.getByRole('region', { name: 'Nostr' }));
+    await user.click(card.getByRole('button', { name: 'I have no key yet, create one' }));
+    expect(card.queryByLabelText('Private key')).toBeNull();
+    expect(card.getByText(/whoever has it can post as you.*not in pendpost's backup/)).toBeInTheDocument();
+    expect(card.getByLabelText('Relays')).toHaveValue('wss://relay.damus.io, wss://nos.lol');
+    await user.click(card.getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(connectPlatform).toHaveBeenCalledWith('nostr', { createKey: true, relays: 'wss://relay.damus.io, wss://nos.lol', nwcUri: '' }));
+  });
+
   it('a 400 "nostr needs privateKey" names the missing field in the owner\'s words', async () => {
     lanes = [connectedLane('nostr', 'Nostr', 'no relay reachable (0/3)')];
     focusLane = 'nostr';

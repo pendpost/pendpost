@@ -34,7 +34,7 @@ export default function AtRiskMark({ post, size = 13, inButton = false }) {
   }
   return (
     <Tip label={text}>
-      <span role="img" aria-label={text} data-at-risk="" tabIndex={0} className="inline-flex shrink-0 items-center rounded-full p-0.5 text-amber-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-amber-300">
+      <span role="img" aria-label={text} data-at-risk="" tabIndex={0} className="inline-flex shrink-0 items-center rounded-full p-0.5 text-amber-700 dark:text-amber-300">
         <ShieldAlert size={size} aria-hidden="true" />
       </span>
     </Tip>
@@ -62,7 +62,7 @@ export function AtRiskLine({ post, posts = [], onOpenPost }) {
               <button
                 type="button"
                 onClick={() => onOpenPost(failed)}
-                className={`font-semibold underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand rounded ${TAP_TARGET}`}
+                className={`font-semibold underline-offset-2 hover:underline rounded ${TAP_TARGET}`}
               >
                 {t('atRisk.openFailed')}
               </button>

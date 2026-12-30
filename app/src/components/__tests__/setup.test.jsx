@@ -404,15 +404,15 @@ describe('Setup page - guided cards', () => {
     // NEW: the GUI Connect panel - a secret token input + a Connect button.
     expect(within(meta).getByLabelText('System User token')).toBeInTheDocument();
     expect(within(meta).getByRole('button', { name: 'Connect' })).toBeInTheDocument();
-    // The CLI command is demoted behind the collapsed "prefer your terminal?" disclosure.
+    // The CLI command is demoted behind the collapsed "For developers" disclosure.
     expect(within(meta).queryByText(META_SECRET_CMD)).not.toBeInTheDocument();
   });
 
-  it('reveals the CLI command when the "prefer your terminal?" disclosure is opened (terminal path kept)', async () => {
+  it('reveals the CLI command when "For developers" is opened (terminal path kept)', async () => {
     const user = userEvent.setup();
     renderSetup();
     const meta = await expandManual(user, 'Meta (Instagram)');
-    await user.click(within(meta).getByRole('button', { name: /prefer your terminal/i }));
+    await user.click(within(meta).getByRole('button', { name: 'For developers' }));
     expect(within(meta).getByText(META_SECRET_CMD)).toBeInTheDocument();
   });
 
@@ -420,7 +420,7 @@ describe('Setup page - guided cards', () => {
     const user = userEvent.setup();
     renderSetup();
     const meta = await expandManual(user, 'Meta (Instagram)');
-    await user.click(within(meta).getByRole('button', { name: /prefer your terminal/i }));
+    await user.click(within(meta).getByRole('button', { name: 'For developers' }));
     // lib/setup.mjs keeps its English `missing[].label` for the MCP face; the Studio names
     // the values in the form right above instead of echoing it.
     expect(within(meta).queryByText(/a Page token or System User token/)).not.toBeInTheDocument();
@@ -471,7 +471,7 @@ describe('Setup page - guided cards', () => {
     // the failed ceremony surfaces a plain sentence (role=alert) + a Retry out, never a stuck
     // spinner; the engine's own line is one "?" away, never inline
     const alert = await within(youtube).findByRole('alert');
-    expect(alert).toHaveTextContent('Connection failed. Try again, or connect from your terminal below.');
+    expect(alert).toHaveTextContent('Connection failed. Check what you entered and try again.');
     expect(alert.textContent).not.toMatch(/EADDRINUSE/);
     expect(youtube.textContent).toContain('listen EADDRINUSE :::8088');
     expect(within(youtube).getByRole('button', { name: 'Retry' })).toBeInTheDocument();

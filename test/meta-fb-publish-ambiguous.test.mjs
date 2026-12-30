@@ -112,6 +112,28 @@ try {
     ok(fbRow() && fbRow().errorCode === 'publish_pending_check', `C1 ${kind}: an unknown outcome is publish_pending_check`);
   }
 
+  // ---- net-fb: a text post keeps the same contract ----
+  const text = (id, extra = {}) => base({ id, type: 'text', platforms: ['facebook'], ...extra });
+  reset();
+  writePlan([text('t1')]);
+  let textMarker = null;
+  script = (c) => {
+    if (c.path === '/v24.0/111/feed' && c.method === 'POST') { textMarker = readPost('t1').fbPublishPending; return err5(); }
+    return undefined;
+  };
+  await meta.cmdPublishDue({ plan: planPath });
+  ok(textMarker?.kind === 'text' && textMarker.photoCount === 0 && feedPosts().length === 1 && readPost('t1').fbPublishPending, 'text: marker first, one call, an unknown answer is not repeated');
+  reset();
+  writePlan([text('t2', { link: 'https://a.example/x', fbPublishPending: { ...marker('text'), photoCount: 0 } })]);
+  script = pageAnswers([own('111_600', 'photo'), own('111_601', 'share', { attachments: { data: [{ type: 'share' }] } })]);
+  await meta.cmdPublishDue({ plan: planPath });
+  ok(readPost('t2').fbPostId === '111_601' && publishCalls().length === 0, 'text: the post with the link card is found on the Page, a photo with the same words is not it');
+  reset();
+  writePlan([text('t3', { fbPublishPending: { ...marker('text'), photoCount: 0 } })]);
+  script = pageAnswers([own('111_602', 'photo')]);
+  await meta.cmdPublishDue({ plan: planPath });
+  ok(feedPosts().length === 1 && readPost('t3').fbPostId === '111_777', 'text: nothing found on the Page, so it goes out once');
+
   // ---- C2: a 5xx never re-publishes in the same run ----
   reset();
   writePlan([album('a1')]);

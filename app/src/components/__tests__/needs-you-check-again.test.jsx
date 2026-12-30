@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import NeedsYou from '../radar/NeedsYou.jsx';
 import { I18nProvider, useT } from '../../lib/i18n.js';
 import { TooltipProvider } from '../ui/Tooltip.jsx';
+import { ConfirmProvider } from '../ui/confirm.jsx';
 import { recheckTiming, MIN_BUSY_MS } from '../../lib/useRecheck.js';
 
 // The login ask's "Check again": while it checks it says "Checking" (not "Sending"), the
@@ -67,7 +68,9 @@ function renderStrip() {
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en">
         <TooltipProvider>
-          <Harness />
+          <ConfirmProvider>
+            <Harness />
+          </ConfirmProvider>
         </TooltipProvider>
       </I18nProvider>
     </QueryClientProvider>,

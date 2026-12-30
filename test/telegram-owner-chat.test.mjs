@@ -61,14 +61,14 @@ function botApi({ updates = [], sendResult = { ok: true, result: { message_id: 5
 }
 
 try {
-  const { getConfig, setConfig } = await import('../lib/config.mjs');
+  const { getConfig, getPosting, setConfig, CONFIG_OWNER_ACTION } = await import('../lib/config.mjs');
   const { withClient } = await import('../lib/context.mjs');
   const { clientRoot, activeClientId } = await import('../lib/multi-client.mjs');
   const { runOwnerChat } = await import('../scripts/telegram-social.mjs');
 
   const asClient = (fn) => withClient(clientRoot(activeClientId()), fn);
-  const chatIdNow = () => asClient(() => ((getConfig().posting || {}).notify || {}).telegramChatId || '');
-  const clearChatId = () => asClient(() => setConfig({ ifRev: getConfig().rev, actor: 'owner', set: { posting: { notify: { telegramChatId: '' } } } }));
+  const chatIdNow = () => asClient(() => (getPosting().notify || {}).telegramChatId || '');
+  const clearChatId = () => asClient(() => setConfig({ ifRev: getConfig().rev, actor: 'owner', [CONFIG_OWNER_ACTION]: true, set: { posting: { notify: { telegramChatId: '' } } } }));
 
   const noSleep = async () => {};
 

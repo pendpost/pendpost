@@ -6,8 +6,15 @@ import { studioFetch } from './studioToken.js';
 // their one reader, lib/setupByClient.js, so a post is judged by its own project's setup.
 import { pendpostHealthQuery } from './setupByClient.js';
 
-async function getJson(path) {
+export async function getJson(path) {
   const res = await fetch(path);
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+  return res.json();
+}
+
+// A read only the owner may do (messages, backup, download): it carries the Studio token.
+export async function getOwnerJson(path) {
+  const res = await studioFetch(path, { owner: true });
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return res.json();
 }
@@ -70,25 +77,6 @@ export function useActivityAll(clients, enabled) {
       queryFn: () => getJson(`/api/activity?clientId=${encodeURIComponent(c.id)}&limit=500`),
       enabled,
       refetchInterval: 15_000,
-    })),
-  });
-}
-
-// The all-projects twin of useInsights (Insights page, "all projects" mode). One
-// ['insights', clientId] query per client - a sibling namespace to the single-client
-// ['insights'] key, so a client switch never mixes metrics feeds. `enabled` gates the
-// whole fan-out at once; a per-client fetch failure fails only ITS OWN query and the
-// caller renders the rest, exactly like usePlansAll/useActivityAll. Only the per-post
-// `items` merge across projects; the server-computed summary/account/metricLabels stay
-// single-client (the caller drops them in the overview). GET /api/insights is scoped by
-// ?clientId= server-side (resolveClientId), so no backend change is needed.
-export function useInsightsAll(clients, enabled) {
-  return useQueries({
-    queries: (clients || []).map((c) => ({
-      queryKey: ['insights', c.id],
-      queryFn: () => getJson(`/api/insights?clientId=${encodeURIComponent(c.id)}`),
-      enabled,
-      refetchInterval: 60_000,
     })),
   });
 }
@@ -156,6 +144,30 @@ export function useInsights(enabled) {
   });
 }
 
+// How a period went (lib/numbers.mjs), for the project in view or for all of them. `ask` is
+// { period } or { from, to }. What was on show stays until the next answer is there, except when the
+// project changes: the numbers of one project never stand under the name of another.
+export function useNumbers(ask, { all = false, narrow = false, enabled = true } = {}) {
+  const { activeClientId } = useActiveClient();
+  const scope = all ? '*' : activeClientId || '';
+  const query = new URLSearchParams({ ...ask, ...(all ? { all: '1' } : {}), ...(narrow ? { narrow: '1' } : {}) }).toString();
+  return useQuery({
+    queryKey: ['insights', 'numbers', scope, query],
+    queryFn: () => getJson(`/api/insights?${query}`),
+    enabled,
+    staleTime: 60_000,
+    refetchInterval: 300_000,
+    retry: 1,
+    placeholderData: (before, q) => (q?.queryKey?.[2] === scope ? before : undefined),
+  });
+}
+
+// How one post grew: every reading that is still there.
+export function useCourse(key, clientId = null) {
+  const query = new URLSearchParams({ course: key, ...(clientId ? { clientId } : {}) }).toString();
+  return useQuery({ queryKey: ['insights', 'course', query], queryFn: () => getJson(`/api/insights?${query}`), staleTime: 60_000, retry: 1 });
+}
+
 export function useDigest(enabled) {
   return useQuery({
     queryKey: ['digest'],
@@ -165,6 +177,42 @@ export function useDigest(enabled) {
   });
 }
 
+// How many follow each account, in the same periods (beta, posting.beta.followers).
+export function useFollowers(ask, enabled = true) {
+  const { activeClientId } = useActiveClient();
+  const query = new URLSearchParams(ask).toString();
+  return useQuery({
+    queryKey: ['insights', 'followers', activeClientId || '', query],
+    queryFn: () => getJson(`/api/followers?${query}`),
+    enabled,
+    staleTime: 60_000,
+    refetchInterval: 300_000,
+    retry: 1,
+    placeholderData: (before, q) => (q?.queryKey?.[2] === (activeClientId || '') ? before : undefined),
+  });
+}
+
+// What the report for the client says about a period, from the same numbers (beta).
+export function useReport(ask, enabled = true) {
+  const { activeClientId } = useActiveClient();
+  const query = new URLSearchParams(ask).toString();
+  return useQuery({
+    queryKey: ['insights', 'report', activeClientId || '', query],
+    queryFn: () => getJson(`/api/report?${query}`),
+    enabled,
+    staleTime: 60_000,
+    refetchInterval: 300_000,
+    retry: 1,
+    placeholderData: (before, q) => (q?.queryKey?.[2] === (activeClientId || '') ? before : undefined),
+  });
+}
+export const reportPageUrl = (query) => `/api/report/page?${new URLSearchParams(query)}`;
+
+// The settings of several projects at once, to know in which a beta is on.
+export function useProjectConfigs(ids, enabled = true) {
+  return useQueries({ queries: ids.map((id) => ({ queryKey: ['config', id], queryFn: () => fetchConfig(id), enabled, staleTime: 30_000 })) });
+}
+
 export function useConfig(enabled) {
   return useQuery({
     queryKey: ['config'],
@@ -172,6 +220,18 @@ export function useConfig(enabled) {
     enabled,
     staleTime: 30_000,
   });
+}
+
+// One project's settings, for a page that shows several projects side by side. The key starts with
+// 'config', so every save of settings reads them again.
+export function useProjectConfig(clientId, enabled = true) {
+  return useQuery({ queryKey: ['config', clientId], queryFn: () => fetchConfig(clientId), enabled: enabled && Boolean(clientId), staleTime: 30_000 });
+}
+
+// `clientId`: another project's texts, for an answer written in the all-projects view.
+export function useSavedTexts(enabled, clientId = null) {
+  const { activeClientId } = useActiveClient();
+  return useQuery({ queryKey: ['saved-texts', clientId || activeClientId], queryFn: () => getJson(`/api/saved-texts${clientId && clientId !== activeClientId ? `?clientId=${encodeURIComponent(clientId)}` : ''}`), enabled, retry: 1 });
 }
 
 // The opt-in anonymous weekly install ping (lib/install-ping.mjs): { enabled, lastPingAt }
@@ -581,10 +641,11 @@ export function useClients() {
 // iterates the registry and scopes each row internally, so this is NOT
 // client-scoped: it is a registry-wide read that does not refetch on a client
 // switch. Booleans + counts only - never a 368's blockedUntil/reason/secret.
-export function useClientsOverview() {
+export function useClientsOverview(enabled = true) {
   return useQuery({
     queryKey: ['clients-overview'],
     queryFn: () => getJson('/api/clients/overview'),
+    enabled,
     staleTime: 30_000,
   });
 }
@@ -620,6 +681,8 @@ export function useSetActiveClient() {
   const queryClient = useQueryClient();
   return async (id) => {
     const data = await setActiveClient(id);
+    // At once: a form opened before the list is back must not belong to the project he left.
+    queryClient.setQueryData(['clients'], (old) => (old ? { ...old, activeClientId: id } : old));
     queryClient.invalidateQueries({ queryKey: ['clients'] });
     for (const key of CLIENT_SCOPED_KEYS) {
       // Most entries are a single-segment prefix (e.g. 'plans' -> ['plans']), matching
@@ -641,7 +704,7 @@ export function useSetActiveClient() {
 // whole namespace - is correct (spec 23: the inbound-events feed is client-scoped, but
 // its cloud.js siblings ['cloud'], ['cloud','clients'], ['cloud','capabilities'],
 // ['cloud','subscription'] are workspace-wide and must NOT refetch on a client switch).
-const CLIENT_SCOPED_KEYS = ['plans', 'accounts', 'activity', 'insights', 'assets', 'config', 'digest', 'pendpost-health', 'platform-validate', 'validate-media', 'comments', 'commentInbox', 'reviews', 'discover', 'presubmit-check', 'youtube-playlists', 'reddit-flairs', 'pinterest-board-sections', 'pinterest-boards', 'gbp-media', 'gbp-attributes', 'ghost-members', 'ghost-newsletters', 'radar', 'engage', 'engage-asks', 'engager', ['cloud', 'events']];
+const CLIENT_SCOPED_KEYS = ['plans', 'saved-texts', 'slots', 'calendar', 'accounts', 'activity', 'insights', 'assets', 'config', 'digest', 'pendpost-health', 'platform-validate', 'validate-media', 'comments', 'commentInbox', 'reviews', 'discover', 'presubmit-check', 'youtube-playlists', 'reddit-flairs', 'pinterest-board-sections', 'pinterest-boards', 'gbp-media', 'gbp-attributes', 'ghost-members', 'ghost-newsletters', 'radar', 'engage', 'engage-asks', 'engager', ['cloud', 'events']];
 
 // Every write is bounded by an AbortController timeout so a single stalled request
 // can never wedge a button's loading state forever - the bulk-approve "infinite
@@ -660,7 +723,7 @@ const LONG_OP_PREFIXES = [
   '/api/run/', '/api/insights/', '/api/radar/', '/api/comments/', '/api/reviews/',
   '/api/inbound/', '/api/engage/', '/api/agent/', '/api/accounts/', '/api/connect', '/api/disconnect',
   '/api/health/recheck', '/api/gbp/', '/api/ghost/', '/api/youtube/', '/api/pinterest/',
-  '/api/mastodon/',
+  '/api/mastodon/', '/api/messages/', '/api/backup',
 ];
 // Post-level platform actions that ride under /api/plans/... but do hit a network.
 const LONG_OP_SUFFIXES = ['/verify', '/edit-published', '/zap', '/discord-event'];
@@ -671,7 +734,7 @@ export function writeTimeoutFor(path) {
   return long ? LONG_OP_TIMEOUT_MS : DEFAULT_WRITE_TIMEOUT_MS;
 }
 
-async function sendJson(method, path, body, { timeoutMs } = {}) {
+async function sendJson(method, path, body, { timeoutMs, keepalive } = {}) {
   const ctrl = new AbortController();
   const budget = timeoutMs ?? writeTimeoutFor(path);
   const timer = setTimeout(() => ctrl.abort(), budget);
@@ -681,11 +744,15 @@ async function sendJson(method, path, body, { timeoutMs } = {}) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body || {}),
       signal: ctrl.signal,
+      // A write that leaves while the window closes (lib/pendingActs.js) still has to arrive.
+      ...(keepalive ? { keepalive: true } : {}),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const err = new Error(data.message || `${path}: HTTP ${res.status}`);
       err.code = data.code;
+      // The whole answer, for a write whose refusal brings the fresh state along (posts from a table).
+      err.data = data;
       // The finer discriminator some writes carry alongside a stable code (e.g. spec 06
       // moderate returns code:'invalid_input' with error:'unsupported_action').
       if (data.error) err.error = data.error;
@@ -699,16 +766,26 @@ async function sendJson(method, path, body, { timeoutMs } = {}) {
       // dead public image link. Both feed the plain sentence (failureCopy approveRefusal).
       if (Array.isArray(data.blocked)) err.blocked = data.blocked;
       if (typeof data.url === 'string') err.url = data.url;
+      // Why a sign-in window could not run here ('no_chrome', 'bad_code', ...).
+      if (typeof data.reason === 'string') err.reason = data.reason;
       // media_url_dead says which fix applies ('publish-media' | 'edit'); without it the
       // alert offered Edit for an image that only needs publishing to the site.
       if (typeof data.fix === 'string') err.fix = data.fix;
       // A4 archive safety: the archive refusal (needs_confirm) carries the client's
       // fresh in-flight counts so the UI can re-ask with the server's numbers.
       if (data.inFlight) err.inFlight = data.inFlight;
+      // Starting a restored project: the project it came from still publishes.
+      if (typeof data.original === 'string') err.original = data.original;
       // P1 late_choice: the slot that passed, how late, and the next free slot to offer.
       if (typeof data.nextSlot === 'string') err.nextSlot = data.nextSlot;
       if (Array.isArray(data.choices)) err.choices = data.choices;
       if (typeof data.scheduledAt === 'string') err.scheduledAt = data.scheduledAt;
+      // campaign_exists names the campaign that has this name: { id, active }.
+      if (data.campaign && typeof data.campaign === 'object') err.campaign = data.campaign;
+      // The platforms that alone hold a post an archive would have stopped.
+      if (Array.isArray(data.lanes)) err.lanes = data.lanes;
+      if (Array.isArray(data.off)) err.off = data.off; // archive: already off these platforms
+      if (typeof data.title === 'string') err.title = data.title;
       if (Number.isFinite(data.lateMinutes)) err.lateMinutes = data.lateMinutes;
       // in_flight (a publish run already under way) says when to come back, so the post detail
       // can count down instead of saying "try again" into the same busy run.
@@ -732,7 +809,7 @@ async function sendJson(method, path, body, { timeoutMs } = {}) {
   }
 }
 
-const postJson = (path, body, opts) => sendJson('POST', path, body, opts);
+export const postJson = (path, body, opts) => sendJson('POST', path, body, opts);
 
 // Humanize an action error BY CODE, never by raw prose (issue 7, raw-error sweep G1): the
 // one-job-per-client lock's 409 ('in_flight') and a browser network TypeError (Safari's own
@@ -802,7 +879,13 @@ export const revokeReviewer = (clientId, reviewerId) =>
 // --- Phase D write matrix ---
 // Create a campaign (US-ONB-04): the first-run empty-state's primary action.
 // body = { id, note?, timezone? }; maps to campaign_create / POST /api/campaigns.
+// Saved blocks and templates (lib/saved-texts.mjs), last used first.
+export const saveSavedText = (body) => postJson('/api/saved-texts', { ...body, actor: ACTOR });
+export const deleteSavedText = (id, clientId) => postJson('/api/saved-texts/delete', { id, actor: ACTOR, ...(clientId ? { clientId } : {}) });
 export const createCampaign = (body) => postJson('/api/campaigns', { ...body, actor: ACTOR });
+// Archive a campaign (active: false) or bring it back. opts.check only says what archiving would
+// do; opts.stopScheduled also takes its posts off the platforms that already hold them.
+export const setCampaignActive = (id, active, opts = {}) => postJson(`/api/campaigns/${id}/active`, { active, ...opts, actor: ACTOR });
 // Operator-only "hide from views" flag; maps to campaign_set_internal.
 export const setCampaignInternal = (id, internal) => postJson(`/api/campaigns/${id}/internal`, { internal, actor: ACTOR });
 export const createPost = (campaign, post) => postJson(`/api/plans/${campaign}/posts`, { post, actor: ACTOR });
@@ -834,7 +917,8 @@ export const setMediaAfterPost = ({ posts, mode, actor = ACTOR, clientId }) =>
 // The thrown error is stamped action:'approve', so the alert can say "the approval failed"
 // for the codes that only mean that (failureCopy approveRefusal).
 // `late` ('now' | 'next-slot') answers the late_choice refusal (P1, lib/late-approval.mjs).
-export const approvePost = (campaign, postId, note, clientId, late) => postJson(`/api/plans/${campaign}/posts/${postId}/approve`, { actor: ACTOR, note, clientId, ...(late ? { late } : {}) })
+// ifRev: the state that stood on the screen; a post that changed since is not approved (stale_write).
+export const approvePost = (campaign, postId, note, clientId, late, ifRev) => postJson(`/api/plans/${campaign}/posts/${postId}/approve`, { actor: ACTOR, note, clientId, ...(late ? { late } : {}), ...(ifRev ? { ifRev } : {}) })
   .catch((err) => { if (err && typeof err === 'object') err.action = 'approve'; throw err; });
 export const rejectPost = (campaign, postId, note, clientId) => postJson(`/api/plans/${campaign}/posts/${postId}/reject`, { actor: ACTOR, note, clientId });
 export const unschedulePost = (campaign, postId, confirm = false, clientId) => postJson(`/api/plans/${campaign}/posts/${postId}/unschedule`, { confirm, actor: ACTOR, clientId });
@@ -856,6 +940,8 @@ export const agentDiagnosePost = (campaign, postId, clientId) => postJson(`/api/
 // bulk "Fix with agent" polls it to start the next post only once this one's job has settled.
 export const getAgentFixes = (clientId) => getJson(clientId ? `/api/agent-fix?clientId=${encodeURIComponent(clientId)}` : '/api/agent-fix');
 export const markPosted = (campaign, postId, externalUrl, platform, clientId) => postJson(`/api/plans/${campaign}/posts/${postId}/mark-posted`, { externalUrl, platform, actor: ACTOR, clientId });
+// The card a link gets on Bluesky: { title, description, host, read }.
+export const fetchLinkCard = (url) => getJson(`/api/link-card?url=${encodeURIComponent(url)}`);
 // Read a handed-off post back from its platforms to confirm it is live (writes a
 // non-destructive verify block; never publishes). The caller invalidates ['plans'].
 export const verifyPost = (campaign, postId) => postJson(`/api/plans/${campaign}/posts/${postId}/verify`, { actor: ACTOR });
@@ -883,6 +969,14 @@ export const recheckAgent = () => postJson('/api/agent/recheck', {});
 export const connectAgent = (token, provider) => postJson('/api/agent/connect', provider ? { token, provider } : { token });
 // WP9: adopt the agent credential another client already holds. Server-side copy between
 // per-client .env files - the token never travels through the browser.
+// The same sign-in without a terminal (lib/agent-login.mjs): pendpost runs the agent's own
+// sign-in in the background. Every answer is { state, code, authUrl, at }, never the key.
+export const startAgentLogin = () => postJson('/api/agent/login', {});
+export const readAgentLogin = () => getJson('/api/agent/login');
+export const sendAgentLoginCode = (code) => postJson('/api/agent/login', { code });
+export const cancelAgentLogin = () => postJson('/api/agent/login', { cancel: true });
+// Opens a platform's sign-in page in pendpost's own Chrome window on this computer.
+export const engageLogin = (lane) => postJson('/api/engage/login', { lane });
 export const adoptAgent = (fromClient, provider) => postJson('/api/agent/adopt', { fromClient, provider });
 // A Meta-368 block has no machine-readable clear time, so it never auto-expires;
 // the owner confirms out of band (Meta Business Suite) that it lifted, then
@@ -978,7 +1072,7 @@ export const radarDraftComparison = (backlogKey) => postJson('/api/radar/compari
 // `feedback` (optional, 'less' | 'more') steers the scanning agent: 'less' dismisses AND keeps
 // the signal as a not-relevant example for its search; 'more' keeps it as a more-like-this
 // example without dismissing (pass action null). Resolves the same body plus { feedback, queryId }.
-export const radarTriage = (source, externalId, action, clientId, feedback) => postJson('/api/radar/triage', { source, externalId, ...(action ? { action } : {}), ...(feedback ? { feedback } : {}), actor: ACTOR, clientId });
+export const radarTriage = (source, externalId, action, clientId, feedback, hidePerson) => postJson('/api/radar/triage', { source, externalId, ...(action ? { action } : {}), ...(feedback ? { feedback } : {}), ...(hidePerson ? { hidePerson } : {}), actor: ACTOR, clientId });
 // Granular filters: BULK dismiss a LIST of cached signals in one call (POST
 // /api/radar/triage-bulk -> triageSignalsBulk). Backs "delete all displayed" and
 // "dismiss all from this query". `ids` = [{ source, externalId }]. A WATCHED signal is
@@ -1036,7 +1130,8 @@ export const radarQueueReply = ({ campaign, signalUrl, source, externalId, paren
 // `clientId` (optional trailing arg): the all-projects comment inbox threads it so a
 // reply to a foreign-project post lands in ITS workspace (resolveClientId reads it from
 // the POST body); single-client callers omit it and nothing changes.
-export const replyToComment = (campaign, postId, commentId, text, platform, author, clientId) => postJson('/api/comments/reply', { campaign, postId, commentId, text, platform, author, actor: ACTOR, clientId });
+// `again`: the owner looked and the unconfirmed answer is not there, so it may go out once more.
+export const replyToComment = (campaign, postId, commentId, text, platform, author, clientId, again) => postJson('/api/comments/reply', { campaign, postId, commentId, text, platform, author, actor: ACTOR, clientId, ...(again ? { again: true } : {}) });
 // The inbox seam WRITE (spec 06): moderate one comment (POST /api/comments/moderate ->
 // lib/writes.mjs moderateComment). action is one of the lane's supported moderate
 // actions (from the read's moderateActions). Operator-triggered; the UI supplies an
@@ -1049,7 +1144,7 @@ export const replyToComment = (campaign, postId, commentId, text, platform, auth
 // `clientId` (optional trailing arg): all-projects inbox scopes the moderation to the
 // comment's own project (resolveClientId reads it from the POST body); single-client
 // callers omit it and nothing changes.
-export const moderateComment = (campaign, postId, commentId, action, platform, confirm, clientId) => postJson('/api/comments/moderate', { campaign, postId, commentId, action, platform, actor: ACTOR, confirm: confirm === true, clientId });
+export const moderateComment = (campaign, postId, commentId, action, platform, confirm, clientId, opts) => postJson('/api/comments/moderate', { campaign, postId, commentId, action, platform, actor: ACTOR, confirm: confirm === true, clientId }, opts);
 // The inbox seam WRITE (spec 24): react to one comment/mention (POST /api/comments/react
 // -> lib/writes.mjs reactToPost). reaction is one of the lane's supported reactions (from
 // the read's reactActions). Operator-triggered; NOT destructive and NOT confirm-gated
@@ -1073,7 +1168,12 @@ export const refreshCommentInbox = () => postJson('/api/comments/inbox/refresh',
 // `clientId` (optional trailing arg): all-projects inbox scopes the resolve to the
 // comment's own project (resolveClientId reads it from the POST body); single-client
 // callers omit it and nothing changes.
-export const resolveInboxComment = (key, reason, clientId) => postJson('/api/comments/inbox/resolve', { key, reason, actor: ACTOR, clientId });
+export const resolveInboxComment = (key, reason, clientId, hidePerson) => postJson('/api/comments/inbox/resolve', { ...(Array.isArray(key) ? { keys: key } : { key }), reason, actor: ACTOR, clientId, ...(hidePerson === undefined ? {} : { hidePerson }) });
+// People he does not see, found by Radar or in the replies: show one of them again.
+export const showInboxPerson = (person, clientId) => postJson('/api/comments/inbox/reopen', { person, actor: ACTOR, clientId });
+export const showRadarPerson = (author, source, clientId) => postJson('/api/radar/restore', { author, source, actor: ACTOR, clientId });
+// The way back for 14 days: what was marked done waits for an answer again (one key or a list).
+export const reopenInboxComment = (key, clientId) => postJson('/api/comments/inbox/reopen', { ...(Array.isArray(key) ? { keys: key } : { key }), actor: ACTOR, clientId });
 // GBP reviews WRITE (spec 03): upsert/remove the owner reply on one review (POST
 // /api/reviews/reply -> lib/writes.mjs replyToReview). reviewId is the full resource
 // name (a review item's commentId in the Replies inbox); an empty text REMOVES the reply. Operator-
@@ -1082,7 +1182,7 @@ export const resolveInboxComment = (key, reason, clientId) => postJson('/api/com
 // e.g. not_configured when the Business Profile API is pending approval). The caller
 // resolves the inbox item on success. `clientId` (optional): the all-projects inbox scopes the
 // reply to the review's own project; single-client callers omit it and nothing changes.
-export const replyToReview = (reviewId, text, clientId) => postJson('/api/reviews/reply', { reviewId, text, actor: ACTOR, clientId });
+export const replyToReview = (reviewId, text, clientId, again) => postJson('/api/reviews/reply', { reviewId, text, actor: ACTOR, clientId, ...(again ? { again: true } : {}) });
 // Inbound-event reply WRITE (spec 23 close-the-loop): answer one normalized inbound
 // event - an X mention/reply or a DM - straight from Radar "Replies to you" (POST
 // /api/inbound/reply -> the engine posts a native reply on the source thread). eventId
@@ -1094,8 +1194,8 @@ export const replyToReview = (reviewId, text, clientId) => postJson('/api/review
 // inbound-events feed (['cloud','events']) + ['engager'] on success.
 // `clientId` (optional): the all-projects inbox threads it so a reply to a foreign-project
 // event lands in ITS workspace; single-client callers omit it and nothing changes.
-export const replyToInboundEvent = ({ actor = ACTOR, eventId, text, confirm, clientId } = {}) =>
-  postJson('/api/inbound/reply', { actor, eventId, text, confirm, clientId });
+export const replyToInboundEvent = ({ actor = ACTOR, eventId, text, confirm, clientId, again } = {}) =>
+  postJson('/api/inbound/reply', { actor, eventId, text, confirm, clientId, ...(again ? { again: true } : {}) });
 // GBP location media gallery WRITE (spec 19): add one photo/video (POST /api/gbp/media
 // -> lib/writes.mjs gbpMediaAdd). Pass EXACTLY ONE of sourceUrl (a public http(s) URL)
 // or filePath (a client-root-relative local path); category is required. Low-risk +
@@ -1276,8 +1376,8 @@ export const renameAsset = (file, toName, confirm = false) => postJson(`/api/ass
 
 // --- Assets ingestion (WP6): stream a new media file into data/media. The
 // filename + actor ride the query string (the CORS header allowlist is fixed).
-export async function uploadAssetFile(file) {
-  const res = await studioFetch(`/api/assets/upload?filename=${encodeURIComponent(file.name)}&actor=${ACTOR}`, {
+export async function uploadAssetFile(file, clientId = null) {
+  const res = await studioFetch(`/api/assets/upload?filename=${encodeURIComponent(file.name)}&actor=${ACTOR}${clientId ? `&clientId=${encodeURIComponent(clientId)}` : ''}`, {
     method: 'POST',
     headers: { 'Content-Type': file.type || 'application/octet-stream' },
     body: file,
@@ -1286,6 +1386,7 @@ export async function uploadAssetFile(file) {
   if (!res.ok) {
     const err = new Error(data.message || `asset upload: HTTP ${res.status}`);
     err.code = data.code;
+    err.reason = data.reason; // a PDF: why LinkedIn would not take it (pdf_locked, ...)
     throw err;
   }
   return data;

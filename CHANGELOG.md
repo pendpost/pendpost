@@ -6,6 +6,70 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.18.0] - 2026-12-30
+
+The largest update so far. A post no longer goes out twice when a network's answer gets lost, a No now reaches posts a network already holds, and a post for several networks reaches every one of them. The calendar, the writing form, the replies, the numbers and the settings are new. Nothing you have planned or approved changes with this update.
+
+### Added
+
+- **Calendar.** pendpost offers the next free slot when you write or move a post, warns when two posts share a minute on one network, and lets you create, rename, archive and bring back campaigns in the Studio. Your plan is available as a calendar file or as a local address for Apple Calendar.
+- **Writing.** The networks stand above the text, and Instagram, Facebook and LinkedIn can each have their own text. What you type is kept when the tab closes. Text blocks and post templates can be saved per project (agents: `saved_texts_list`, `saved_text_save`, `saved_text_delete`). Any post can be duplicated with everything in it (`copyOf` on `plan_create_post`).
+- **Messages.** pendpost can tell you on this Mac and through your own Telegram bot when a post fails, a login is about to end or posts wait for your approval, once per cause, and send a short daily summary. All of it is off until you switch it on at the bell in the Planner.
+- **Your data.** Download a project with its posts as tables, its pictures and its history. A daily backup goes to a folder you choose, and a project can be brought back from it. A restored project sends nothing until you start it, and only one project with the same posts publishes.
+- **Replies.** The menu and each post show how many comments wait for an answer. Answer one after the other, with saved texts, or settle many at once. Nobody gets two answers, and what you set aside can be brought back for 14 days.
+- **Numbers.** Insights says in one sentence how a period went and compares it with the one before, over any period you choose. Every section can be switched on and off, and your choice is kept per user. The numbers can be downloaded as a table and read by agents.
+- **No terminal needed.** Setup has a button "Connect Claude Code" that signs your agent in, a button for a new Nostr key, and "Sign in" for the networks Radar reads through your browser. Commands stand under "For developers".
+- **Settings.** The bell and the gears of the Planner, Radar, Insights and the new post form open one wide panel. Each setting stands on the page it changes.
+- **Radar.** "Respond for me" can run dry and shows what it would have sent. Watched accounts can be edited in the Studio.
+- **Facebook** takes posts with only a text or a link.
+- **Image descriptions** go to every network that takes one, and webp and gif files can be uploaded. The check says before the approval where a network refuses them.
+- **YouTube:** choose "made for kids" in the post form.
+- **Link tracking** (`posting.utm`) is added while a post is written, so you approve exactly the link that goes out.
+- **For agents:** `plan_bulk_write` creates or moves up to 100 posts in one step, all or nothing. `plan_get` says on every post what the agent may do next (`agentCan`).
+- **Beta, off until you switch it on** (per project, in the gear of the Planner or of the post form): fixed weekly posting times per network, a suggested time from your own numbers, a single picture or a PDF on LinkedIn, posts on Bluesky with a card under a link, people tagged on an Instagram post or invited as co-authors, and the number of your followers over time (agents: `read_followers`). Also in beta: a report for your client as a PDF with their logo, for a month or a quarter (agents: `read_report`, `make_report`); many posts at once, from a table (CSV or Excel) as drafts, and one change of words or links in many posts, both with undo (agents: `plan_import`, `edit` in `plan_bulk_write`).
+- **A key for every agent.** Setup, "Your agent", gives you a text to paste into your agent, with a key of its own in it. From then on pendpost knows which agent wrote a post, whatever name it types. A key can be removed at any time. Agents you connected before keep working without one.
+- **You decide what your agents may do.** Settings has seven switches: write posts, answer comments, approve and send, answer strangers, rules and projects, connections, and what costs money. "Everything" on top gives full permission, for one project or all of them, until tonight, for 7 days or until you take it back. Only agents with their own key get more than before. An agent can never give itself more.
+- **A refused agent asks you.** The request stands at the top of every page: allow it once, or from now on. Agents read what they may do with `agent_permission`.
+- **New projects** ask you once per network whether agents may approve posts there. Without an answer the posts wait for you. Existing projects keep their settings, and the Studio asks you once what your agents may do.
+- **Linux** has a download, built the same way as the Windows one.
+
+### Changed
+
+- **Radar.** Two tidy pages. "Discovered" is a short feed of people who ask for what you offer, at most 5 a day, each with an answer you can send or change. "Replies to you" keeps the list on the left. "Ignore" stands at everybody, and whoever you ignored can be brought back. Suspected spam is folded away and not counted, and you decide what "Ignore" hides. Everything about the search itself is behind the gear; if networks were not searched, one line says so. The filters and sorting of the old feed are gone.
+- **Radar, replies.** Notices about a network no longer stand inside a conversation, "Saved texts" shows only when there are some, a sender who is only a long key reads "Someone on Nostr", and an answer whose post is gone can be copied or taken off the list.
+- **Planner.** Posts of all days stand on one line, and a click on a day in the week or month opens a new post at that day's first free time.
+- An approved post whose time has long passed is not sent any more without asking. pendpost asks whether to send it now or to move it to the next free slot. `posting.lateApproval` answers for all posts.
+- An answer that got lost now makes a post wait instead of being sent again. Where a network can be asked, pendpost looks there by itself. On X, Telegram, Discord, Reddit, Pinterest, Google Business Profile and a person's LinkedIn profile nobody can be asked, so the post waits until you have looked.
+- An agent never counts as the owner any more, whatever name it types as `actor`. Approving its own post, changing what is approved automatically and making or switching projects need you or your permission, in the Studio. If a script of yours used `actor: "owner"` on `/mcp` or `/api` for that, do it in the Studio, or send the Studio token on `/api`. Creating and changing posts, and every other call, work as before.
+- Without your permission, an agent without a key approves only posts you wrote yourself. An agent with a key also approves what another agent with a key wrote.
+- Any agent may pause "Respond for me". Only you can start it again.
+- An archived campaign takes no new posts.
+- The update notice shows once per version.
+- The tables of a download open in columns in Excel, also with Swiss and German settings. They are UTF-16 with tabs now, so a program that reads them has to expect that.
+- Keyboard focus is shown as a quiet fill, without a ring.
+
+### Fixed
+
+- **LinkedIn: the first comment never appeared**, because LinkedIn refused how pendpost sent it. It goes out again, and so do your answers to comments there.
+- **With the cloud service, a post on LinkedIn or YouTube could be mistaken for its first comment** when pendpost read its numbers, its comments or deleted it. The two are kept apart now.
+- **LinkedIn and YouTube: a post without a title was called "pendpost"** under its film or on its link card. The first line of your text stands there now.
+- **Radar** no longer uses pendpost's own description for a project that has not written down what it offers. Suggested answers then help without mentioning your product, and one line above the finds asks what you offer. Projects with a description are told to name themselves, not pendpost.
+- **An agent could approve its own post** by typing "owner" or a second name, and could switch on automatic approval the same way.
+- **A post could go out twice** when a network took it and its answer got lost, for example through a dropped connection or a gateway error. This concerned Instagram, YouTube, X, LinkedIn, Telegram, Discord, Reddit, Pinterest, TikTok, Mastodon, WordPress, Ghost, Nostr and Google Business Profile. Every network now has its own check against it.
+- **A post for several networks could reach only the first one** on a computer without the cloud service, because it counted as posted after the first network. Posts from the past that miss a network are not sent later.
+- **A No came too late** for a post that YouTube, Facebook, Mastodon, WordPress or Ghost already held as scheduled. Declining, editing or deleting it now takes it back there, and pendpost says so when a network does not answer.
+- **With the cloud service, a declined post could still go out** when the cloud held it back or a first try there had failed. Before pendpost asks the cloud to send anything, it now looks again whether your approval still stands. The same goes for a post that was edited, moved or deleted while its files were being uploaded.
+- Posts at risk are marked on Instagram and Facebook too, and a dead image link or an offline computer is named as the cause of a failure.
+- The image link is opened two hours before the slot, so a dead link is found in time.
+- A Bluesky reply waits until Bluesky is connected.
+- The review page for clients shows everything that goes out: a PDF for LinkedIn, people on Instagram and the link card on Bluesky were missing there.
+- When LinkedIn refuses a file, only LinkedIn waits. The post goes out on its other networks.
+- Instagram reactions were counted twice, and zero and "not known" were mixed up on several networks.
+- Text typed in the post window is no longer lost when an agent changes the post or a save fails.
+- Instagram's story form no longer shows hashtags that are never posted.
+- A project's logo is shown, whole, and can be chosen while creating the project. A logo chosen earlier has to be chosen again.
+- When you confirm that an unconfirmed post is on the network, the post goes on to its other networks.
+
 ## [2.17.0] - 2026-12-28
 
 Scheduled YouTube videos are easier to manage: you can move one without uploading it again, and videos held by the daily upload limit go back on plan by themselves. The time in your plan and the time on the platform now stay the same.

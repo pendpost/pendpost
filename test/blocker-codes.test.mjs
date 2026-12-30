@@ -80,9 +80,10 @@ try {
   ok(sh.blockerCodes.every((b) => b && typeof b.code === 'string'), 'every blockerCode carries a string code');
 
   // Each un-connected lane -> blocker.lane.notConnected with {label, cmd}; the count
-  // matches the English lane lines (each ends with "Open Setup.") - no magic number.
+  // matches the English lane lines (each sends to Setup, said once) - no magic number.
   const laneCodes = sh.blockerCodes.filter((b) => b.code === 'blocker.lane.notConnected');
-  const laneEnglish = sh.blockers.filter((b) => /Open Setup\.$/.test(b));
+  const laneEnglish = sh.blockers.filter((b) => /Open Setup\b/.test(b));
+  assert.ok(laneEnglish.every((b) => b.split('Open Setup').length === 2 && !b.includes('..')), laneEnglish.join('\n'));
   ok(laneCodes.length >= 1, 'at least one un-connected lane produces a lane code');
   ok(laneCodes.length === laneEnglish.length, 'lane codes correspond 1:1 to the English lane lines');
   ok(laneCodes.every((b) => b.params && b.params.label && b.params.cmd), 'lane code carries {label, cmd} params');

@@ -1,42 +1,20 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { axeClean } from '../../test-utils/axe.js';
-import Insights from '../Insights.jsx';
+import { Folds } from '../insights/Folds.jsx';
+import { useWords } from '../insights/words.js';
 import { TooltipProvider } from '../ui/Tooltip.jsx';
-import { ConfirmProvider } from '../ui/confirm.jsx';
 import { I18nProvider } from '../../lib/i18n.js';
 
-// Spec 04 - the "Audience & local" collapsible: a GENERIC container that renders
-// whatever account.<lane> blocks the insights envelope carries (gbp performance
-// today). It is additive to the existing Insights panel - when there is no
-// account block the section omits entirely (no false alarm).
+// "Audience and Google searches", folded at the end of the Insights page: what a network says about the
+// people of an account. Google first (calls, directions, search words).
+// The page itself, with its answer and its switches, is in numbers-page.test.jsx.
 let insightsData;
-vi.mock('../../lib/api.js', () => ({
-  useInsights: () => ({ data: insightsData, isLoading: false, isError: false, error: null }),
-  useDigest: () => ({ data: null }),
-  fetchInsights: vi.fn(),
-  useConfig: () => ({ data: null }),
-  usePendpostHealth: () => ({ data: null }),
-  usePlans: () => ({ data: { campaigns: [] } }),
-  saveConfig: vi.fn(),
-}));
-
-function renderInsights() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={qc}>
-      <I18nProvider locale="en">
-        <TooltipProvider>
-          <ConfirmProvider>
-            <Insights active platformFilter={[]} campaignFilter="all" />
-          </ConfirmProvider>
-        </TooltipProvider>
-      </I18nProvider>
-    </QueryClientProvider>,
-  );
+function Part() {
+  return <Folds w={useWords({})} on={{ audience: true, digest: false }} onHide={() => {}} account={insightsData.account || {}} labels={insightsData.metricLabels} />;
 }
+const renderInsights = () => render(<I18nProvider locale="en"><TooltipProvider><Part /></TooltipProvider></I18nProvider>);
 
 const GBP_ACCOUNT = {
   gbp: {
@@ -48,9 +26,9 @@ const GBP_ACCOUNT = {
   },
 };
 
-const toggle = () => screen.getByRole('button', { name: /audience & local/i });
+const toggle = () => screen.getByRole('button', { name: /^Audience and Google searches/ });
 
-describe('Insights "Audience & local" collapsible (spec 04)', () => {
+describe('Insights "Audience and Google searches" collapsible (spec 04)', () => {
   it('renders the collapsible when an account.gbp block exists', () => {
     insightsData = { lastFetch: new Date().toISOString(), items: [], metricLabels: {}, account: GBP_ACCOUNT };
     renderInsights();
@@ -74,24 +52,14 @@ describe('Insights "Audience & local" collapsible (spec 04)', () => {
     expect(screen.getByText('cafe open now')).toBeInTheDocument();
   });
 
-  it('is a generic container: the collapsible appears for ANY account lane, even one with no renderer yet (spec 07 gate)', () => {
-    // A future lane's block (e.g. meta demographics) with no ACCOUNT_BLOCKS entry
-    // yet must still open the panel - 07 registers a renderer, never edits the gate.
-    insightsData = { lastFetch: new Date().toISOString(), items: [], metricLabels: {}, account: { meta: { demographics: { '25-34': 61 } } } };
-    renderInsights();
-    expect(toggle()).toBeInTheDocument();
-  });
-
-  it('omits the section entirely when there is no account block', () => {
-    insightsData = { lastFetch: new Date().toISOString(), items: [], metricLabels: {}, account: {} };
-    renderInsights();
-    expect(screen.queryByRole('button', { name: /audience & local/i })).not.toBeInTheDocument();
-  });
-
-  it('omits the section when the envelope carries no account field at all (back-compat)', () => {
-    insightsData = { lastFetch: new Date().toISOString(), items: [], metricLabels: {} };
-    renderInsights();
-    expect(screen.queryByRole('button', { name: /audience & local/i })).not.toBeInTheDocument();
+  it('says so when no network gives anything about the people', async () => {
+    for (const account of [{}, undefined, { someday: { metrics: { a: 1 } } }]) {
+      insightsData = { metricLabels: {}, account };
+      const { unmount } = renderInsights();
+      await userEvent.click(toggle());
+      expect(screen.getByText(/^No network/)).toBeInTheDocument();
+      unmount();
+    }
   });
 
   it('is accessible when expanded (axeClean)', async () => {

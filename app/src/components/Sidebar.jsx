@@ -1,21 +1,27 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { CalendarDays, Activity, BarChart3, CheckCircle2, Play, Pause, Plus, Settings, ChevronRight, ChevronDown, Clock, FolderOpen, Users, Send, Wrench, LifeBuoy, Cloud, CornerUpLeft, Radar, Loader2, TriangleAlert } from 'lucide-react';
+import { CalendarDays, Activity, BarChart3, CheckCircle2, Play, Pause, Plus, Settings, ChevronRight, ChevronDown, Clock, FolderOpen, Users, Send, Wrench, LifeBuoy, Cloud, CornerUpLeft, Radar, Loader2, TriangleAlert, FileSpreadsheet, Bot } from 'lucide-react';
 import { setSchedulerRunning, useSignals } from '../lib/api.js';
 import { useDeliveryState, cloudTone, localTone } from '../lib/cloud.js';
-import { fmtTime, fmtDayShort, fmtFull, STAIR } from '../lib/format.js';
+import { fmtInt, fmtTime, fmtDayShort, fmtFull, STAIR } from '../lib/format.js';
 import { STATUS_INK, TAP_TARGET } from './ui/recipes.js';
 import { useT, tCount } from '../lib/i18n.js';
+import { COUNT, useReplyNumbers } from './radar/ReplyNumbers.jsx';
 import { INNER_SURFACE, PLATFORM_META, DISABLED_PRIMARY } from './ui.jsx';
+import { FullPermissionSign } from './AgentPermission.jsx';
 import ClientSwitcher from './ClientSwitcher.jsx';
 import { Popover, PopoverTrigger, PopoverContent, PopoverClose } from './ui/Popover.jsx';
 import { Tip } from './ui/Tooltip.jsx';
+import { keepsOpen } from './ui/PlacePopover.jsx';
+import FromTable from './bulk/FromTable.jsx';
 import FeedbackDialog from './FeedbackDialog.jsx';
 import DeliveryGlyph from './DeliveryGlyph.jsx';
 
+const MENU_ITEM = 'flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-sm font-semibold transition hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60';
+
 // `dot` - the quiet unread marker (like a chat app's): a small brand dot beside the badge,
 // with its meaning in an sr-only label (never colour-only for screen readers).
-export function NavItem({ icon: Icon, label, active, badge, badgeLabel, dot, dotLabel, disabled, onClick }) {
+export function NavItem({ icon: Icon, label, active, badge, badgeLabel, waits = false, dot, dotLabel, disabled, onClick }) {
   const cls = active
     ? 'bg-brand text-white shadow-lg shadow-brand/20 font-bold dark:bg-brand-light dark:text-zinc-900'
     : disabled
@@ -27,7 +33,7 @@ export function NavItem({ icon: Icon, label, active, badge, badgeLabel, dot, dot
       onClick={onClick}
       disabled={disabled}
       aria-current={active ? 'page' : undefined}
-      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-1.5 text-left text-sm focus-visible:ring-2 focus-visible:ring-brand ${cls}`}
+      className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-1.5 text-left text-sm ${cls}`}
     >
       <Icon size={16} aria-hidden="true" />
       <span className="flex-1">{label}</span>
@@ -37,7 +43,7 @@ export function NavItem({ icon: Icon, label, active, badge, badgeLabel, dot, dot
         </span>
       ) : null}
       {badge ? (
-        <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${active ? 'bg-white/25 text-white dark:bg-zinc-900/20 dark:text-zinc-900' : 'bg-zinc-200/80 text-zinc-500 dark:bg-zinc-700/80 dark:text-zinc-400'}`}>
+        <span className={waits ? COUNT : `rounded-full px-1.5 py-0.5 text-[10px] font-bold ${active ? 'bg-white/25 text-white dark:bg-zinc-900/20 dark:text-zinc-900' : 'bg-zinc-200/80 text-zinc-500 dark:bg-zinc-700/80 dark:text-zinc-400'}`}>
           <span aria-hidden="true">{badge}</span>
           {badgeLabel ? <span className="sr-only">{badgeLabel}</span> : null}
         </span>
@@ -81,7 +87,7 @@ export function SchedulerToggle({ running, setupReady }) {
         onClick={toggle}
         disabled={busy || blockedNotReady}
         aria-label={blockedNotReady ? t('readiness.scheduler.waiting') : running ? t('sidebar.scheduler.stop') : t('sidebar.scheduler.start')}
-        className={`${TAP_TARGET} rounded-lg p-1.5 transition hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60 focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50`}
+        className={`${TAP_TARGET} rounded-lg p-1.5 transition hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60 disabled:opacity-50`}
       >
         {running ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
       </button>
@@ -89,8 +95,9 @@ export function SchedulerToggle({ running, setupReady }) {
   );
 }
 
-export default function Sidebar({ accounts, posting, pendingCount, nextPost, nextPostIssue = null, setupReady, setupIncomplete, activePage, open, onNavigate, onNew, onNewThread, onOpenPost, onCreateProject, onBeforeSwitchClient, allClients = false, onAllClientsChange }) {
+export default function Sidebar({ accounts, posting, pendingCount, nextPost, nextPostIssue = null, setupReady, setupIncomplete, activePage, open, onNavigate, onNew, onNewThread, onOpenPost, onCreateProject, onBeforeSwitchClient, allClients = false, onAllClientsChange, fromTable = null, fromAgent = null }) {
   const t = useT();
+  const [menu, setMenu] = useState(null); // the menu beside "New post": null | 'menu' | 'table'
   const [showFeedback, setShowFeedback] = useState(false);
   // The Radar nav row reflects the live scan (owner ask 2026-07-20): while a research job
   // runs, the Beta chip yields to a small spinner - and because this subscription shares the
@@ -99,9 +106,11 @@ export default function Sidebar({ accounts, posting, pendingCount, nextPost, nex
   const radarEnabled = posting?.radar?.enabled === true;
   const { data: radarFeed } = useSignals(radarEnabled);
   const radarScanning = radarEnabled && (radarFeed?.jobs || []).some((j) => j.state === 'running');
+  // Who waits for an answer: the number at Radar (owner's pick, 29.12.2026). A mark means one
+  // thing, so new finds are the quiet dot beside it and never a second number.
+  const replies = useReplyNumbers().total;
   // New-signals count: how many signals were found since the last Radar visit (the same
-  // localStorage clock the panel's "Neu" chips read). Rendered as a quiet count pill, like
-  // Freigaben/Setup - it replaces the old unread dot (one signal, not two). Suppressed while
+  // localStorage clock the panel's "Neu" chips read), spoken with the dot. Suppressed while
   // you are ON the page - the chips carry it there - and while scanning, where the spinner is
   // the louder truth. Zero => no badge at all (no "Beta" chip; that lives on the page header).
   const radarNewCount = radarEnabled && !radarScanning && activePage !== 'radar' ? (() => {
@@ -176,6 +185,7 @@ export default function Sidebar({ accounts, posting, pendingCount, nextPost, nex
       {/* Multi-client switcher: the first thing the eye lands on, so the active
           client is unmistakable (anti-goal: acting on the wrong client). */}
       <ClientSwitcher onManage={() => onNavigate('clients')} onCreate={onCreateProject} onBeforeSwitch={onBeforeSwitchClient} allClients={allClients} onAllClientsChange={onAllClientsChange} />
+      {allClients ? null : <FullPermissionSign onDid={() => onNavigate('planner', 'messages')} />}
 
       {/* Primary action: always one click away. The tooltip surfaces the
           otherwise-undiscoverable ⌘K palette (no inline kbd chip - it cost the
@@ -193,34 +203,51 @@ export default function Sidebar({ accounts, posting, pendingCount, nextPost, nex
             onClick={onNew}
             disabled={allClients}
             aria-disabled={allClients || undefined}
-            className={`flex flex-1 items-center justify-center gap-1.5 rounded-l-xl rounded-r-md bg-brand px-3 py-2.5 text-sm font-bold text-white shadow-lg shadow-brand/20 transition hover:bg-brand/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:pointer-events-none dark:bg-brand-light dark:text-zinc-900 ${DISABLED_PRIMARY}`}
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded-l-xl rounded-r-md bg-brand px-3 py-2.5 text-sm font-bold text-white shadow-lg shadow-brand/20 transition hover:bg-brand/90 disabled:pointer-events-none dark:bg-brand-light dark:text-zinc-900 ${DISABLED_PRIMARY}`}
           >
             <Plus size={16} aria-hidden="true" />
             <span className="flex-1 whitespace-nowrap text-center">{t('composer.newPost')}</span>
           </button>
         </Tip>
-        <Popover>
+        <Popover open={menu !== null} onOpenChange={(on) => setMenu(on ? 'menu' : null)}>
           <Tip label={allClients ? t('composer.pickClientFirst') : t('sidebar.newMenu')}>
             <PopoverTrigger
               disabled={allClients}
               aria-disabled={allClients || undefined}
-              className={`grid place-items-center rounded-l-md rounded-r-xl bg-brand px-2 text-white shadow-lg shadow-brand/20 transition hover:bg-brand/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:pointer-events-none dark:bg-brand-light dark:text-zinc-900 ${DISABLED_PRIMARY}`}
+              className={`grid place-items-center rounded-l-md rounded-r-xl bg-brand px-2 text-white shadow-lg shadow-brand/20 transition hover:bg-brand/90 disabled:pointer-events-none dark:bg-brand-light dark:text-zinc-900 ${DISABLED_PRIMARY}`}
+              data-new-menu=""
               aria-label={t('sidebar.newMenu')}
             >
               <ChevronDown size={16} aria-hidden="true" />
             </PopoverTrigger>
           </Tip>
-          <PopoverContent align="end" className="w-48">
-            <PopoverClose asChild>
-              <button type="button" onClick={onNew} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-sm font-semibold transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60">
-                <Plus size={15} aria-hidden="true" /> {t('composer.newPost')}
-              </button>
-            </PopoverClose>
-            <PopoverClose asChild>
-              <button type="button" onClick={() => onNewThread?.()} className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-sm font-semibold transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60">
-                <CornerUpLeft size={15} aria-hidden="true" /> {t('threadComposer.new')}
-              </button>
-            </PopoverClose>
+          <PopoverContent align="end" onInteractOutside={keepsOpen} className={menu === 'table' ? 'max-h-[var(--radix-popover-content-available-height)] w-[23.75rem] max-w-[calc(100vw-1rem)] overflow-y-auto scrollbar-soft' : 'w-52'}>
+            {menu === 'table' ? <FromTable {...fromTable} onOpen={(session) => { setMenu(null); fromTable.onOpen(session); }} /> : (
+              <>
+                {fromTable ? null : <PopoverClose asChild>
+                  <button type="button" onClick={onNew} className={MENU_ITEM}>
+                    <Plus size={15} aria-hidden="true" /> {t('composer.newPost')}
+                  </button>
+                </PopoverClose>}
+                <PopoverClose asChild>
+                  <button type="button" onClick={() => onNewThread?.()} className={MENU_ITEM}>
+                    <CornerUpLeft size={15} aria-hidden="true" /> {t('threadComposer.new')}
+                  </button>
+                </PopoverClose>
+                {fromTable ? (
+                  <button type="button" onClick={() => setMenu('table')} className={MENU_ITEM}>
+                    <FileSpreadsheet size={15} aria-hidden="true" /> {t('bulk.table')}
+                  </button>
+                ) : null}
+                {fromAgent ? (
+                  <PopoverClose asChild>
+                    <button type="button" onClick={fromAgent.onOpen} className={MENU_ITEM}>
+                      <Bot size={15} aria-hidden="true" /> <span className="min-w-0 flex-1">{t('bulk.agent')}</span> <span className="text-xs tabular-nums text-zinc-500 dark:text-zinc-400">{fromAgent.count}</span>
+                    </button>
+                  </PopoverClose>
+                ) : null}
+              </>
+            )}
           </PopoverContent>
         </Popover>
       </div>
@@ -248,8 +275,11 @@ export default function Sidebar({ accounts, posting, pendingCount, nextPost, nex
         <NavItem
           icon={Radar}
           label={t('nav.radar')}
-          badge={radarScanning ? <Loader2 size={11} className="animate-spin" aria-hidden="true" /> : (radarNewCount > 0 ? String(radarNewCount) : undefined)}
-          badgeLabel={radarScanning ? t('sidebar.radarScanning') : (radarNewCount > 0 ? t('sidebar.radarNewBadge', { count: radarNewCount }) : undefined)}
+          waits={replies > 0}
+          badge={replies > 0 ? fmtInt(replies) : radarScanning ? <Loader2 size={11} className="animate-spin" aria-hidden="true" /> : undefined}
+          badgeLabel={replies > 0 ? tCount(t, 'radar.one.waiting', replies) : radarScanning ? t('sidebar.radarScanning') : undefined}
+          dot={radarNewCount > 0}
+          dotLabel={t('sidebar.radarNewBadge', { count: radarNewCount })}
           active={activePage === 'radar'}
           onClick={() => onNavigate('radar')}
         />
@@ -295,7 +325,7 @@ export default function Sidebar({ accounts, posting, pendingCount, nextPost, nex
               onClick={() => onOpenPost(nextPost)}
               aria-label={nextPostIssue ? `${aria}. ${t('sidebar.nextPostNeedsYou')}` : aria}
               data-needs-you={nextPostIssue ? '' : undefined}
-              className={`group flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left transition hover:ring-brand/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${INNER_SURFACE}`}
+              className={`group flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left transition hover:ring-brand/40 ${INNER_SURFACE}`}
             >
               {nextMeta ? (
                 <nextMeta.Icon size={14} className={`shrink-0 ${nextMeta.color}`} aria-hidden="true" />
@@ -335,7 +365,7 @@ export default function Sidebar({ accounts, posting, pendingCount, nextPost, nex
               type="button"
               data-delivery-card=""
               onClick={() => onNavigate('cloud')}
-              className="min-w-0 flex-1 rounded-xl px-3 py-2 text-left transition hover:bg-zinc-200/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/40"
+              className="min-w-0 flex-1 rounded-xl px-3 py-2 text-left transition hover:bg-zinc-200/50 dark:hover:bg-zinc-700/40"
             >
               <span className="flex items-center justify-between gap-2">
                 <span className="min-w-0 truncate text-xs font-bold leading-tight">{t('sidebar.delivery.title')}</span>

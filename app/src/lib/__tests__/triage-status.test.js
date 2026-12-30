@@ -8,7 +8,6 @@ describe('needsAttention (the shared triage predicate)', () => {
   const attention = [
     { approval: 'draft', derivedState: 'waiting-due' },
     { approval: 'pending', derivedState: 'waiting-due' },
-    { approval: 'rejected', derivedState: 'waiting-due' },
     { approval: 'approved', derivedState: 'overdue' },
     { approval: 'approved', derivedState: 'verify-failed' }, // collapses to the overdue bucket
   ];
@@ -18,19 +17,20 @@ describe('needsAttention (the shared triage predicate)', () => {
     { approval: 'approved', derivedState: 'posted' },
     { approval: 'approved', derivedState: 'verified-live' },
     { approval: 'approved', derivedState: 'parked' },
+    { approval: 'rejected', derivedState: 'parked' }, // the owner decided: settled, not an alarm
   ];
 
-  it('flags draft / pending / rejected / overdue / verify-failed as needing action', () => {
+  it('flags draft / pending / overdue / verify-failed as needing action', () => {
     for (const p of attention) expect(needsAttention(p)).toBe(true);
   });
 
-  it('treats scheduled / posted / verified / parked as settled (no accent)', () => {
+  it('treats scheduled / posted / verified / parked / rejected as settled (no accent)', () => {
     for (const p of settled) expect(needsAttention(p)).toBe(false);
   });
 
   it('agrees with postStatusKey buckets (single source of truth)', () => {
-    for (const p of attention) expect(['draft', 'pending', 'rejected', 'overdue']).toContain(postStatusKey(p));
-    for (const p of settled) expect(['scheduled', 'posted', 'parked']).toContain(postStatusKey(p));
+    for (const p of attention) expect(['draft', 'pending', 'overdue']).toContain(postStatusKey(p));
+    for (const p of settled) expect(['scheduled', 'posted', 'parked', 'rejected']).toContain(postStatusKey(p));
   });
 
   // The card's collapsed BUCKET keeps the approval precedence: a late draft reads
@@ -94,8 +94,8 @@ describe('isLate + the overdue filter (count and list can never disagree)', () =
       expect(STATUS_PILL_META[key]).toBeTruthy();
     }
     // Attention buckets carry an accent bar; settled buckets never do.
-    for (const key of ['draft', 'pending', 'rejected', 'overdue']) expect(STATUS_PILL_META[key].bar).toBeTruthy();
-    for (const key of ['scheduled', 'posted', 'parked']) expect(STATUS_PILL_META[key].bar).toBe('');
+    for (const key of ['draft', 'pending', 'overdue']) expect(STATUS_PILL_META[key].bar).toBeTruthy();
+    for (const key of ['scheduled', 'posted', 'parked', 'rejected']) expect(STATUS_PILL_META[key].bar).toBe('');
   });
 });
 

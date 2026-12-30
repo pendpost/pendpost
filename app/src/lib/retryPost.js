@@ -6,6 +6,7 @@
 // The answer is what HAPPENED, never "pendpost tries again on its own" (owner, 28.12.2026):
 //   { kind: 'published' | 'uploaded' | 'paced' | 'planned' | 'queued' | 'waiting' | 'failed', ... }
 // `confirm` is the ui/confirm.jsx hook: a native-object mutation asks once (needs_confirm).
+import { unconfirmedBody } from './confirmBody.js';
 import { reschedulePost, runPublishDue } from './api.js';
 import { publishRunOutcome, fmtSoon } from './format.js';
 import { humanizeFailure, laneLabel } from './failureCopy.js';
@@ -18,7 +19,7 @@ export async function retryPost(post, { confirm, t, now = Date.now() } = {}) {
     await reschedulePost(post.campaign, post.id, post.scheduledAt, false, ...scope);
   } catch (err) {
     if (err?.code !== 'needs_confirm' || typeof confirm !== 'function') throw err;
-    const bodyKey = err?.error === 'publish_unconfirmed' ? 'reschedule.confirm.unconfirmedBody' : 'reschedule.confirm.body';
+    const bodyKey = unconfirmedBody(err);
     const ok = await confirm({ title: t('postDetail.confirm.title'), body: t(bodyKey), confirmLabel: t('postDetail.confirm.continue'), danger: true });
     if (!ok) throw { canceled: true };
     await reschedulePost(post.campaign, post.id, post.scheduledAt, true, ...scope);

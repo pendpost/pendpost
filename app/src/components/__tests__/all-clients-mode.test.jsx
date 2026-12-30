@@ -1,10 +1,10 @@
-import { render, screen, within, act, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import App from '../../App.jsx';
-import Insights from '../Insights.jsx';
-import CommentInbox from '../radar/CommentInbox.jsx';
+import NUMBERS from './numbers-answer.fixture.json';
 import { TooltipProvider } from '../ui/Tooltip.jsx';
+import Radar from '../Radar.jsx';
 import { ConfirmProvider } from '../ui/confirm.jsx';
 
 // UX issue 6 (cross-client Freigaben/Planner "All projects" mode). The mode is
@@ -39,12 +39,8 @@ const plansAll = vi.hoisted(() => ({ results: [] }));
 // the all-projects extension (nodes A/B/C). Each test points its view's *All hook
 // at a per-client fixture; the mock reads the current holder at call time.
 const activityAll = vi.hoisted(() => ({ results: [] }));
-const insightsAll = vi.hoisted(() => ({ results: [] }));
+const numbersAnswer = vi.hoisted(() => ({ data: undefined }));
 const commentInboxAll = vi.hoisted(() => ({ results: [] }));
-// The single-client useInsights return, injectable so a test can prove the
-// "What is working" guard hides it in mode, and the single-client totals strip
-// stays byte-identical (rates excluded) when the mode is off.
-const singleInsights = vi.hoisted(() => ({ ret: { data: { items: [] }, isLoading: false, isError: false } }));
 // A spy for the active-client re-scope openPost performs when a foreign-project
 // row is opened. Set fresh per test; the mocked useSetActiveClient forwards to it.
 const spies = vi.hoisted(() => ({ setActiveClient: () => Promise.resolve(), resolveInbox: () => Promise.resolve() }));
@@ -63,8 +59,8 @@ vi.mock('../../lib/api.js', async (importOriginal) => {
     // omitted them would leave them undefined and throw the moment App calls one.
     useActivity: () => ({ data: { activity: [] }, isLoading: false, isError: false }),
     useActivityAll: () => activityAll.results,
-    useInsights: () => singleInsights.ret,
-    useInsightsAll: () => insightsAll.results,
+    useInsights: () => ({ data: { items: [] }, isLoading: false, isError: false }),
+    useNumbers: () => ({ data: numbersAnswer.data, isPending: false, isError: false, refetch: () => {} }),
     useCommentInboxAll: () => commentInboxAll.results,
     // The inbox resolve write, spied so a test can prove the all-projects inbox threads
     // the row's clientId (the trailing-clientId convention) into it.
@@ -106,9 +102,8 @@ beforeEach(() => {
   window.localStorage.clear();
   window.localStorage.setItem('pendpost.allClients', '1');
   activityAll.results = [];
-  insightsAll.results = [];
+  numbersAnswer.data = undefined;
   commentInboxAll.results = [];
-  singleInsights.ret = { data: { items: [] }, isLoading: false, isError: false };
   spies.setActiveClient = vi.fn(() => Promise.resolve());
   spies.resolveInbox = vi.fn(() => Promise.resolve());
   plansAll.results = [
@@ -252,118 +247,29 @@ describe('all-clients mode — Activity (node A)', () => {
   });
 });
 
-// Node B — Insights all-projects (feed-only, mirror Radar). App fans useInsightsAll out
-// per client, merges q.data.items (stamping project fields), re-sorts by fetchedAt desc,
-// and passes them down; Insights picks them, badges each row, hides the per-client
-// "What is working" + account strips, and threads clientId into the open payload.
-describe('all-clients mode — Insights (node B)', () => {
-  const iItem = (over) => ({ platform: 'linkedin', fetchedAt: '2026-06-16T09:00:00.000Z', metrics: { impressions: 1000, clicks: 20, engagement: 0.1 }, ...over });
-
-  beforeEach(() => {
+// Insights over all projects: the engine puts the projects together (lib/numbers.mjs), the page is tested
+// in numbers-page.test.jsx. Here only what App adds: a post of another project opens in its own project.
+describe('all-clients mode: Insights', () => {
+  it('a post of another project opens there', async () => {
     window.location.hash = '#insights';
-    insightsAll.results = [
-      { data: { items: [iItem({ campaign: 'launch', postId: 'a1' })] }, isLoading: false, isError: false, error: null, refetch: vi.fn() },
-      { data: { items: [iItem({ campaign: 'promo', postId: 'g1', fetchedAt: '2026-06-16T10:00:00.000Z' })] }, isLoading: false, isError: false, error: null, refetch: vi.fn() },
-    ];
-  });
-
-  it('merges each project\'s metrics rows, badges them, and hides the per-client "What is working" strip', () => {
-    // A summary the single-client read would surface - the guard must still hide it.
-    singleInsights.ret = { data: { items: [], summary: { hasEnough: true, byLane: [{ key: 'linkedin', avg: 5, posts: 3 }], byType: [], byHour: [] } }, isLoading: false, isError: false };
+    const answer = structuredClone(NUMBERS);
+    Object.assign(answer, { projects: [{ ...answer.projects[0], id: 'acme', name: 'Acme' }, { ...answer.projects[0], id: 'globex', name: 'Globex' }] });
+    answer.posts.forEach((p) => { p.project = 'globex'; });
+    numbersAnswer.data = answer;
     renderApp();
-    // Both projects' rows badge with their project name.
-    expect(screen.getByText('Acme')).toBeInTheDocument();
-    expect(screen.getByText('Globex')).toBeInTheDocument();
-    // Feed-only: the server-computed per-client summary is hidden in mode.
-    expect(screen.queryByText('What is working')).not.toBeInTheDocument();
-  });
-
-  it('opening a foreign-project metrics row re-scopes to its own client', async () => {
-    const { default: userEvent } = await import('@testing-library/user-event');
-    const user = userEvent.setup();
-    renderApp();
-    await user.click(screen.getByRole('button', { name: /Open g1/ }));
+    const posts = await screen.findByRole('region', { name: 'The posts' });
+    const first = posts.querySelector('article');
+    fireEvent.click(within(first).getAllByRole('button')[0]);
+    fireEvent.click(await within(first).findByRole('button', { name: 'Open the post' }));
     expect(spies.setActiveClient).toHaveBeenCalledWith('globex');
-  });
-
-  it('a per-project insights read failure shows the inline notice without blocking the rest', () => {
-    insightsAll.results = [
-      { data: null, isLoading: false, isError: true, error: new Error('network'), refetch: vi.fn() },
-      { data: { items: [iItem({ campaign: 'promo', postId: 'g1' })] }, isLoading: false, isError: false, error: null, refetch: vi.fn() },
-    ];
-    renderApp();
-    expect(screen.getByText("Couldn't load Acme.")).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
-    // The surviving project's badge is still present.
-    expect(screen.getByText('Globex')).toBeInTheDocument();
-  });
-});
-
-// Node B — the weighted-average rate math in the per-platform totals strip, tested by
-// rendering Insights directly (allClients + allItems). The math: counts SUM; a rate is
-// the primary-count-weighted mean Σ(rate·w)/Σ(w); missing-weight falls back to a simple
-// mean; and single-client (mode off) still EXCLUDES rates entirely (byte-identical).
-describe('Insights weighted-average rates (node B)', () => {
-  function renderInsights(props) {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    return render(
-      <QueryClientProvider client={qc}>
-        <ConfirmProvider>
-          <Insights active platformFilter={[]} campaignFilter="all" {...props} />
-        </ConfirmProvider>
-      </QueryClientProvider>,
-    );
-  }
-
-  it('weights a rate by the item\'s primary count metric, not a naive mean', () => {
-    // A: engagement 0.10 at weight 1000 impressions; B: engagement 0.50 at weight 100.
-    // Weighted = (0.10*1000 + 0.50*100) / 1100 = 0.136 - a NAIVE mean would be 0.30.
-    const allItems = [
-      { platform: 'linkedin', campaign: 'a', postId: 'a1', clientId: 'acme', clientName: 'Acme', fetchedAt: '2026-06-16T09:00:00.000Z', metrics: { impressions: 1000, clicks: 20, engagement: 0.1 } },
-      { platform: 'linkedin', campaign: 'b', postId: 'b1', clientId: 'globex', clientName: 'Globex', fetchedAt: '2026-06-16T10:00:00.000Z', metrics: { impressions: 100, clicks: 5, engagement: 0.5 } },
-    ];
-    renderInsights({ allClients: true, allItems });
-    const totals = screen.getByRole('region', { name: 'Per-platform totals' });
-    // Counts still sum.
-    expect(within(totals).getByText('1,100')).toBeInTheDocument();
-    // The rate is the weighted mean (0.136), NOT the naive average (0.3).
-    expect(within(totals).getByText('0.136')).toBeInTheDocument();
-    expect(within(totals).queryByText('0.3')).not.toBeInTheDocument();
-  });
-
-  it('falls back to a simple mean when no item carries the weight metric', () => {
-    // No impressions/clicks -> no primary count weight -> each item weighs 1 ->
-    // engagement = (0.10 + 0.50) / 2 = 0.30 (the simple mean).
-    const allItems = [
-      { platform: 'linkedin', campaign: 'a', postId: 'a1', clientId: 'acme', clientName: 'Acme', fetchedAt: '2026-06-16T09:00:00.000Z', metrics: { engagement: 0.1 } },
-      { platform: 'linkedin', campaign: 'b', postId: 'b1', clientId: 'globex', clientName: 'Globex', fetchedAt: '2026-06-16T10:00:00.000Z', metrics: { engagement: 0.5 } },
-    ];
-    renderInsights({ allClients: true, allItems });
-    const totals = screen.getByRole('region', { name: 'Per-platform totals' });
-    expect(within(totals).getByText('0.3')).toBeInTheDocument();
-  });
-
-  it('single-client (mode off) still excludes rates from the totals strip (byte-identical)', () => {
-    // Fed through the single-client read, engagement (a rate) must NOT appear in the
-    // totals strip; only the count metrics sum.
-    singleInsights.ret = {
-      data: { items: [{ platform: 'linkedin', campaign: 'a', postId: 'a1', fetchedAt: '2026-06-16T09:00:00.000Z', metrics: { impressions: 1000, clicks: 20, engagement: 0.1 } }] },
-      isLoading: false,
-      isError: false,
-    };
-    renderInsights({ allClients: false });
-    const totals = screen.getByRole('region', { name: 'Per-platform totals' });
-    expect(within(totals).getByText('1,000')).toBeInTheDocument();
-    // No rate value in the strip - a bare 0.1 would be the engagement rate leaking in.
-    expect(within(totals).queryByText('0.1')).not.toBeInTheDocument();
   });
 });
 
 // Node C — Radar's "Replies to you", aggregated in the all-projects overview.
 // App fans useCommentInboxAll out per client and merges each inbox (posts[] + elsewhere[])
-// with project stamps (lib/replies.js mergeInboxAll); CommentInbox renders the merged list,
+// with project stamps (lib/replies.js mergeInboxAll); Radar renders the merged list,
 // badges each row with its project, and threads the row's clientId through its writes.
-// Tested by rendering CommentInbox directly with the merged, project-stamped body.
+// Tested by rendering Radar directly with the merged, project-stamped body.
 describe('Radar comment inbox all-projects (node C)', () => {
   const group = (over) => ({
     campaign: 'launch', postId: 'p1', platform: 'mastodon', caption: 'Our launch post',
@@ -378,7 +284,7 @@ describe('Radar comment inbox all-projects (node C)', () => {
       <QueryClientProvider client={qc}>
         <TooltipProvider>
           <ConfirmProvider>
-            <CommentInbox allClients allFailed={[]} allLoading={false} onNavigate={() => {}} {...props} />
+            <Radar allClients allFailed={[]} allLoading={false} onNavigate={() => {}} {...props} />
           </ConfirmProvider>
         </TooltipProvider>
       </QueryClientProvider>,
@@ -390,36 +296,28 @@ describe('Radar comment inbox all-projects (node C)', () => {
       group({ clientId: 'acme', clientName: 'Acme', accent: '#0f766e', caption: 'Acme launch' }),
       group({ postId: 'p2', clientId: 'globex', clientName: 'Globex', accent: '#7c3aed', caption: 'Globex promo', comments: [{ commentId: 'c2', key: 'k-c2', author: 'other', text: 'hi', foundAt: '2026-06-16T10:00:00.000Z' }] }),
     ] } });
-    expect(screen.getByText('Your post · Acme launch')).toBeInTheDocument();
-    expect(screen.getByText('Your post · Globex promo')).toBeInTheDocument();
-    // Every post carries its project chip.
-    expect(screen.getByText('Acme')).toBeInTheDocument();
-    expect(screen.getByText('Globex')).toBeInTheDocument();
+    // One list over all projects, who waits longest first; every row says its project.
+    const rows = [...document.querySelectorAll('[data-reply]')];
+    expect(rows.map((r) => r.dataset.reply)).toEqual(['c1', 'c2']);
+    expect(rows[0]).toHaveTextContent('Acme');
+    expect(rows[1]).toHaveTextContent('Globex');
+    expect(screen.getByText('Acme launch')).toBeInTheDocument();
   });
 
   it('threads the post\'s clientId through the resolve write (Done)', async () => {
     const { default: userEvent } = await import('@testing-library/user-event');
-    const { UNDO_MS } = await import('../radar/CommentInbox.jsx');
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-      renderInbox({ allInbox: { posts: [group({ clientId: 'globex', clientName: 'Globex', accent: '#7c3aed' })], elsewhere: [], unanswered: 1 } });
-      // Done is ONE click (owner-requested); once its undo window passes it resolves each
-      // comment scoped to globex.
-      await user.click(screen.getByRole('button', { name: 'Done' }));
-      await act(async () => { vi.advanceTimersByTime(UNDO_MS + 50); });
-      expect(spies.resolveInbox).toHaveBeenCalledWith('k-c1', 'dismissed', 'globex');
-    } finally {
-      vi.useRealTimers();
-    }
+    const user = userEvent.setup();
+    renderInbox({ allInbox: { posts: [group({ clientId: 'globex', clientName: 'Globex', accent: '#7c3aed' })], elsewhere: [], unanswered: 1 } });
+    await user.click(screen.getByRole('button', { name: 'Ignore' }));
+    expect(spies.resolveInbox).toHaveBeenCalledWith(['k-c1'], 'dismissed', 'globex');
   });
 
   it('shows the per-project inbox failure notice without blocking the merged list', () => {
     renderInbox({
       allInbox: { posts: [group({ clientId: 'globex', clientName: 'Globex', accent: '#7c3aed', caption: 'Globex promo' })], elsewhere: [], unanswered: 1 },
-      allFailed: [{ q: { refetch: vi.fn() }, client: { id: 'acme', displayName: 'Acme' } }],
+      allInboxFailed: [{ q: { refetch: vi.fn() }, client: { id: 'acme', displayName: 'Acme' } }],
     });
     expect(screen.getByText("Couldn't load Acme.")).toBeInTheDocument();
-    expect(screen.getByText('Your post · Globex promo')).toBeInTheDocument();
+    expect(screen.getByText('Globex promo')).toBeInTheDocument();
   });
 });

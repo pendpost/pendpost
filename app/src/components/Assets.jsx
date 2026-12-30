@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Upload, Search, Play, FileVideo, Zap, Loader2, CheckCircle2, AlertTriangle, Clapperboard, Captions, X, Plus, Trash2, Pencil, LayoutGrid, List, Image as ImageIcon, Film, ArrowDownUp } from 'lucide-react';
+import { Upload, Search, Play, FileVideo, Zap, Loader2, CheckCircle2, AlertTriangle, Clapperboard, Captions, X, Plus, Trash2, Pencil, LayoutGrid, List, Image as ImageIcon, Film, FileText, ArrowDownUp } from 'lucide-react';
 import { useAssets, deleteAsset, renameAsset } from '../lib/api.js';
 import { useAssetUpload } from '../lib/useAssetUpload.js';
 import { useT } from '../lib/i18n.js';
+import PdfPages from './PdfPages.jsx';
+import { isPdfAsset, pdfSize } from './LinkedInFile.jsx';
+import { useBetas } from '../lib/betas.js';
 import { fmtBytes, prettyCampaign, fmtFull, RES_ASPECT } from '../lib/format.js';
-import { Skeleton, INNER_SURFACE, FIELD_SURFACE, CoverThumb, FilterChip, SelectAllControl } from './ui.jsx';
+import { Skeleton, INNER_SURFACE, FIELD_SURFACE, CoverThumb, FilterChip, SelectAllControl, Modal, CloseButton } from './ui.jsx';
 import { Select } from './ui/Select.jsx';
 import { TAP_TARGET } from './ui/recipes.js';
 import { Checkbox } from './ui/Checkbox.jsx';
@@ -37,7 +40,7 @@ function seedTypeForAsset(asset) {
 // legacy cached probe predates the kind field. Single source of truth for every
 // image branch (the type badge, the card's no-<video> path, the type filter).
 function isImageAsset(asset) {
-  return asset?.kind === 'image' || /\.(jpe?g|png)$/i.test(asset?.file || '');
+  return asset?.kind === 'image' || /\.(jpe?g|png|webp|gif)$/i.test(asset?.file || '');
 }
 const RES_TIP_KEY = {
   'story-9x16': 'assets.spec.res.story',
@@ -63,6 +66,7 @@ function TypeBadge({ isImage }) {
 
 function SpecRow({ asset }) {
   const t = useT();
+  if (isPdfAsset(asset)) return <IconBadge icon={FileText} tone="neutral" text={t('net.pdf.badge')} label={pdfSize({ pages: asset.probe?.pages }, t) || t('net.pdf.badge')} />;
   const c = asset.checks;
   if (!c) return null;
   const isImage = isImageAsset(asset);
@@ -108,11 +112,16 @@ export function AssetCard({ asset, onAttach, onDelete, onRename, selectedIndex =
   const [playing, setPlaying] = useState(false);
   const used = asset.usedBy && asset.usedBy.length;
   const isImage = isImageAsset(asset);
+  const isPdf = isPdfAsset(asset);
   const aspectClass = RES_ASPECT[asset.checks?.resolution] || 'aspect-[9/16]';
   return (
     <div className={`flex flex-col overflow-hidden rounded-xl ${INNER_SURFACE}`}>
       <div className="relative bg-black/5 dark:bg-black/20">
-        {isImage ? (
+        {isPdf ? (
+          <button type="button" onClick={() => setPlaying(true)} className="block w-full" aria-label={t('assets.card.openPdf', { file: asset.file })}>
+            <CoverThumb media={asset} className="aspect-[4/5] w-full" />
+          </button>
+        ) : isImage ? (
           // A4: a still image has no playback - show the picture itself (CoverThumb's
           // image branch), never a play button or a <video>.
           <CoverThumb media={asset} className={`${aspectClass} w-full`} />
@@ -131,14 +140,14 @@ export function AssetCard({ asset, onAttach, onDelete, onRename, selectedIndex =
                 type="button"
                 onClick={() => setPlaying(false)}
                 aria-label={t('assets.card.closePlayback')}
-                className="absolute right-1.5 top-1.5 z-10 grid h-6 w-6 place-items-center rounded-full bg-black/55 text-white backdrop-blur transition hover:bg-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                className="absolute right-1.5 top-1.5 z-10 grid h-6 w-6 place-items-center rounded-full bg-black/55 text-white backdrop-blur transition hover:bg-black/70"
               >
                 <X size={13} aria-hidden="true" />
               </button>
             </Tip>
           </>
         ) : (
-          <button type="button" onClick={() => setPlaying(true)} className="group relative block w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand" aria-label={t('assets.card.play', { file: asset.file })}>
+          <button type="button" onClick={() => setPlaying(true)} className="group relative block w-full" aria-label={t('assets.card.play', { file: asset.file })}>
             {/* US-ASSET-13: cover JPEG when present, else the video's own first
                 frame - never a bare icon (CoverThumb owns that fallback). */}
             <CoverThumb media={asset} className={`${aspectClass} w-full`} />
@@ -150,9 +159,18 @@ export function AssetCard({ asset, onAttach, onDelete, onRename, selectedIndex =
           </button>
         )}
       </div>
+      {isPdf && playing && asset.url ? (
+        <Modal onClose={() => setPlaying(false)} label={asset.file} width="max-w-lg">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="min-w-0 truncate text-sm font-bold">{asset.file}</h2>
+            <CloseButton onClick={() => setPlaying(false)} />
+          </div>
+          <PdfPages url={asset.url} pages={asset.probe?.pages} />
+        </Modal>
+      ) : null}
       <div className="space-y-1.5 p-2.5">
         <Tip label={asset.file} align="start">
-          <button type="button" className="block w-full truncate text-left text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">{asset.file}</button>
+          <button type="button" className="block w-full truncate text-left text-xs font-bold">{asset.file}</button>
         </Tip>
         <div className="flex flex-wrap items-center gap-1">
           <SpecRow asset={asset} />
@@ -167,7 +185,7 @@ export function AssetCard({ asset, onAttach, onDelete, onRename, selectedIndex =
         </div>
         <p className="text-[10px] text-zinc-600 dark:text-zinc-400">
           {asset.probe?.durationSec ? `${asset.probe.durationSec}s · ` : ''}
-          {fmtBytes(asset.bytes)}
+          {isPdf ? pdfSize({ pages: asset.probe?.pages, bytes: asset.bytes }, t) : fmtBytes(asset.bytes)}
         </p>
         {used ? (
           <Tip label={asset.usedBy.map((u) => `${u.postId} · ${prettyCampaign(u.campaign)}${u.scheduledAt ? ` · ${fmtFull(u.scheduledAt)}` : ''}`).join(' / ')}>
@@ -181,7 +199,7 @@ export function AssetCard({ asset, onAttach, onDelete, onRename, selectedIndex =
         {/* "Posten" is the dominant action (item 12): a brand-filled, full-width primary.
             Rename + delete drop to quiet icon-only buttons beside it (mirroring the list row). */}
         <div className="flex items-center gap-1.5 pt-0.5">
-          {onAttach ? (
+          {onAttach && !isPdf ? (
             /* U: the per-card attach CTA is replaced by a selection checkbox, so the
                per-card control count is flat and one asset or twenty go the same way.
                The position number is the second, non-colour signal AND the order
@@ -199,7 +217,7 @@ export function AssetCard({ asset, onAttach, onDelete, onRename, selectedIndex =
               type="button"
               onClick={() => onRename(asset)}
               aria-label={t('assets.card.renameAria', { file: asset.file })}
-              className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-zinc-200/60 text-zinc-600 transition hover:bg-zinc-300/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-zinc-800/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60"
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-zinc-200/60 text-zinc-600 transition hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60"
             >
               <Pencil size={14} aria-hidden="true" />
             </button>
@@ -209,7 +227,7 @@ export function AssetCard({ asset, onAttach, onDelete, onRename, selectedIndex =
               type="button"
               onClick={() => onDelete(asset)}
               aria-label={t('assets.card.deleteAria', { file: asset.file })}
-              className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-red-500/10 text-red-600 transition hover:bg-red-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-red-300"
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-red-500/10 text-red-600 transition hover:bg-red-500/15 dark:text-red-300"
             >
               <Trash2 size={14} aria-hidden="true" />
             </button>
@@ -234,7 +252,7 @@ export function AssetRow({ asset, onAttach, onDelete, onRename, selectedIndex = 
       <CoverThumb media={asset} className="h-12 w-12 shrink-0 rounded-lg" />
       <div className="min-w-0 flex-1 space-y-1">
         <Tip label={asset.file} align="start">
-          <button type="button" className="block max-w-full truncate text-left text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">{asset.file}</button>
+          <button type="button" className="block max-w-full truncate text-left text-xs font-bold">{asset.file}</button>
         </Tip>
         <div className="flex flex-wrap items-center gap-1">
           <SpecRow asset={asset} />
@@ -253,12 +271,12 @@ export function AssetRow({ asset, onAttach, onDelete, onRename, selectedIndex = 
         </div>
         <p className="text-[10px] text-zinc-600 dark:text-zinc-400">
           {asset.probe?.durationSec ? `${asset.probe.durationSec}s · ` : ''}
-          {fmtBytes(asset.bytes)}
+          {isPdfAsset(asset) ? pdfSize({ pages: asset.probe?.pages, bytes: asset.bytes }, t) : fmtBytes(asset.bytes)}
           {asset.modifiedAt ? ` · ${t('assets.row.modified', { when: fmtFull(asset.modifiedAt) })}` : ''}
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
-        {onAttach ? (
+        {onAttach && !isPdfAsset(asset) ? (
           <span className="flex items-center gap-1.5">
             {selectedIndex > 0 ? (
               <span className="grid h-5 min-w-5 place-items-center rounded-full bg-brand px-1 text-[11px] font-bold text-white dark:bg-brand-light dark:text-zinc-900">{selectedIndex}</span>
@@ -271,7 +289,7 @@ export function AssetRow({ asset, onAttach, onDelete, onRename, selectedIndex = 
             type="button"
             onClick={() => onRename(asset)}
             aria-label={t('assets.card.renameAria', { file: asset.file })}
-            className="grid h-8 w-8 place-items-center rounded-lg bg-zinc-200/60 text-zinc-600 transition hover:bg-zinc-300/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-zinc-800/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60"
+            className="grid h-8 w-8 place-items-center rounded-lg bg-zinc-200/60 text-zinc-600 transition hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60"
           >
             <Pencil size={14} aria-hidden="true" />
           </button>
@@ -281,7 +299,7 @@ export function AssetRow({ asset, onAttach, onDelete, onRename, selectedIndex = 
             type="button"
             onClick={() => onDelete(asset)}
             aria-label={t('assets.card.deleteAria', { file: asset.file })}
-            className="grid h-8 w-8 place-items-center rounded-lg bg-red-500/10 text-red-600 transition hover:bg-red-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-red-300"
+            className="grid h-8 w-8 place-items-center rounded-lg bg-red-500/10 text-red-600 transition hover:bg-red-500/15 dark:text-red-300"
           >
             <Trash2 size={14} aria-hidden="true" />
           </button>
@@ -297,6 +315,7 @@ export default function Assets({ onAttach }) {
   const confirm = useConfirm();
   const prompt = usePrompt();
   const { data, isLoading, isError } = useAssets(true);
+  const betas = useBetas();
   const loadError = isError || Boolean(data?.error);
   // B9: the canonical media directory the server reports for the active client.
   // The Attach CTA builds `${dir}/${file}` from this so the seeded path matches
@@ -304,7 +323,7 @@ export default function Assets({ onAttach }) {
   const dir = data?.dir || '';
   const [q, setQ] = useState('');
   const [folder, setFolder] = useState('all');
-  const [mediaType, setMediaType] = useState('all'); // 'all' | 'image' | 'video'
+  const [mediaType, setMediaType] = useState('all'); // 'all' | 'image' | 'video' | 'pdf'
   const [sort, setSort] = useState('newest'); // newest | oldest | largest | smallest
   // A4: persisted grid<->list view, mirroring the studio-theme / pendpost-locale
   // idiom (read once from localStorage, persisted in an effect below). Guarded like
@@ -331,7 +350,8 @@ export default function Assets({ onAttach }) {
         if (q && !a.file.toLowerCase().includes(q.toLowerCase())) return false;
         // Media-type filter (A4): narrow to images or videos by kind.
         if (mediaType === 'image' && !isImageAsset(a)) return false;
-        if (mediaType === 'video' && isImageAsset(a)) return false;
+        if (mediaType === 'video' && (isImageAsset(a) || isPdfAsset(a))) return false;
+        if (mediaType === 'pdf' && !isPdfAsset(a)) return false;
         if (folder === 'unused') return !(a.usedBy && a.usedBy.length);
         if (folder === 'used') return Boolean(a.usedBy && a.usedBy.length);
         if (['story-9x16', 'feed-4x5', 'square-1x1'].includes(folder)) return a.checks?.resolution === folder;
@@ -481,7 +501,7 @@ export default function Assets({ onAttach }) {
         <span className="flex-1" />
         <div className="relative">
           <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-500" aria-hidden="true" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('assets.search.placeholder')} aria-label={t('assets.search.placeholder')} className={`w-44 rounded-xl border-0 py-2 pl-8 pr-3 text-sm ${INNER_SURFACE} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('assets.search.placeholder')} aria-label={t('assets.search.placeholder')} className={`w-44 rounded-xl border-0 py-2 pl-8 pr-3 text-sm ${INNER_SURFACE}`} />
         </div>
         {/* A4: grid<->list segmented control. aria-pressed marks the active view
             (not color-only) and each button carries an explicit switch-to label. */}
@@ -492,7 +512,7 @@ export default function Assets({ onAttach }) {
               onClick={() => setView('grid')}
               aria-pressed={view === 'grid'}
               aria-label={t('assets.view.toGrid')}
-              className={`grid h-7 w-7 place-items-center rounded-lg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${view === 'grid' ? 'bg-brand text-white dark:bg-brand-light dark:text-zinc-900' : 'text-zinc-600 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:bg-zinc-700/60'}`}
+              className={`grid h-7 w-7 place-items-center rounded-lg transition ${view === 'grid' ? 'bg-brand text-white dark:bg-brand-light dark:text-zinc-900' : 'text-zinc-600 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:bg-zinc-700/60'}`}
             >
               <LayoutGrid size={14} aria-hidden="true" />
             </button>
@@ -503,17 +523,17 @@ export default function Assets({ onAttach }) {
               onClick={() => setView('list')}
               aria-pressed={view === 'list'}
               aria-label={t('assets.view.toList')}
-              className={`grid h-7 w-7 place-items-center rounded-lg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${view === 'list' ? 'bg-brand text-white dark:bg-brand-light dark:text-zinc-900' : 'text-zinc-600 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:bg-zinc-700/60'}`}
+              className={`grid h-7 w-7 place-items-center rounded-lg transition ${view === 'list' ? 'bg-brand text-white dark:bg-brand-light dark:text-zinc-900' : 'text-zinc-600 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:bg-zinc-700/60'}`}
             >
               <List size={14} aria-hidden="true" />
             </button>
           </Tip>
         </div>
-        <button type="button" onClick={openPicker} className="flex items-center gap-1.5 rounded-xl bg-brand px-3 py-2 text-sm font-bold text-white shadow-lg shadow-brand/20 transition hover:bg-brand/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-brand-light dark:text-zinc-900">
+        <button type="button" onClick={openPicker} className="flex items-center gap-1.5 rounded-xl bg-brand px-3 py-2 text-sm font-bold text-white shadow-lg shadow-brand/20 transition hover:bg-brand/90 dark:bg-brand-light dark:text-zinc-900">
           <Upload size={14} aria-hidden="true" />
           {t('assets.upload.button')}
         </button>
-        <input ref={inputRef} type="file" accept="video/*,image/png,image/jpeg" multiple className="hidden" aria-label={t('assets.upload.button')} onChange={(e) => { handleFiles(e.target.files); e.target.value = ''; }} />
+        <input ref={inputRef} type="file" accept={`video/*,image/png,image/jpeg,image/webp,image/gif${betas.on('linkedinFiles') ? ',application/pdf' : ''}`} multiple className="hidden" aria-label={t('assets.upload.button')} onChange={(e) => { handleFiles(e.target.files); e.target.value = ''; }} />
       </header>
 
       {/* A9: the dashed drop target appears ONLY while a drag is in flight, so it
@@ -543,7 +563,7 @@ export default function Assets({ onAttach }) {
                     type="button"
                     onClick={() => dismissUpload(u.name)}
                     aria-label={t('assets.upload.dismissAria', { name: u.name })}
-                    className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-300/60 hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200"
+                    className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-300/60 hover:text-zinc-600 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200"
                   >
                     <X size={11} aria-hidden="true" />
                   </button>
@@ -570,6 +590,7 @@ export default function Assets({ onAttach }) {
           <FilterChip active={mediaType === 'all'} onClick={() => setMediaType('all')} label={t('assets.filter.all')} />
           <FilterChip active={mediaType === 'image'} onClick={() => setMediaType('image')} icon={ImageIcon} label={t('assets.filter.image')} />
           <FilterChip active={mediaType === 'video'} onClick={() => setMediaType('video')} icon={Film} label={t('assets.filter.video')} />
+          {assets.some(isPdfAsset) ? <FilterChip active={mediaType === 'pdf'} onClick={() => setMediaType('pdf')} icon={FileText} label={t('net.pdf.badge')} /> : null}
         </div>
         <span className="flex-1" />
         {/* A4: sort control. */}
@@ -581,7 +602,7 @@ export default function Assets({ onAttach }) {
             onChange={(e) => setSort(e.target.value)}
             aria-label={t('assets.sort.label')}
             wrapClassName="w-auto"
-            className={`${TAP_TARGET} rounded-lg px-2 py-1 text-[11px] font-bold ${FIELD_SURFACE} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`}
+            className={`${TAP_TARGET} rounded-lg px-2 py-1 text-[11px] font-bold ${FIELD_SURFACE}`}
           >
             <option value="newest">{t('assets.sort.newest')}</option>
             <option value="oldest">{t('assets.sort.oldest')}</option>
@@ -622,7 +643,7 @@ export default function Assets({ onAttach }) {
             <button
               type="button"
               onClick={clearSelection}
-              className="rounded-lg px-2 py-1 text-[11px] font-bold text-zinc-600 transition hover:bg-zinc-300/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60"
+              className="rounded-lg px-2 py-1 text-[11px] font-bold text-zinc-600 transition hover:bg-zinc-300/60 dark:text-zinc-400 dark:hover:bg-zinc-700/60"
             >
               {t('assets.select.clear')}
             </button>
@@ -630,7 +651,7 @@ export default function Assets({ onAttach }) {
               type="button"
               onClick={attachSelected}
               aria-disabled={overCap ? true : undefined}
-              className={`flex items-center gap-1.5 rounded-lg bg-brand px-2.5 py-1.5 text-xs font-bold text-white shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-brand-light dark:text-zinc-900 ${overCap ? 'cursor-not-allowed opacity-40' : 'hover:bg-brand/90 dark:hover:bg-brand-light/90'}`}
+              className={`flex items-center gap-1.5 rounded-lg bg-brand px-2.5 py-1.5 text-xs font-bold text-white shadow-sm transition dark:bg-brand-light dark:text-zinc-900 ${overCap ? 'cursor-not-allowed opacity-40' : 'hover:bg-brand/90 dark:hover:bg-brand-light/90'}`}
             >
               <Plus size={14} aria-hidden="true" />
               {visibleSelected.length === 1 ? t('assets.select.attachOne') : t('assets.select.attachAlbum', { n: visibleSelected.length })}
@@ -682,7 +703,7 @@ export default function Assets({ onAttach }) {
               <button
                 type="button"
                 onClick={() => { setQ(''); setFolder('all'); setMediaType('all'); }}
-                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold text-brand transition hover:bg-brand/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light"
+                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold text-brand transition hover:bg-brand/5 dark:text-brand-light"
               >
                 <X size={12} aria-hidden="true" />
                 {t('assets.clearFilters')}

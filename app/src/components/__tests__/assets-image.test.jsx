@@ -50,6 +50,7 @@ const VIDEO_ASSET = {
 let assetsData;
 
 vi.mock('../../lib/api.js', () => ({
+  useConfig: () => ({ data: { rev: 'c1', posting: {} } }),
   useAssets: () => ({ data: assetsData, isLoading: false, isError: false }),
   uploadAssetFile: vi.fn(() => Promise.resolve({ ok: true })),
   deleteAsset: vi.fn(() => Promise.resolve({ ok: true })),

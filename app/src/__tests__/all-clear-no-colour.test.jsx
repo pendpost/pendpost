@@ -51,7 +51,10 @@ const ALLOWED = {
   'components/ui/ActionButton.jsx': 'the approve ACTION button and the transient success flash after a click',
   'components/ui/Button.jsx': 'the success ACTION button variant',
   'components/LateApproveChoice.jsx': 'the send-now APPROVE action of the late-approve choice (P1), the ActionButton approve green',
-  'components/Insights.jsx': 'data direction (a metric went up), not a status',
+  'components/insights/parts.jsx': 'data direction (more than in the period before), not a status; as in the mockup he picked on 2026-12-29',
+  'components/insights/Posts.jsx': 'data direction (clearly above what is typical), not a status; as in the mockup he picked on 2026-12-29',
+  'components/insights/MetricChips.jsx': 'data direction (a metric went up), not a status',
+  'lib/betterTime.js': 'data direction (a posting time did better than the usual), the owner\'s pick of 2026-12-29',
   'components/Composer.jsx': 'per-upload "done" check right after the owner uploads (transient)',
   'components/Assets.jsx': 'per-upload "done" check right after the owner uploads (transient)',
   'components/CommentsPanel.jsx': '"gesendet" right after the owner sends a comment (transient)',
@@ -68,6 +71,7 @@ const ALLOWED = {
   // sidebar Delivery card and the header ConnectionStatus button both paint their dot through
   // this one component, so it is the single exception; nothing else gets green back.
   'components/DeliveryGlyph.jsx': 'owner decision 2026-11-01, green dot on the delivery indicator only (q4 a)',
+  'components/bulk/ChangeView.jsx': 'the new words beside the old ones in a before and after (owner pick 2026-12-29, "In the list")',
   'lib/format.js': 'the post LIFECYCLE palette (in motion, published) shared by the planner views',
 };
 

@@ -183,6 +183,16 @@ try {
   h.at(11); h.flush();
   ok(h.calls.apply.length === 1 && h.timers.length === 1, 'the loop ticks on its own and keeps itself scheduled');
 
+  // The publish tick has the same minute rhythm: a check that meets it must not wait a whole
+  // minute, or it meets it for ever and the update never comes (live app, 28.12.2026).
+  h = harness();
+  h.u.start();
+  h.at(0); h.flush();
+  h.at(11); h.setBusy('publishing'); h.flush();
+  ok(h.calls.apply.length === 0 && h.timers[0].ms <= 5_000, 'a check during a publish run looks again within seconds');
+  h.setBusy(null); h.flush();
+  ok(h.calls.apply.length === 1 && h.timers[0].ms === 60_000, 'and applies as soon as the run is over');
+
   h = harness({ blocked: true });
   h.u.start();
   ok(h.timers.length === 0, 'a read-only dev / mock instance never starts the loop');

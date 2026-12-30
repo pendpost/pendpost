@@ -90,7 +90,7 @@ try {
   // Answered and resolved items stay valid targets: the capture ledger outlives the inbox row.
   const { resolveComment } = await import('../lib/comment-watch.mjs');
   resolveComment({ key: 'reddit::t1_lurker', reason: 'replied' });
-  ok((await queue({ parentExternalId: 't1_lurker' })).ok, 'a captured reply the owner already resolved can still be threaded under');
+  ok((await queue({ parentExternalId: 't1_lurker', text: 'One more thing: teams share one calendar.' })).ok, 'a captured reply the owner already resolved can still be threaded under');
 
   // Another signal's captured ids do not open this one.
   await radarIngest({ actor: 'agent:claude', queryId: 'q1', signals: [

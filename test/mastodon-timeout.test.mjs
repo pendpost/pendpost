@@ -33,6 +33,22 @@ try {
   fs.writeFileSync(path.join(clientRoot('default'), '.env'), 'MASTODON_INSTANCE_URL=https://masto.example\nMASTODON_ACCESS_TOKEN=tok123\n', { mode: 0o600 });
 
   const { masto, uploadMedia } = await import('../scripts/mastodon-social.mjs');
+  // media-alt: the picture's own description goes out, not the post's title.
+  {
+    const MEDIA_FOR_ALT = path.join(WS, 'alt.jpg');
+    fs.writeFileSync(MEDIA_FOR_ALT, 'x');
+    const real = globalThis.fetch;
+    const sent = [];
+    globalThis.fetch = async (_u, init) => { sent.push(init.body.get('description')); return new Response(JSON.stringify({ id: '1', url: 'https://example.social/1' }), { status: 200, headers: { 'content-type': 'application/json' } }); };
+    try {
+      await uploadMedia(MEDIA_FOR_ALT, { title: 'Spring sale', altText: ' A red bicycle ' });
+      await uploadMedia(MEDIA_FOR_ALT, { title: 'Spring sale' });
+      await uploadMedia(MEDIA_FOR_ALT, { altText: 'a'.repeat(2000) });
+    } finally { globalThis.fetch = real; }
+    ok(sent[0] === 'A red bicycle', 'mastodon: altText is the description');
+    ok(sent[1] === 'Spring sale', 'mastodon: without one the title still stands in, as before');
+    ok(sent[2].length === 1500, 'mastodon: cut at the 1500 characters it accepts');
+  }
 
   // ---- happy path still works after the AbortController refactor ------------------------
   global.fetch = () => okRes({ id: '42', url: 'https://masto.example/media/42.jpg' });

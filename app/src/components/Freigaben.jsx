@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, XCircle, Inbox, Archive, CalendarDays, Info, CornerUpLeft, ExternalLink, ArrowUpDown, SlidersHorizontal, Send, Bot, Copy, Check, Link2, TriangleAlert, Ban } from 'lucide-react';
 import { approvePost, rejectPost, markPosted, useAccounts, usePendpostHealth, useConfig, usePlatformValidate, agentFixPost, getAgentFixes } from '../lib/api.js';
-import { fmtRowWhen, fmtFull, prettyCampaign, comparePostDate, matchesFilters, collectThread, redditPostReadiness, readinessAdvisoryText, unconnectedLanes, isActionable, nextActorOf, postDisplayState, effectiveLaneText, handOffTarget, isAbsoluteHttpUrl, postPublishedTitle, postCaptionRun, gridDisplayAspect, isImageMedia, hasVisual, rowTypeLabel } from '../lib/format.js';
+import { fmtRowWhen, fmtFull, prettyCampaign, comparePostDate, matchesFilters, collectThread, redditPostReadiness, readinessAdvisoryText, unconnectedLanes, isActionable, nextActorOf, postDisplayState, handOffText, handOffTarget, isAbsoluteHttpUrl, postPublishedTitle, postCaptionRun, gridDisplayAspect, isImageMedia, hasVisual, rowTypeLabel } from '../lib/format.js';
 import { postIssue } from '../lib/postIssue.js';
 import IssueFixButton, { fixLabel, agentAvailable } from './IssueFixButton.jsx';
-import { CoverThumb, LinkCardPreview, showsLinkedinCard, PlatformIcons, NextActorChip, StatusPill, PLATFORM_META, INNER_SURFACE, Skeleton, SelectAllControl, Segmented } from './ui.jsx';
+import { CoverThumb, LinkCards, showsLinkCard, PlatformIcons, NextActorChip, StatusPill, PLATFORM_META, INNER_SURFACE, Skeleton, SelectAllControl, Segmented } from './ui.jsx';
+import { PdfSign, PostSigns } from './NetPost.jsx';
+import { PeopleSign } from './InstagramPeople.jsx';
 import { ClientAvatar } from './ClientSwitcher.jsx';
 import { PROJECT_CHIP, SELECTED_TINT, TAP_TARGET, BTN_ICON } from './ui/recipes.js';
 import { ShortcutList } from './ui/ShortcutList.jsx';
@@ -342,9 +344,8 @@ function ApprovalCard({ post, posts = [], onOpen, onEdit = null, selected, onTog
   const onCardHandOff = async () => {
     setError(null);
     // The lane's effective text (same override precedence the engines publish);
-    // several offline lanes falling back to the shared caption (PostDetail's rule).
-    const texts = [...new Set(offlineLanes.map((p) => effectiveLaneText(post, p)))];
-    const text = texts.length === 1 ? texts[0] : (post.caption || '').trim();
+    // lanes whose texts differ come each under its name (handOffText).
+    const text = handOffText(post, offlineLanes, (p) => PLATFORM_META[p]?.label || p);
     try {
       if (text) await navigator.clipboard.writeText(text);
     } catch (err) {
@@ -453,7 +454,7 @@ function ApprovalCard({ post, posts = [], onOpen, onEdit = null, selected, onTog
         type="button"
         onClick={onCardHandOff}
         aria-live="polite"
-        className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-sky-500/15 px-2.5 py-1.5 text-center text-xs font-bold text-sky-700 transition hover:bg-sky-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-sky-300`}
+        className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-sky-500/15 px-2.5 py-1.5 text-center text-xs font-bold text-sky-700 transition hover:bg-sky-500/25 dark:text-sky-300`}
       >
         {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
         {handOffLabel}
@@ -480,7 +481,7 @@ function ApprovalCard({ post, posts = [], onOpen, onEdit = null, selected, onTog
           <button
             type="button"
             onClick={() => { setHandOffUrl(post.externalUrl || ''); setHandedOff(true); }}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-zinc-500 transition hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-200"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-zinc-500 transition hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200"
           >
             <Link2 size={13} aria-hidden="true" />{t('approvals.card.fixLink')}
           </button>
@@ -604,7 +605,7 @@ function ApprovalCard({ post, posts = [], onOpen, onEdit = null, selected, onTog
         const tip = t('listBulk.reason.offline', { lanes: PLATFORM_META[l]?.label || l });
         return (
           <Tip key={l} label={tip}>
-            <span tabIndex={0} aria-label={tip} className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-900/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-white/10">
+            <span tabIndex={0} aria-label={tip} className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-900/5 dark:bg-white/10">
               <PlatformGlyph platform={l} off />
             </span>
           </Tip>
@@ -664,6 +665,7 @@ function ApprovalCard({ post, posts = [], onOpen, onEdit = null, selected, onTog
   const metaLine = (
     <span data-row-meta="" className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-zinc-600 dark:text-zinc-300">
       <PlatformIcons platforms={metaPlatforms} />
+      <PostSigns post={post} people={false} />
       <Tip label={whenTip}>
         <span className="whitespace-nowrap font-semibold tabular-nums">{when}</span>
       </Tip>
@@ -673,6 +675,8 @@ function ApprovalCard({ post, posts = [], onOpen, onEdit = null, selected, onTog
       {clientChip}
       <ReviewStatusChip post={post} />
       {statusChip}
+      <PdfSign post={post} />
+      <PeopleSign post={post} full />
     </span>
   );
 
@@ -703,7 +707,7 @@ function ApprovalCard({ post, posts = [], onOpen, onEdit = null, selected, onTog
     <button
       type="button"
       onClick={() => onOpen(post)}
-      className="flex w-full min-w-0 cursor-pointer flex-col gap-1.5 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+      className="flex w-full min-w-0 cursor-pointer flex-col gap-1.5 rounded-lg text-left"
     >
       {metaLine}
       {titleLine}
@@ -772,9 +776,10 @@ function ApprovalCard({ post, posts = [], onOpen, onEdit = null, selected, onTog
           <button
             type="button"
             onClick={() => onOpen(post)}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-lg text-left text-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-lg text-left text-[13px]"
           >
             <PlatformIcons platforms={post.platforms} />
+            <PostSigns post={post} people={false} />
             <span className="shrink-0 text-zinc-600 dark:text-zinc-400">{rowTypeLabel(t, post.type)}</span>
             {title ? <span data-row-title="" className="min-w-0 truncate font-bold">{title}</span> : null}
             <ReviewStatusChip post={post} />
@@ -789,6 +794,8 @@ function ApprovalCard({ post, posts = [], onOpen, onEdit = null, selected, onTog
             </span>
           ) : null}
           {statusLine ? <div className="flex basis-full">{statusLine}</div> : null}
+          <PdfSign post={post} />
+          <PeopleSign post={post} full />
         </div>
         {handOffCapture}
         {blockerBelow}
@@ -809,7 +816,7 @@ function ApprovalCard({ post, posts = [], onOpen, onEdit = null, selected, onTog
       onKeyDown={onCardKeyDown}
       aria-keyshortcuts={actionable ? 'a r' : undefined}
       style={{ transform: cleared ? 'translateY(-6px) scale(.99)' : 'none', transition: 'transform .6s cubic-bezier(.32,.72,0,1)' }}
-      className={`group flex items-start gap-3 transition focus-within:ring-2 focus-within:ring-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand hover:ring-brand/40 sm:gap-4 ${rowSurface(selected)} ${compact ? 'rounded-lg px-3 py-2.5' : 'rounded-xl p-3'}`}
+      className={`group flex items-start gap-3 transition hover:ring-brand/40 sm:gap-4 ${rowSurface(selected)} ${compact ? 'rounded-lg px-3 py-2.5' : 'rounded-xl p-3'}`}
     >
       {checkbox}
       {/* Media first (mockup A): the eye scans the left edge, and the picture is how a post
@@ -833,10 +840,10 @@ function ApprovalCard({ post, posts = [], onOpen, onEdit = null, selected, onTog
         ) : (
           <>
             {textColumn}
-            {/* The LinkedIn card exists only where LinkedIn builds one: a LinkedIn text post WITH
-                a link (the engine's article branch). Everything else (a Reddit or X text post, a
+            {/* A link card exists only where the network builds one: a LinkedIn or Facebook text
+                post WITH a link. Everything else (a Reddit or X text post, a
                 plain LinkedIn post, a Radar reply) publishes without a card. */}
-            {showsLinkedinCard(post) && !post.radarReplyTo ? <LinkCardPreview image={post.image} title={post.title} link={post.link} /> : null}
+            {showsLinkCard(post) && !post.radarReplyTo ? <LinkCards post={post} /> : null}
             <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-1">
               {/* The interactive badges (archived / warmth advisory): each is an IconBadge WITH a
                   label, so each is a real <button> and belongs HERE, a SIBLING of the open-detail
@@ -854,7 +861,7 @@ function ApprovalCard({ post, posts = [], onOpen, onEdit = null, selected, onTog
                   <button
                     type="button"
                     onClick={() => onSelectThread(post)}
-                    className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold text-zinc-600 ring-1 ring-zinc-900/10 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:ring-white/10 dark:hover:bg-zinc-700/60"
+                    className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold text-zinc-600 ring-1 ring-zinc-900/10 transition hover:bg-zinc-200/60 dark:text-zinc-400 dark:ring-white/10 dark:hover:bg-zinc-700/60"
                   >
                     <CornerUpLeft size={11} aria-hidden="true" /> {t('approvals.thread.partOf', { count: thread.length })}
                   </button>
@@ -953,7 +960,7 @@ function CrossPostGroup({ posts, focused, registerRef, onArrowNav, onActed, onOp
       data-selected={groupSelected ? '' : undefined}
       onKeyDown={onKeyDown}
       aria-keyshortcuts={approvable.length ? 'a' : undefined}
-      className={`group flex items-start gap-3 transition focus-within:ring-2 focus-within:ring-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand hover:ring-brand/40 sm:gap-4 ${rowSurface(groupSelected)} ${compact ? 'rounded-lg px-3 py-2.5' : 'rounded-xl p-3'}`}
+      className={`group flex items-start gap-3 transition hover:ring-brand/40 sm:gap-4 ${rowSurface(groupSelected)} ${compact ? 'rounded-lg px-3 py-2.5' : 'rounded-xl p-3'}`}
     >
       {approvable.length ? (
         <span className="flex h-5 w-4 shrink-0 items-center">
@@ -973,7 +980,7 @@ function CrossPostGroup({ posts, focused, registerRef, onArrowNav, onActed, onOp
           <button
             type="button"
             onClick={() => onOpen(lead)}
-            className="flex min-w-0 flex-1 basis-full cursor-pointer flex-col gap-1.5 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand sm:basis-0"
+            className="flex min-w-0 flex-1 basis-full cursor-pointer flex-col gap-1.5 rounded-lg text-left sm:basis-0"
           >
             <span data-row-meta="" className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-zinc-600 dark:text-zinc-300">
               <span>{t(isImageMedia(first.media) ? 'type.image' : 'type.video')}</span>
@@ -1526,7 +1533,7 @@ export default function Freigaben({ campaigns, onOpen, onEdit, clientName = '', 
                   the causes a hover away. */}
               {selSkipped ? (
                 <Tip label={skipTip}>
-                  <span data-bulk-skip="" tabIndex={0} aria-label={skipTip} className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl px-1.5 text-xs font-bold tabular-nums text-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400">
+                  <span data-bulk-skip="" tabIndex={0} aria-label={skipTip} className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl px-1.5 text-xs font-bold tabular-nums text-zinc-500 dark:text-zinc-400">
                     <Ban size={14} className="text-amber-700 dark:text-amber-400" aria-hidden="true" />
                     {selSkipped}
                   </span>
@@ -1652,7 +1659,7 @@ export default function Freigaben({ campaigns, onOpen, onEdit, clientName = '', 
       ) : items.length ? (
         // No scroll box of its own: the list grows and the app's one scroller (<main>)
         // moves it, so the sticky toolbar above pins to the top of the page. p-1 keeps
-        // the focus ring (ring-2) room at the edges. items-start: each card keeps its own
+        // the selected ring (ring-2) room at the edges. items-start: each card keeps its own
         // height, so a short card beside a tall one is never stretched into an empty band.
         <ul
           role="list"
@@ -1755,7 +1762,7 @@ export default function Freigaben({ campaigns, onOpen, onEdit, clientName = '', 
               <button
                 type="button"
                 onClick={() => onNavigate('planner')}
-                className="inline-flex items-center gap-1 rounded text-xs font-bold text-brand transition hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light"
+                className="inline-flex items-center gap-1 rounded text-xs font-bold text-brand transition hover:underline dark:text-brand-light"
               >
                 <CalendarDays size={13} aria-hidden="true" />
                 {t('approvals.empty.openPlanner')}

@@ -66,7 +66,8 @@ import { resolveMode, isMockableCommand } from '../lib/mode.mjs';
 import { enforceCeremonyClient } from '../lib/cli-client.mjs';
 import { handOffAfterCeremony } from '../lib/cli-cloud-handoff.mjs';
 import { resolveCredential } from '../lib/cli-prompt.mjs';
-import { recordAttempt } from '../lib/publish-hold.mjs';
+import { holdStops, recordAttempt } from '../lib/publish-hold.mjs';
+import { sendBlind } from '../lib/lost-answer.mjs';
 import { measurableInsightsPosts } from '../lib/insights-window.mjs';
 import { runMockCommand } from '../lib/drivers/mock-driver.mjs';
 import { isPollPost, pollOptions, pollDurationMinutes, pollBlocker, pollBlockRow, POLL_LANE_LIMITS } from '../lib/poll.mjs';
@@ -76,6 +77,7 @@ import { oauth1Header } from '../lib/x-oauth1.mjs';
 import { xWeightedLength, xPostLimit } from '../lib/x-text.mjs';
 import { loadState, xSubscriptionType } from '../lib/state.mjs';
 import { envPath, describeFetchFailure, isFetchFailure } from '../lib/util.mjs';
+import { effectiveLaneText } from '../lib/capabilities.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // The .env lives in the ACTIVE client subtree, resolved by the shared envPath()
@@ -579,7 +581,7 @@ const isX = (post) => (post.platforms || []).includes('x');
 const isTextPost = (post) => post.type === 'text';
 // Tweet text: the per-platform xCaption override (capped at the account's post limit) falls back to the
 // shared caption - same additive pattern LinkedIn uses for liDescription.
-const tweetText = (post) => (post.xCaption || post.caption || '').trim();
+const tweetText = (post) => effectiveLaneText(post, 'x');
 
 // ---------- commands ----------
 
@@ -721,10 +723,11 @@ async function cmdPublishDue(args) {
     if (!isX(post)) continue;
     if (post.executionMode !== 'fully-scheduled') continue;
     if (post.status !== 'planned') continue;
+    if (post.xPostId) continue; // out already; the post is still open for another network
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI runs; the scheduler's lanesOwed already drops a
     // held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'x')) {
       console.log(`[skip] ${post.id}: publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry.`);
       continue;
     }
@@ -756,7 +759,7 @@ async function cmdPublishDue(args) {
       try {
         // createTweet sets body.reply = { in_reply_to_tweet_id } from its 4th arg - the signal's
         // externalId IS the parent tweet id. No media, no reply_settings on a radar reply.
-        const tweetId = await createTweet(body, null, token, String(rr.externalId));
+        const tweetId = await sendBlind({ abs, post, lane: 'x', idField: 'xPostId', call: () => createTweet(body, null, token, String(rr.externalId)) });
         post.xPostId = tweetId;
         post.status = 'posted';
         post.postedAt = new Date(now).toISOString();
@@ -768,7 +771,7 @@ async function cmdPublishDue(args) {
       } catch (err) {
         const status = err && err.status;
         const gone = status === 404; // a deleted/unavailable parent tweet - TERMINAL, never re-fired
-        const code = gone ? 'radar_target_gone' : ((status === 401 || status === 403) ? 'needs_scope' : 'engine_failure');
+        const code = gone ? 'radar_target_gone' : ((status === 401 || status === 403) ? 'needs_scope' : err.publishCode || 'engine_failure');
         if (gone) post.radarReplyState = 'target_gone';
         appendAttempt(post, { ts: new Date().toISOString(), platform: 'x', action: 'publish', ok: false, errorCode: code, errorMessage: String(err.message || err).slice(0, 300), lateMin: 0, actor: ACTOR });
         await savePlan(abs, plan, [post.id]);
@@ -907,7 +910,7 @@ async function cmdPublishDue(args) {
       // create values; this just neutralizes any pre-spec-25-fix stored 'everyone'.
       const replySettings = post.xReplySettings && post.xReplySettings !== 'everyone' ? post.xReplySettings : null;
       const poll = pollPost ? { options: pollOptions(post), durationMinutes: pollDurationMinutes(post) } : null;
-      const tweetId = await createTweet(text, mediaId, token, replyToTweetId, replySettings, poll, mediaIds);
+      const tweetId = await sendBlind({ abs, post, lane: 'x', idField: 'xPostId', call: () => createTweet(text, mediaId, token, replyToTweetId, replySettings, poll, mediaIds) });
 
       post.xPostId = tweetId;
       post.status = 'posted';
@@ -929,7 +932,7 @@ async function cmdPublishDue(args) {
       // engine_failure: their message-based handling downstream is unchanged.
       const code = err.status === 402 || /HTTP 402/.test(String(err.message || '')) ? 'credits'
         : (err.mediaUpload && UPLOAD_REFUSAL_STATUS.has(err.status)) ? 'media_upload_rejected'
-        : 'engine_failure';
+        : err.publishCode || 'engine_failure';
       appendAttempt(post, { ts: new Date().toISOString(), platform: 'x', action: 'publish', ok: false, errorCode: code, errorMessage: err.message.slice(0, 300), lateMin, actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
       RUN.results.push({ postId: post.id, platform: 'x', action: 'publish', ok: false, errorCode: code, errorMessage: err.message.slice(0, 300) });
@@ -1305,7 +1308,7 @@ export async function xReply(args = {}) {
     return { ok: true, id, platform: 'x', results: [{ platform: 'x', action: 'reply', ok: true, id }] };
   } catch (err) {
     const code = inboundErrorCode(err);
-    return { ok: false, error: String(err.message || err).slice(0, 300), code, platform: 'x', results: [] };
+    return { ok: false, error: describeFetchFailure(err).slice(0, 300), code, platform: 'x', results: [] };
   }
 }
 
@@ -1330,7 +1333,7 @@ export async function xDm(args = {}) {
     return { ok: true, id, platform: 'x', results: [{ platform: 'x', action: 'dm', ok: true, id }] };
   } catch (err) {
     const code = inboundErrorCode(err);
-    return { ok: false, error: String(err.message || err).slice(0, 300), code, platform: 'x', results: [] };
+    return { ok: false, error: describeFetchFailure(err).slice(0, 300), code, platform: 'x', results: [] };
   }
 }
 

@@ -128,7 +128,7 @@ function ExchangeRow({ ex, fallbackLane, t }) {
           href={ex.permalink}
           target="_blank"
           rel="noopener noreferrer"
-          className="mt-0.5 inline-flex shrink-0 items-center gap-0.5 text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light"
+          className="mt-0.5 inline-flex shrink-0 items-center gap-0.5 text-brand hover:underline dark:text-brand-light"
         >
           <ExternalLink size={11} aria-hidden="true" /> {t('engager.popover.viewThread')}
         </a>
@@ -174,7 +174,7 @@ export default function HistoryPopover({ record, lane, handle, suggestions = [],
             type="button"
             onClick={onClose}
             aria-label={t('engager.popover.close')}
-            className="rounded-lg p-1 text-zinc-600 hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-100"
+            className="rounded-lg p-1 text-zinc-600 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-100"
           >
             <X size={13} aria-hidden="true" />
           </button>
@@ -227,7 +227,7 @@ export default function HistoryPopover({ record, lane, handle, suggestions = [],
           type="button"
           onClick={onClose}
           aria-label={t('engager.popover.close')}
-          className="shrink-0 rounded-lg p-1 text-zinc-600 hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-100"
+          className="shrink-0 rounded-lg p-1 text-zinc-600 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-100"
         >
           <X size={13} aria-hidden="true" />
         </button>
@@ -243,7 +243,7 @@ export default function HistoryPopover({ record, lane, handle, suggestions = [],
         <button
           type="button"
           onClick={() => setShown((n) => n + PAGE)}
-          className="text-[11px] font-bold text-zinc-600 hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-100"
+          className="text-[11px] font-bold text-zinc-600 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-100"
         >
           {t('engager.popover.loadMore', { n: Math.min(PAGE, remaining) })}
         </button>
@@ -265,7 +265,7 @@ export default function HistoryPopover({ record, lane, handle, suggestions = [],
                   type="button"
                   onClick={() => runLinkAction(unlinkEngagers, l)}
                   disabled={busy}
-                  className="inline-flex shrink-0 items-center gap-1 font-bold text-zinc-600 hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 dark:text-zinc-400 dark:hover:text-zinc-100"
+                  className="inline-flex shrink-0 items-center gap-1 font-bold text-zinc-600 hover:text-zinc-800 disabled:opacity-50 dark:text-zinc-400 dark:hover:text-zinc-100"
                 >
                   <Unlink size={11} aria-hidden="true" /> {t('engager.popover.unlink')}
                 </button>
@@ -292,7 +292,7 @@ export default function HistoryPopover({ record, lane, handle, suggestions = [],
                     type="button"
                     onClick={() => runLinkAction(linkEngagers, s)}
                     disabled={busy}
-                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 dark:text-brand-light"
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-brand hover:underline disabled:opacity-50 dark:text-brand-light"
                   >
                     <Link2 size={11} aria-hidden="true" /> {t('engager.popover.linkConfirm')}
                   </button>
@@ -300,7 +300,7 @@ export default function HistoryPopover({ record, lane, handle, suggestions = [],
                     type="button"
                     onClick={() => runLinkAction(dismissLinkGuess, s)}
                     disabled={busy}
-                    className="text-[11px] font-bold text-zinc-600 hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 dark:text-zinc-400 dark:hover:text-zinc-100"
+                    className="text-[11px] font-bold text-zinc-600 hover:text-zinc-800 disabled:opacity-50 dark:text-zinc-400 dark:hover:text-zinc-100"
                   >
                     {t('engager.popover.linkIgnore')}
                   </button>
@@ -327,7 +327,7 @@ export default function HistoryPopover({ record, lane, handle, suggestions = [],
               <button
                 type="button"
                 onClick={() => { setConfirming(false); setError(null); }}
-                className="rounded-lg px-2 py-1 text-[11px] font-bold text-zinc-600 hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-100"
+                className="rounded-lg px-2 py-1 text-[11px] font-bold text-zinc-600 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-100"
               >
                 {t('engager.forget.cancel')}
               </button>
@@ -335,7 +335,7 @@ export default function HistoryPopover({ record, lane, handle, suggestions = [],
                 type="button"
                 onClick={runForget}
                 disabled={busy}
-                className={`inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-2 py-1 text-[11px] font-bold text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${DISABLED_PRIMARY}`}
+                className={`inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-2 py-1 text-[11px] font-bold text-white hover:opacity-90 ${DISABLED_PRIMARY}`}
               >
                 <Trash2 size={11} aria-hidden="true" /> {t('engager.forget.confirm')}
               </button>
@@ -345,7 +345,7 @@ export default function HistoryPopover({ record, lane, handle, suggestions = [],
           <button
             type="button"
             onClick={() => { setError(null); setConfirming(true); }}
-            className="inline-flex items-center gap-1.5 text-[11px] font-bold text-red-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-red-300"
+            className="inline-flex items-center gap-1.5 text-[11px] font-bold text-red-600 hover:underline dark:text-red-300"
           >
             <Trash2 size={11} aria-hidden="true" /> {t('engager.forget.action')}
           </button>
@@ -354,7 +354,7 @@ export default function HistoryPopover({ record, lane, handle, suggestions = [],
             type="button"
             onClick={() => setOverflowOpen(true)}
             aria-label={t('engager.popover.more')}
-            className="inline-flex items-center gap-1.5 text-[11px] font-bold text-zinc-600 hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-100"
+            className="inline-flex items-center gap-1.5 text-[11px] font-bold text-zinc-600 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-100"
           >
             <MoreHorizontal size={13} aria-hidden="true" />
           </button>

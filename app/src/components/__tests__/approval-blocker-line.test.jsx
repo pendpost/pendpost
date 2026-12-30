@@ -69,7 +69,6 @@ describe('ApprovalBlockerLine', () => {
       const b = screen.getByRole('button', { name });
       expect(b.textContent).toBe('');
       expect(b.className).toMatch(/h-10 w-10/);
-      expect(b.className).toMatch(/focus-visible:ring-2/);
     }
   });
 

@@ -4,8 +4,7 @@
 // the AI setup hero leads (copy one self-contained prompt into your LLM and get
 // guided), and every manual control - the editable identifier set, the GUI Connect
 // panel (ConnectPanel -> POST /api/connect, which delegates to the engine's own
-// connect command; the server never persists the secret), the terminal CLI and the
-// vendor playbook steps - sits behind ONE collapsed "Set up manually" expert
+// connect command; the server never persists the secret) and the vendor playbook steps - sits behind ONE collapsed "Set up manually" expert
 // disclosure. A connected card keeps identifiers behind the card collapse. A
 // Skip / Un-skip control maps to config_set set.posting.skippedPlatforms, and
 // Meta (Facebook is deny-by-default) gets an enable/disable policy toggle mapped
@@ -14,14 +13,17 @@
 // concurrency) and invalidates pendpost-health + config so the page reflects the
 // new state at once. Anti-slop: single-tone copy, font-bold max, tight tracking,
 // no all-caps prose - it mirrors Settings.jsx / Clients.jsx verbatim.
+import LoginEnd from './LoginEnd.jsx';
+import AgentLogin, { AGENT_HELP } from './AgentLogin.jsx';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, MinusCircle, PlusCircle, AlertCircle, ClipboardCopy, Check, Loader2, Terminal, ChevronDown, ChevronLeft, ExternalLink, RefreshCw, Bot, PauseCircle, PlayCircle, Clock, Lock, ShieldCheck, Cloud, CalendarClock, Laptop, ShieldAlert, BellOff, Radar as RadarIcon } from 'lucide-react';
 import { usePendpostHealth, usePlans, useConfig, saveConfig, recheckHealth, recheckAgent, connectAgent, adoptAgent, radarAgentScan, useAccounts, useSignals, setMetaLane, disconnectPlatform, useDiscover, useGbpMedia, useGbpAttributes, gbpMediaAdd, gbpAttributesSet, mastodonUpdateProfile, nostrUpdateProfile, telegramUpdateProfile, youtubeUpdateProfile, useBoards, usePinterestBoardSections, createPinterestBoard, createPinterestBoardSection, useGhostMembers, useGhostNewsletters, ghostNewsletterUpdate } from '../lib/api.js';
 import { useCapabilities, useCloud, useCloudClients } from '../lib/cloud.js';
 import { useT } from '../lib/i18n.js';
-import { fmtFull, fmtInt, platformEnabled, setupIdOf, isAbsoluteHttpUrl, GCP_APIS_CONSOLE_URL, WARMTH_MIN_AGE_DAYS, WARMTH_MIN_KARMA } from '../lib/format.js';
-import { AGENT_CONNECT, AGENT_CONNECT_JSON } from '../lib/agent-connect.js';
+import { fmtFull, fmtInt, fmtRelative, platformEnabled, setupIdOf, isAbsoluteHttpUrl, GCP_APIS_CONSOLE_URL, WARMTH_MIN_AGE_DAYS, WARMTH_MIN_KARMA } from '../lib/format.js';
+import { AGENT_CONNECT, AGENT_CONNECT_JSON, agentAddress, connectJson, connectLine } from '../lib/agent-connect.js';
+import { createAgentKey, removeAgentKey, useAgentKeys } from '../lib/ownerData.js';
 import { failureKey, humanizeAction, humanizeCheck, humanizeFailure } from '../lib/failureCopy.js';
 import { INNER_SURFACE, FIELD_SURFACE, FIELD, Skeleton, EYEBROW, PLATFORM_META } from './ui.jsx';
 import { IconBadge } from './ui/IconBadge.jsx';
@@ -38,7 +40,7 @@ import { usePrompt, useConfirm } from './ui/confirm.jsx';
 import { ConnectPanel, CONNECT_FIELDS, connectPlaceholder, IN_PLACE_RECONNECT_LANES } from './ConnectPanel.jsx';
 export { ConnectPanel, CONNECT_FIELDS, connectPlaceholder, IN_PLACE_RECONNECT_LANES };
 
-const BTN = `${TAP_TARGET} rounded-xl px-3 py-2 text-sm font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50`;
+const BTN = `${TAP_TARGET} rounded-xl px-3 py-2 text-sm font-bold transition disabled:opacity-50`;
 const BTN_BRAND = `${BTN} bg-brand text-white dark:bg-brand-light dark:text-zinc-900`;
 const BTN_GHOST = `${BTN} text-zinc-600 hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60`;
 // US-SET-20: recovery/create actions need VISIBLE chrome - a borderless ghost
@@ -183,9 +185,8 @@ const DISCOVER_LANES = ['x', 'youtube', 'discord', 'linkedin', 'wordpress', 'red
 // buildSetupPrompt - assemble a self-contained Claude-for-Chrome browser-driving
 // prompt for ONE lane from the card's in-scope playbook (lib/playbooks.mjs, arriving
 // via pendpost_health). Pure string build: no fetch, NO secrets. It reads only the
-// public playbook prose (portal, app, products, scopes, ordered steps) and the step's
-// own mint CLI; the owner runs that CLI locally so the token is minted in the terminal,
-// never by the agent. English by design - it is an agent instruction, the same
+// public playbook prose (portal, app, products, scopes, ordered steps); the owner types
+// the secret into the card's own form, so it never passes through the agent. English by design - it is an agent instruction, the same
 // authoritative vendor prose the playbook keeps English (see playbooks.mjs). Returns
 // null for a platform that models no playbook.
 // The credential-safety contract, shared VERBATIM by every prompt this file builds
@@ -194,7 +195,7 @@ const DISCOVER_LANES = ['x', 'youtube', 'discord', 'linkedin', 'wordpress', 'red
 // tempted to go looking for one, since it is debugging an auth failure.
 const CREDENTIAL_SAFETY = [
   'Credential safety (read first):',
-  '- NEVER read, type, paste, screenshot, or store any access token, client secret, refresh token, or system-user token. The secret is exchanged ONLY by the pendpost local CLI on my machine; it must never pass through you or this chat.',
+  '- NEVER read, type, paste, screenshot, or store any access token, client secret, refresh token, or system-user token. I type the secret into pendpost on my own computer myself; it must never pass through you or this chat.',
   '- I (the human) perform every login and consent screen myself. Pause and hand control back to me at each sign-in or "Allow"/"Authorize" gate.',
 ];
 
@@ -223,7 +224,7 @@ function buildSetupPrompt(label, playbook, platform) {
   const L = [];
   L.push(isStatic
     ? `You are helping me connect my ${label} account to pendpost, a local-first social media planner. Drive my browser to create the bot/webhook/app and reach the screen that shows its token or URL, then I will copy that value and paste it into the ${label} card in pendpost Setup myself.`
-    : `You are helping me connect my ${label} account to pendpost, a local-first social media planner. Drive my browser to create the developer app, then I will run one terminal command that mints the credential locally.`);
+    : `You are helping me connect my ${label} account to pendpost, a local-first social media planner. Drive my browser to create the developer app, then I will enter its details in the ${label} card in pendpost Setup myself.`);
   L.push('');
   L.push(...CREDENTIAL_SAFETY);
   L.push('');
@@ -245,12 +246,9 @@ function buildSetupPrompt(label, playbook, platform) {
     L.push(`${n++}. ${revalidateCloser(label, platform, 'If it shows failed, the value is wrong or expired. I create a fresh one, re-paste, then we re-validate.').join(' ')}`);
     return L.join('\n');
   }
-  L.push(`${n++}. When the portal shows a public App ID / Client ID (NOT a secret), tell me the value so I can paste it into the pendpost Setup page. Do not capture any secret.`);
-  if (mint.length) {
-    L.push(`${n++}. In my pendpost project directory I will run this in my terminal (the OAuth callback runs on localhost and writes my local .env; you do not run it and never see the token):`);
-    mint.forEach((cli) => L.push(`      ${cli}`));
-  }
-  L.push(`${n++}. After I confirm the command finished, ${revalidateCloser(label, platform, 'If it shows failed, the token is invalid or expired. I re-run the command above, then we re-validate.').join(' ')}`);
+  L.push(`${n++}. When the portal shows a public App ID / Client ID (NOT a secret), tell me the value. When it shows a secret or a token, stop and hand control back to me: I copy it myself.`);
+  L.push(`${n++}. Tell me to open "Set up manually" on the ${label} card in pendpost Setup, enter the values there and press Connect.${platform === 'meta' ? '' : ' pendpost then opens the sign-in page in my browser, where I allow access myself.'}`);
+  L.push(`${n++}. After I confirm that, ${revalidateCloser(label, platform, 'If it shows failed, a value is wrong or expired. I enter it again in the card, then we re-validate.').join(' ')}`);
   return L.join('\n');
 }
 
@@ -269,13 +267,12 @@ const BROKEN_STATE = {
     reasonKey: 'setup.reason.failed',
     revalidate: true,
     retry: 'If it still shows failed after that, the app itself is the problem, not the token. Go back to the portal and check the app is still live and its permissions were not revoked.',
-    diagnose: ({ label, connectAction, playbook }) => {
+    diagnose: ({ label, playbook }) => {
       const L = [`The most likely cause is an expired or revoked ${label} credential. Work through this in order:`];
-      L.push(`1. Re-mint the credential. In my pendpost project directory I will run this in my terminal (you do not run it and never see the token):`);
-      L.push(`      ${connectAction}`);
-      L.push('2. If that command itself errors, read its output to me and help me interpret it. Do not retry blindly.');
+      L.push(`1. Tell me to press "Reconnect" on the ${label} card in pendpost Setup and to enter the values or sign in again. I do that part myself; you never see the secret.`);
+      L.push('2. If the card shows an error after that, ask me to read it to you and help me understand it. Do not retry blindly.');
       if (playbook?.portalUrl) {
-        L.push(`3. If re-minting succeeds but the connection still fails, open ${playbook.portalUrl} and check: is the app still active, was it put into development mode, were its permissions revoked, did the account lose access to the asset?`);
+        L.push(`3. If that works but the connection still fails, open ${playbook.portalUrl} and check: is the app still active, was it put into development mode, were its permissions revoked, did the account lose access to the asset?`);
         if (playbook.scopes?.length) {
           L.push(`   The connection needs these permissions: ${playbook.scopes.join(' ')}. Tell me which are missing rather than changing anything yourself.`);
         }
@@ -315,9 +312,9 @@ const BROKEN_STATE = {
 // is that this one leads with the OBSERVED state (the probe's own verdict + detail +
 // timestamp), because that diagnostic is the thing the owner cannot see and the agent
 // cannot guess. Pure string build: no fetch, NO secrets - it carries the public probe
-// prose and the mint CLI only. English by design, like buildSetupPrompt: it is an
+// prose only. English by design, like buildSetupPrompt: it is an
 // agent instruction, not UI copy. Returns null for a state that is not broken.
-function buildFixPrompt({ label, platform, validation, connectAction, playbook }) {
+function buildFixPrompt({ label, platform, validation, playbook }) {
   const def = BROKEN_STATE[validation?.state];
   // No diagnose steps -> this state has nothing to hand an agent (unproven). Returning null here makes the BUILDER the single source of that rule,
   // so the card never has to special-case a state name to decide on the hero.
@@ -333,7 +330,7 @@ function buildFixPrompt({ label, platform, validation, connectAction, playbook }
   L.push('');
   L.push(...CREDENTIAL_SAFETY);
   L.push('');
-  L.push(...def.diagnose({ label, connectAction, playbook }));
+  L.push(...def.diagnose({ label, playbook }));
   if (def.revalidate) {
     L.push('');
     L.push(...revalidateCloser(label, platform, def.retry));
@@ -522,8 +519,8 @@ function StatusChip({ status, validation, t, cloudRefusal = null, localRefusal =
 }
 
 // The terminal alternative to the GUI Connect panel: the exact CLI command + a Copy
-// button (the same credential, minted in your terminal instead). Demoted under the
-// "prefer your terminal?" disclosure (TerminalAlternative). Mirrors Sidebar's
+// button (the same credential, minted in a terminal instead). Folded away under
+// "For developers" (ForDevelopers). Mirrors Sidebar's
 // TokenAction copy machine, with a clipboard fallback to a read-only prompt when
 // navigator.clipboard is unavailable (test / insecure ctx).
 // It names no credential itself: the server's `missing[].label` is English agent prose
@@ -547,7 +544,7 @@ function SecretRow({ action }) {
           type="button"
           onClick={copy}
           aria-label={t('setup.secret.copy')}
-          className={`${TAP_TARGET} shrink-0 rounded-lg p-1.5 text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60`}
+          className={`${TAP_TARGET} shrink-0 rounded-lg p-1.5 text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60`}
         >
           {copied ? <Check size={14} className="text-emerald-600 dark:text-emerald-300" aria-hidden="true" /> : <ClipboardCopy size={14} aria-hidden="true" />}
         </button>
@@ -568,7 +565,7 @@ function SecretRow({ action }) {
 // One copyable connect step. Deliberately NOT SecretRow: that row is about secrets
 // ("Needs {secret}" / "Run this in your terminal"), and neither is true here - nothing
 // is secret, and the JSON block is pasted into a config file, not a shell.
-function ConnectRow({ label, hint, value }) {
+function ConnectRow({ label, hint, value, wrap = false }) {
   const t = useT();
   const { copied, copy: copyText } = useCopy();
   // No clipboard (insecure context): the fallback reveals it so it can still be selected.
@@ -577,12 +574,12 @@ function ConnectRow({ label, hint, value }) {
     <div className={`space-y-1.5 rounded-xl px-3 py-2 ${INNER_SURFACE}`}>
       <p className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">{label}</p>
       <div className="flex items-center gap-2">
-        <pre className="min-w-0 flex-1 overflow-x-auto rounded-lg bg-zinc-900/5 px-2 py-1.5 font-mono text-[11px] text-zinc-700 dark:bg-white/10 dark:text-zinc-200">{value}</pre>
+        <pre className={`min-w-0 flex-1 rounded-lg bg-zinc-900/5 px-2 py-1.5 text-[11px] text-zinc-700 dark:bg-white/10 dark:text-zinc-200 ${wrap ? 'whitespace-pre-wrap break-words font-sans leading-relaxed' : 'overflow-x-auto font-mono'}`}>{value}</pre>
         <button
           type="button"
           onClick={copy}
           aria-label={t('setup.agent.copy', { what: label })}
-          className={`${TAP_TARGET} shrink-0 rounded-lg p-1.5 text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60`}
+          className={`${TAP_TARGET} shrink-0 rounded-lg p-1.5 text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60`}
         >
           {copied ? <Check size={14} className="text-emerald-600 dark:text-emerald-300" aria-hidden="true" /> : <ClipboardCopy size={14} aria-hidden="true" />}
         </button>
@@ -725,6 +722,95 @@ function AgentValidateButton({ onDone }) {
   );
 }
 
+// Connect an agent to pendpost: a name makes a key, and the key comes inside a text he pastes into
+// his agent, which then connects itself. He never needs a terminal; the lines are for developers.
+const DISCLOSURE = 'flex cursor-pointer list-none items-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold text-zinc-600 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200';
+export function AgentConnect() {
+  const t = useT();
+  const confirm = useConfirm();
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [made, setMade] = useState(null); // { agent, key }: only here, gone when the page is left
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const { data, isError } = useAgentKeys(open);
+  const agents = data?.keys || [];
+
+  const act = async (run) => {
+    setBusy(true);
+    setError(null);
+    try { await run(); } catch (err) {
+      setError(err?.code === 'conflict' ? { text: t('setup.agent.key.taken') } : humanizeAction(err, t, { fallbackKey: 'setup.agent.key.failed' }));
+    } finally {
+      setBusy(false);
+      queryClient.invalidateQueries({ queryKey: ['agent-keys'] });
+    }
+  };
+  const make = (e) => {
+    e.preventDefault();
+    act(async () => { setMade(await createAgentKey(name.trim())); setName(''); });
+  };
+  const remove = async (agent) => {
+    const ok = await confirm({ title: t('setup.agent.key.remove.title', { name: agent.name }), body: t('setup.agent.key.remove.body'), confirmLabel: t('setup.agent.key.remove'), danger: true });
+    if (ok) act(async () => { await removeAgentKey(agent.id); if (made?.agent.id === agent.id) setMade(null); });
+  };
+
+  return (
+    <details className="group" onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
+      {/* A chevron, because an 11px grey line with no affordance reads as a caption, not a
+          control - the rest of this page opens things with one. */}
+      <summary className={DISCLOSURE}>
+        <ChevronDown size={13} aria-hidden="true" className="transition-transform group-open:rotate-180" />
+        {t('setup.agent.connectStrings')}
+      </summary>
+      <div className="mt-2 space-y-3">
+        <form onSubmit={make} className="space-y-1.5">
+          <label htmlFor="agent-name" className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">{t('setup.agent.key.name')}</label>
+          <div className="flex items-center gap-2">
+            <input id="agent-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} autoComplete="off" placeholder={t('setup.agent.key.example')} disabled={busy} className={`${FIELD} min-w-0 flex-1`} />
+            <button type="submit" disabled={busy || !name.trim()} className={`${BTN_OUTLINE} shrink-0`}>{t('setup.agent.key.make')}</button>
+          </div>
+          <p className="text-[11px] text-zinc-600 dark:text-zinc-400">{t('setup.agent.key.hint')}</p>
+        </form>
+        <ActionError error={error} />
+        {made ? (
+          <ConnectRow
+            label={t('setup.agent.key.paste', { name: made.agent.name })}
+            hint={t('setup.agent.key.once')}
+            value={t('setup.agent.prompt', { url: agentAddress(), key: made.key })}
+            wrap
+          />
+        ) : null}
+        {isError ? <p className="text-[11px] text-zinc-600 dark:text-zinc-400">{t('setup.agent.key.unread')}</p> : null}
+        {agents.length ? (
+          <ul aria-label={t('setup.agent.key.list')} className="m-0 list-none space-y-1 p-0">
+            {agents.map((agent) => (
+              <li key={agent.id} className="flex items-center gap-2">
+                <div className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-2">
+                  <span className="min-w-0 flex-1 truncate text-xs font-semibold text-zinc-700 dark:text-zinc-200">{agent.name}</span>
+                  <span className="shrink-0 text-[11px] text-zinc-600 dark:text-zinc-400">
+                    {agent.usedAt ? t('setup.agent.key.used', { when: fmtRelative(agent.usedAt) }) : t('setup.agent.key.unused')}
+                  </span>
+                </div>
+                <button type="button" disabled={busy} onClick={() => remove(agent)} aria-label={t('setup.agent.key.remove.label', { name: agent.name })} className={`${BTN_GHOST} shrink-0`}>{t('setup.agent.key.remove')}</button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {open ? (
+          <ForDevelopers>
+            <ConnectRow label={t('setup.agent.http')} hint={t('setup.agent.http.hint')} value={made ? connectLine(made.key) : AGENT_CONNECT.http} />
+            <ConnectRow label={t('setup.agent.stdio')} hint={t('setup.agent.stdio.hint')} value={AGENT_CONNECT.stdio} />
+            <ConnectRow label={t('setup.agent.json')} hint={t('setup.agent.json.hint')} value={made ? connectJson(made.key) : AGENT_CONNECT_JSON} />
+            <p className="text-[11px] text-zinc-600 dark:text-zinc-400">{t('setup.agent.note')}</p>
+          </ForDevelopers>
+        ) : null}
+      </div>
+    </details>
+  );
+}
+
 // THE AGENT CARD (spec 41 §6). It used to print three connect strings and claim you needed
 // no key. That was true of pendpost's MCP server - an agent connects TO pendpost with no
 // credential - but it is not true of the reverse direction this card is now about: pendpost
@@ -756,6 +842,8 @@ function AgentDetail({ agent, onNavigate = () => {} }) {
   const chosen = supported.find((p) => p.id === (chosenId || agent?.provider)) || supported[0] || null;
   const mintCmd = chosen?.authCmd || agent?.connectAction || 'claude setup-token';
   const providerLabel = chosen?.label || '';
+  // Can pendpost run this agent's sign-in here ({ available, reason }, lib/agent-login.mjs)?
+  const login = !chosen || chosen.id === 'claude-code' ? agent?.login : null;
   const hasAdopt = Array.isArray(agent?.adoptFrom) && agent.adoptFrom.length > 0;
 
   return (
@@ -808,15 +896,17 @@ function AgentDetail({ agent, onNavigate = () => {} }) {
               {/* The one-press shortcut leads when another project already proved an agent. */}
               {hasAdopt ? <AgentAdoptRow candidates={agent?.adoptFrom} primary onDone={refresh} /> : null}
 
-              {/* Mint: a labelled command, one short line of why-a-separate-token, one paste.
-                  The numbered <ol> is gone - a command block and a field read as the two acts
-                  they are without the list chrome stacking an essay in front of them. */}
-              <div className="space-y-1.5">
+              {/* One button; the command and the paste field wait below for developers. They open by
+                  themselves only where neither the button nor a text for an agent can help. */}
+              <div className="space-y-2.5">
                 {hasAdopt ? <p className={`${EYEBROW} pt-0.5`}>{t('setup.agent.orMint')}</p> : null}
-                <label htmlFor="agent-mint-cmd" className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">{t('setup.agent.step1')}</label>
-                <pre id="agent-mint-cmd" className="overflow-x-auto rounded-lg bg-zinc-900/5 px-2 py-1.5 font-mono text-[11px] text-zinc-700 dark:bg-white/10 dark:text-zinc-200">{mintCmd}</pre>
-                <p className="text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-400">{t('setup.agent.step2')}</p>
-                <AgentTokenPanel provider={chosen?.id} onStored={refresh} />
+                <AgentLogin login={login} agent={providerLabel} primary={!hasAdopt} onDone={refresh} />
+                <ForDevelopers open={!login?.available && !AGENT_HELP[login?.reason]}>
+                  <label htmlFor="agent-mint-cmd" className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">{t('setup.agent.step1')}</label>
+                  <pre id="agent-mint-cmd" className="overflow-x-auto rounded-lg bg-zinc-900/5 px-2 py-1.5 font-mono text-[11px] text-zinc-700 dark:bg-white/10 dark:text-zinc-200">{mintCmd}</pre>
+                  <p className="text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-400">{t('setup.agent.step2')}</p>
+                  <AgentTokenPanel provider={chosen?.id} onStored={refresh} />
+                </ForDevelopers>
               </div>
             </>
           ) : (
@@ -848,20 +938,7 @@ function AgentDetail({ agent, onNavigate = () => {} }) {
           {/* The MCP connect strings live on, one disclosure down: they are the OTHER
               direction (an agent connecting TO pendpost) and are still true and still
               needed - just no longer what this card is primarily about. */}
-          <details className="group">
-            {/* A chevron, because an 11px grey line with no affordance reads as a caption, not a
-                control - the rest of this page opens things with one. */}
-            <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold text-zinc-600 hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-200">
-              <ChevronDown size={13} aria-hidden="true" className="transition-transform group-open:rotate-180" />
-              {t('setup.agent.connectStrings')}
-            </summary>
-            <div className="mt-2 space-y-3">
-              <ConnectRow label={t('setup.agent.http')} hint={t('setup.agent.http.hint')} value={AGENT_CONNECT.http} />
-              <ConnectRow label={t('setup.agent.stdio')} hint={t('setup.agent.stdio.hint')} value={AGENT_CONNECT.stdio} />
-              <ConnectRow label={t('setup.agent.json')} hint={t('setup.agent.json.hint')} value={AGENT_CONNECT_JSON} />
-              <p className="text-[11px] text-zinc-600 dark:text-zinc-400">{t('setup.agent.note')}</p>
-            </div>
-          </details>
+          <AgentConnect />
         </div>
     </section>
   );
@@ -881,24 +958,18 @@ function AgentStatusChip({ state, detail, t }) {
   return <IconBadge icon={icon} tone={tone} text={text} label={detail || null} />;
 }
 
-// The terminal path, kept but demoted under a collapsed "prefer your terminal?"
-// disclosure (mirrors HowToConnect): the GUI Connect panel above is the primary flow,
-// but the same credential can still be minted in a terminal. Wraps the existing SecretRows.
-function TerminalAlternative({ secrets }) {
+// The terminal path, folded away: the form or button above does the same for everybody, and
+// these commands are for people who asked for them. `open` only where nothing else can work.
+function ForDevelopers({ open: startOpen = false, children }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
-  if (!secrets.length) return null;
+  const [open, setOpen] = useState(startOpen);
   return (
     <div className={`rounded-xl px-3 py-2 ${INNER_SURFACE}`}>
-      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className={`${TAP_TARGET} flex w-full items-center gap-1.5 text-left text-[11px] font-bold text-zinc-600 transition hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-300 dark:hover:text-zinc-50`}>
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className={`${TAP_TARGET} flex w-full items-center gap-1.5 text-left text-[11px] font-bold text-zinc-600 transition hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-50`}>
         <ChevronDown size={13} aria-hidden="true" className={`transition-transform ${open ? 'rotate-180' : ''}`} />
-        {t('connect.terminalAlt')}
+        {t('setup.developers')}
       </button>
-      {open ? (
-        <div className="mt-2 space-y-2">
-          {secrets.map((item, i) => <SecretRow key={`secret-${i}`} action={item.action} />)}
-        </div>
-      ) : null}
+      {open ? <div className="mt-2 space-y-2">{children}</div> : null}
     </div>
   );
 }
@@ -1210,7 +1281,7 @@ function HowToConnect({ playbook, inline = false }) {
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
-          className={`${TAP_TARGET} flex w-full items-center gap-1.5 text-left text-[11px] font-bold text-zinc-600 transition hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-300 dark:hover:text-zinc-50`}
+          className={`${TAP_TARGET} flex w-full items-center gap-1.5 text-left text-[11px] font-bold text-zinc-600 transition hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-50`}
         >
           <ChevronDown size={13} aria-hidden="true" className={`transition-transform ${open ? 'rotate-180' : ''}`} />
           {t('setup.howToConnect')}
@@ -1224,7 +1295,7 @@ function HowToConnect({ playbook, inline = false }) {
                 href={portalUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className={`${TAP_TARGET} inline-flex items-center gap-1 font-bold underline decoration-zinc-400 underline-offset-2 hover:decoration-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:decoration-zinc-500 dark:hover:decoration-zinc-300`}
+                className={`${TAP_TARGET} inline-flex items-center gap-1 font-bold underline decoration-zinc-400 underline-offset-2 hover:decoration-zinc-700 dark:decoration-zinc-500 dark:hover:decoration-zinc-300`}
               >
                 <ExternalLink size={12} aria-hidden="true" />
                 {portalUrl}
@@ -1397,7 +1468,7 @@ function ManualSetup({ defaultOpen = false, children }) {
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className={`${TAP_TARGET} flex w-full items-center gap-1.5 text-left text-[11px] font-bold text-zinc-600 transition hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-300 dark:hover:text-zinc-50`}
+        className={`${TAP_TARGET} flex w-full items-center gap-1.5 text-left text-[11px] font-bold text-zinc-600 transition hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-50`}
       >
         <ChevronDown size={13} aria-hidden="true" className={`transition-transform ${open ? 'rotate-180' : ''}`} />
         {t('setup.manual')}
@@ -1576,7 +1647,7 @@ function MetaLaneControls() {
             aria-describedby={envNoteId}
             aria-label={lanePaused ? t('settings.lane.resume.aria') : t('settings.lane.pause.aria')}
             onClick={(e) => e.preventDefault()}
-            className={`${TAP_TARGET} flex cursor-not-allowed items-center gap-1.5 rounded-xl bg-zinc-200/60 px-2.5 py-1.5 text-xs font-bold text-zinc-700 opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-zinc-800/60 dark:text-zinc-200`}
+            className={`${TAP_TARGET} flex cursor-not-allowed items-center gap-1.5 rounded-xl bg-zinc-200/60 px-2.5 py-1.5 text-xs font-bold text-zinc-700 opacity-50 dark:bg-zinc-800/60 dark:text-zinc-200`}
           >
             {lanePaused ? <PlayCircle size={13} aria-hidden="true" /> : <PauseCircle size={13} aria-hidden="true" />}
             {lanePaused ? t('settings.lane.resume.idle') : t('settings.lane.pause.idle')}
@@ -1784,7 +1855,7 @@ function BoardManager({ configRev }) {
                 type="button"
                 onClick={() => setExpandedId((v) => (v === b.id ? null : b.id))}
                 aria-expanded={expandedId === b.id}
-                className={`${TAP_TARGET} flex items-center gap-1.5 text-left text-xs font-bold transition hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`}
+                className={`${TAP_TARGET} flex items-center gap-1.5 text-left text-xs font-bold transition hover:text-brand`}
               >
                 <ChevronDown size={12} aria-hidden="true" className={`transition-transform ${expandedId === b.id ? 'rotate-180' : ''}`} />
                 {b.name}
@@ -1801,7 +1872,7 @@ function BoardManager({ configRev }) {
                   onClick={() => setDestination(b.id)}
                   disabled={settingId != null}
                   aria-label={`${t('setup.boards.setCurrent')}: ${b.name}`}
-                  className={`${TAP_TARGET} ml-auto text-[11px] font-bold text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 dark:text-brand-light`}
+                  className={`${TAP_TARGET} ml-auto text-[11px] font-bold text-brand hover:underline disabled:opacity-50 dark:text-brand-light`}
                 >
                   {settingId === b.id ? <Loader2 size={11} className="animate-spin" aria-hidden="true" /> : t('setup.boards.setCurrent')}
                 </button>
@@ -1956,8 +2027,8 @@ const gbpCategoryLabel = (t, category) => {
   const label = t(key);
   return label === key ? humanizeGbpId(category) : label;
 };
-const GBP_SELECT_CLS = `rounded-xl border-0 px-2.5 py-2 text-xs ${FIELD_SURFACE} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`;
-const GBP_INPUT_CLS = `w-48 rounded-xl border-0 px-2.5 py-2 text-xs ${FIELD_SURFACE} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`;
+const GBP_SELECT_CLS = `rounded-xl border-0 px-2.5 py-2 text-xs ${FIELD_SURFACE}`;
+const GBP_INPUT_CLS = `w-48 rounded-xl border-0 px-2.5 py-2 text-xs ${FIELD_SURFACE}`;
 
 function GbpScopePending({ t }) {
   return (
@@ -2358,7 +2429,7 @@ function ProfileEdit({ platformId }) {
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className={`${TAP_TARGET} flex items-center gap-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`}
+        className={`${TAP_TARGET} flex items-center gap-1.5 text-left`}
       >
         <h4 className={EYEBROW}>{t('setup.profile.edit')}</h4>
         <ChevronDown size={13} aria-hidden="true" className={`transition-transform ${open ? 'rotate-180' : ''}`} />
@@ -2426,7 +2497,7 @@ function ProfileEdit({ platformId }) {
                   href={isAbsoluteHttpUrl(probeRow.helpUrl) ? probeRow.helpUrl : GCP_APIS_CONSOLE_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className={`${TAP_TARGET} inline-flex items-center gap-0.5 text-[11px] font-bold text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light`}
+                  className={`${TAP_TARGET} inline-flex items-center gap-0.5 text-[11px] font-bold text-brand hover:underline dark:text-brand-light`}
                 >
                   <ExternalLink size={11} aria-hidden="true" /> {t('setup.profile.apiDisabledCta')}
                 </a>
@@ -2476,7 +2547,7 @@ export function expiryNotice(account, now = Date.now()) {
 // `autoAction` (optional): { action: 'reconnect' } when a post's fix button deep-linked here
 // (App.jsx navigateTo -> setupFocus). The card then starts that lane's reconnect: the connect
 // form opens with focus in it, or the OAuth reconnect confirm opens. A fresh object per visit.
-function PlatformDetail({ platform, capability, configRev, identifiers, posting, onWrite, radarCaps, cloudRefusal = null, localRefusal = null, autoAction = null }) {
+function PlatformDetail({ platform, capability, configRev, identifiers, posting, onWrite, radarCaps, cloudRefusal = null, localRefusal = null, autoAction = null, activeClientId = null, onNavigate = null }) {
   const t = useT();
   const { platform: id, label, status, missing = [], validation, playbook, beta } = platform;
   // One card is mounted at a time (master-detail), so this shared, cached read is cheap.
@@ -2522,8 +2593,8 @@ function PlatformDetail({ platform, capability, configRev, identifiers, posting,
     : status === 'incomplete' ? problemSentence : null;
   const setupPrompt = useMemo(() => buildSetupPrompt(label, playbook, id), [label, playbook, id]);
   const fixPrompt = useMemo(
-    () => (brokenState ? buildFixPrompt({ label, platform: id, validation, connectAction: platform.connectAction, playbook }) : null),
-    [brokenState, label, id, validation, platform.connectAction, playbook],
+    () => (brokenState ? buildFixPrompt({ label, platform: id, validation, playbook }) : null),
+    [brokenState, label, id, validation, playbook],
   );
 
   // WP6: ONE "active in pendpost" switch per display platform absorbs the old skip/unskip
@@ -2603,12 +2674,12 @@ function PlatformDetail({ platform, capability, configRev, identifiers, posting,
                     kept but demoted. A lane missing only an identifier shows neither. */}
                 {secrets.length && CONNECT_FIELDS[id] ? (
                   <>
-                    <ConnectPanel platform={id} fields={CONNECT_FIELDS[id].fields} interactive={CONNECT_FIELDS[id].interactive} submitLabel={localRefusal ? t('connection.issue.reconnect') : null} autoFocus={Boolean(autoReconnect)} />
-                    <TerminalAlternative secrets={secrets} />
+                    <ConnectPanel platform={id} fields={CONNECT_FIELDS[id].fields} interactive={CONNECT_FIELDS[id].interactive} submitLabel={localRefusal ? t('connection.issue.reconnect') : null} autoFocus={Boolean(autoReconnect)} allowNewKey={id === 'nostr'} />
+                    <ForDevelopers>
+                      {secrets.map((item, i) => <SecretRow key={`secret-${i}`} action={item.action} />)}
+                    </ForDevelopers>
                   </>
-                ) : (
-                  secrets.map((item, i) => <SecretRow key={`secret-${i}`} action={item.action} />)
-                )}
+                ) : null}
                 {/* Public-profile niceties last: they never block a connection. */}
                 <IdentifierFields platformId={id} identifiers={identifiers} configRev={configRev} zone="optional" />
                 <HowToConnect playbook={playbook} inline />
@@ -2677,6 +2748,7 @@ function PlatformDetail({ platform, capability, configRev, identifiers, posting,
                   <PromptHero label={label} ns="setup.fixPrompt" text={fixPrompt} quiet={reconnect} />
                 </div>
               ) : null}
+              <LoginEnd platform={id} account={accounts?.[id]} clientId={activeClientId} onNavigate={onNavigate} />
               {/* Spec 16: a one-line note on the Reddit submission kinds + flair now supported. */}
               {id === 'reddit' ? <p className="text-[11px] text-zinc-600 dark:text-zinc-400">{t('setup.reddit.kinds')}</p> : null}
               {/* Spec 37: a quiet warmth-steering line - whether approved organic posts run
@@ -2862,7 +2934,7 @@ function PlatformQuestion({ platforms, onAnswer }) {
               type="button"
               aria-pressed={on}
               onClick={() => toggle(p.platform)}
-              className={`flex min-h-11 items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${on ? 'bg-brand/15 ring-1 ring-brand dark:bg-brand-light/15 dark:ring-brand-light' : 'ring-1 ring-zinc-900/10 hover:bg-zinc-200/60 dark:ring-white/10 dark:hover:bg-zinc-700/60'}`}
+              className={`flex min-h-11 items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-bold transition ${on ? 'bg-brand/15 ring-1 ring-brand dark:bg-brand-light/15 dark:ring-brand-light' : 'ring-1 ring-zinc-900/10 hover:bg-zinc-200/60 dark:ring-white/10 dark:hover:bg-zinc-700/60'}`}
             >
               <PlatformGlyphs platformId={p.platform} tone={null} />
               <span className="min-w-0 flex-1 leading-tight">{p.label}</span>
@@ -2906,7 +2978,7 @@ function RailRow({ id, icon, label, stateText, current, implicit, onSelect, skip
         id={`setup-rail-${id}`}
         onClick={onSelect}
         aria-current={current && !implicit ? 'true' : undefined}
-        className={`flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3 py-1.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${current ? (implicit ? ROW_CURRENT_LG : INNER_SURFACE) : 'hover:bg-zinc-200/50 dark:hover:bg-zinc-700/40'}`}
+        className={`flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3 py-1.5 text-left transition ${current ? (implicit ? ROW_CURRENT_LG : INNER_SURFACE) : 'hover:bg-zinc-200/50 dark:hover:bg-zinc-700/40'}`}
       >
         {icon}
         <span className="min-w-0 flex-1">
@@ -2920,7 +2992,7 @@ function RailRow({ id, icon, label, stateText, current, implicit, onSelect, skip
             type="button"
             onClick={skip.run}
             aria-label={skip.label}
-            className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200"
+            className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200"
           >
             <skip.Icon size={15} aria-hidden="true" />
           </button>
@@ -2930,7 +3002,7 @@ function RailRow({ id, icon, label, stateText, current, implicit, onSelect, skip
   );
 }
 
-export default function Setup({ focus = null, onNavigate = () => {} }) {
+export default function Setup({ focus = null, onNavigate = () => {}, activeClientId = null }) {
   const t = useT();
   const queryClient = useQueryClient();
   const { data: health, isLoading } = usePendpostHealth(true);
@@ -3097,7 +3169,7 @@ export default function Setup({ focus = null, onNavigate = () => {} }) {
             </p>
             {anyConnected ? (
               <Tip label={t('setup.validateAll')}>
-                <button type="button" onClick={validateAll} disabled={validatingAll} aria-busy={validatingAll} aria-label={t('setup.validateAll')} className="ml-auto grid h-11 w-11 shrink-0 place-items-center rounded-xl text-zinc-600 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 dark:text-zinc-300 dark:hover:bg-zinc-700/60">
+                <button type="button" onClick={validateAll} disabled={validatingAll} aria-busy={validatingAll} aria-label={t('setup.validateAll')} className="ml-auto grid h-11 w-11 shrink-0 place-items-center rounded-xl text-zinc-600 transition hover:bg-zinc-200/60 disabled:opacity-50 dark:text-zinc-300 dark:hover:bg-zinc-700/60">
                   {validatingAll ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={15} aria-hidden="true" />}
                 </button>
               </Tip>
@@ -3174,7 +3246,7 @@ export default function Setup({ focus = null, onNavigate = () => {} }) {
               {effective === 'agent' ? (
                 <AgentDetail agent={setup.agent} onNavigate={onNavigate} />
               ) : selectedPlatform ? (
-                <PlatformDetail platform={selectedPlatform} capability={capabilities?.lanes?.[selectedPlatform.platform] || null} configRev={config?.rev} identifiers={config?.identifiers} posting={config?.posting} onWrite={writePosting} radarCaps={radarCaps} cloudRefusal={cloudRefusals[selectedPlatform.platform] || null} localRefusal={openLocalRefusal(localRefusals, selectedPlatform)} autoAction={focusAction && selectedPlatform.platform === focusLane ? focusAction : null} />
+                <PlatformDetail platform={selectedPlatform} activeClientId={activeClientId} onNavigate={onNavigate} capability={capabilities?.lanes?.[selectedPlatform.platform] || null} configRev={config?.rev} identifiers={config?.identifiers} posting={config?.posting} onWrite={writePosting} radarCaps={radarCaps} cloudRefusal={cloudRefusals[selectedPlatform.platform] || null} localRefusal={openLocalRefusal(localRefusals, selectedPlatform)} autoAction={focusAction && selectedPlatform.platform === focusLane ? focusAction : null} />
               ) : null}
             </div>
           </div>

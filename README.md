@@ -20,9 +20,9 @@
   <a href="https://pendpost.com/?utm_source=github&utm_medium=referral&utm_campaign=listing">Website</a> · <a href="https://docs.pendpost.com">Docs</a> · <a href="#quickstart">Quickstart</a> · <a href="https://pendpost.com/services?utm_source=github&utm_medium=referral&utm_campaign=listing">Cloud</a> · <a href="https://github.com/pendpost/pendpost/releases">Releases</a>
 </p>
 
-```bash
-npx -y pendpost   # Node 22+, then open http://127.0.0.1:8090
-```
+<p align="center">
+  <a href="https://pendpost.com/download?utm_source=github&utm_medium=referral&utm_campaign=listing"><strong>Download the Mac app</strong></a> · <a href="https://pendpost.com/download?utm_source=github&utm_medium=referral&utm_campaign=listing#ai"><strong>Let your AI set it up</strong></a> (Mac, Windows, Linux) · <a href="#for-developers">For developers</a>
+</p>
 
 If this is the approval step you were looking for, a star on the repo helps other people find it.
 
@@ -48,16 +48,22 @@ Most "AI social" tools are schedulers with an agent bolted on. pendpost is the o
 
 ## Quickstart
 
-One line, no account (needs Node 22 or newer):
+**On a Mac:** [download the app](https://pendpost.com/download?utm_source=github&utm_medium=referral&utm_campaign=listing), drag it into Applications and open it. It brings everything it needs.
+
+**On Windows, Linux or a Mac, with your AI:** copy the setup text from the [download page](https://pendpost.com/download?utm_source=github&utm_medium=referral&utm_campaign=listing#ai) into an agent that can work on your computer, such as Claude Code, Cursor or Claude Desktop. It installs pendpost, opens the dashboard and walks you through setup.
+
+No account, no signup: pendpost runs on your own computer. You can draft, approve, and schedule a full campaign right away. The planner starts empty; press New post or ask your agent for a first draft. Connect a platform in **Setup** when you are ready to publish - until then a lane is live-but-unauthenticated, so publishing simply waits for the connection rather than faking it.
+
+### For developers
+
+With Node 22 or newer:
 
 ```bash
 npx -y pendpost
 # then open http://127.0.0.1:8090
 ```
 
-No account, no signup - pendpost runs locally and starts immediately. You can draft, approve, and schedule a full campaign right away. The planner starts empty; press New post or ask your agent for a first draft. Connect a platform in **Setup** when you are ready to publish - until then a lane is live-but-unauthenticated, so publishing simply waits for the connection rather than faking it.
-
-Prefer git or docker?
+From git, or with Docker:
 
 ```bash
 # git
@@ -116,7 +122,7 @@ Any stdio MCP client (set `PENDPOST_ROOT` to an absolute folder, otherwise an `n
 
 `--stdio` attaches to a running pendpost: if the dashboard (or another client) already answers on `127.0.0.1:8090`, the stdio process proxies to that instance instead of starting a second server, so the dashboard and several MCP clients can run side by side. Set `PENDPOST_STDIO_ATTACH=off` to disable this.
 
-Low on context? The full server lists 141 tools. Set `PENDPOST_TOOLSET=core` in the stdio `env` block (or use `http://127.0.0.1:8090/mcp?toolset=core` over HTTP) to expose only the 17 core draft-and-schedule tools (approval stays with you, in the dashboard).
+Low on context? The full server lists 156 tools. Set `PENDPOST_TOOLSET=core` in the stdio `env` block (or use `http://127.0.0.1:8090/mcp?toolset=core` over HTTP) to expose only the 17 core draft-and-schedule tools (approval stays with you, in the dashboard).
 
 Advanced / dev (HTTP transport): pendpost also serves MCP over streamable-HTTP at `/mcp`. This needs the server already running via `npx pendpost`:
 
@@ -126,14 +132,14 @@ claude mcp add --transport http pendpost http://127.0.0.1:8090/mcp
 
 ### AI-assisted setup (Claude for Chrome)
 
-Going live on a real platform means creating a developer app in each vendor's portal and running one OAuth ceremony. pendpost makes that agent-drivable: on each incomplete card in the dashboard's **Setup** page, a **Copy AI prompt** button copies a ready-to-paste, secret-safe prompt for Claude for Chrome that drives the portal for that one platform. You authenticate at every login/consent gate, and the credential is minted locally by the CLI - it never passes through the agent or the chat. The same setup contract is documented for any agent in [`AGENTS.md`](AGENTS.md).
+Going live on a real platform means creating a developer app in each vendor's portal and running one OAuth ceremony. pendpost makes that agent-drivable: on each incomplete card in the dashboard's **Setup** page, a **Copy AI prompt** button copies a ready-to-paste, secret-safe prompt for Claude for Chrome that drives the portal for that one platform. You sign in yourself at every login and consent screen and enter the secret in the Setup form, so it never passes through the agent or the chat. The same setup contract is documented for any agent in [`AGENTS.md`](AGENTS.md).
 
 ## What the MCP tools do
 
 Every capability is an MCP tool, and the dashboard mirrors it. Read-only tools can never publish; write tools create drafts and are gated by the approval rules above. Grouped by what they do:
 
 - **Read and inspect:** `plan_list`, `plan_get`, `account_status`, `assets_list`, `activity_log`, `validate_media`, `platform_validate`, `pendpost_health`, `publish_preview`, `brand_lint`, `generate_digest`, `config_get`, `clients_overview`.
-- **Compose:** `plan_create_post`, `plan_update_post`, `plan_delete_post`, `restore_post`, `campaign_create`, `campaign_set_active`.
+- **Compose:** `plan_create_post`, `plan_bulk_write`, `plan_import`, `plan_update_post`, `plan_delete_post`, `restore_post`, `campaign_create`, `campaign_set_active`.
 - **Approve (the human gate):** `approve_post`, `reject_post`. Nothing publishes until it's approved; by default that's you.
 - **Schedule and publish:** `scheduler_set`, `publish_due_run`, `reschedule`, `unschedule`, `mark_posted`, `verify_post`.
 - **Covers and assets:** `set_cover`, `clear_cover`, `asset_upload`, `rename_asset`, `delete_asset`.
@@ -144,9 +150,11 @@ The authoritative count and the read/write split are derived from `lib/mcp.mjs` 
 
 ## Going live
 
-When you are ready to publish, connect each platform in **Setup** (or copy `.env.example` to `.env` and fill in only the platforms you use). A platform publishes once its credential is present; until then it is live-but-unauthenticated and publishing waits for the connection. (`PENDPOST_MODE=mock` exists only as a test/demo fixture that routes every lane through the credential-free mock driver.)
+When you are ready to publish, open **Setup** in the dashboard and connect each platform there: the form asks for what it needs, opens the sign-in page where there is one, and saves everything on your own computer. A platform publishes once its credential is present; until then it is live-but-unauthenticated and publishing waits for the connection. (`PENDPOST_MODE=mock` exists only as a test/demo fixture that routes every lane through the credential-free mock driver.)
 
-Each platform has an interactive setup ceremony that writes to `.env`. `npx -y pendpost connect <platform>` runs it from any folder, with no clone needed:
+### Going live from the command line (for developers)
+
+Everything Setup does also works without the dashboard. Copy `.env.example` to `.env` and fill in only the platforms you use, or run a platform's own setup, which writes to `.env`. `npx -y pendpost connect <platform>` runs it from any folder, with no clone needed:
 
 ```bash
 # Meta (Facebook + Instagram). A System User token is preferred for automation.
@@ -203,8 +211,9 @@ All optional. Set them in your shell, in the `env` block of an MCP client config
 | --- | --- | --- |
 | `PENDPOST_ROOT` | absolute folder (default: the install dir) | Workspace for drafts, config and `.env`. Set it for `npx` and stdio installs, so data does not live in the npm cache. |
 | `PENDPOST_CLI_STYLE` | `auto`, `npx`, `node` | Which command form pendpost shows for setup ceremonies (`pendpost_health` `connectAction`, fixes, playbook steps, MCP instructions). `node` is `node scripts/<x>-social.mjs ...`, `npx` is `npx -y pendpost connect <platform>` / `run`. `auto` picks `node` in a git checkout and `npx` everywhere else. |
+| `PENDPOST_AGENT_KEY` | the key from Setup, "Your agent" | For `--stdio`: tells pendpost which agent this is. Over HTTP, send the header `X-Pendpost-Agent-Key`. Without it the agent works as before. |
 | `PENDPOST_STDIO_ATTACH` | `auto`, `off` | With `auto`, `pendpost --stdio` attaches to a pendpost already running on `PENDPOST_PORT` (default 8090) instead of starting a second server. `off` always serves in-process. |
-| `PENDPOST_TOOLSET` | `full`, `core`, or a comma list of group and tool names (for example `core,comments,radar`) | Filters what `tools/list` returns. `full` is all 141 tools; `core` is 17 draft-and-schedule tools (about 49k characters instead of about 271k), for agents with a tight context budget. The env var applies to stdio; over HTTP use `/mcp?toolset=core` per connection. Every tool stays callable. |
+| `PENDPOST_TOOLSET` | `full`, `core`, or a comma list of group and tool names (for example `core,comments,radar`) | Filters what `tools/list` returns. `full` is all 156 tools; `core` is 17 draft-and-schedule tools (about 49k characters instead of about 272k), for agents with a tight context budget. The env var applies to stdio; over HTTP use `/mcp?toolset=core` per connection. Every tool stays callable. |
 | `PENDPOST_PORT`, `PENDPOST_HOST` | `8090`, `127.0.0.1` | Where the dashboard, REST and `/mcp` bind. |
 | `PENDPOST_MODE` | `mock` | Demo fixture: every lane uses the credential-free mock driver. |
 
@@ -214,7 +223,7 @@ Captions run through a brand-lint pass before they can publish. The rule set liv
 
 ## Architecture
 
-pendpost is one zero-dependency Node process (`server.mjs`) with four faces: a REST API at `/api`, an MCP server at `/mcp` (streamable-HTTP, JSON-RPC 2.0, 141 tools), a `/media` face that range-streams local files under `data/`, and `/`, which serves the built React dashboard from `app/dist`. Backend logic lives in `lib/*.mjs`. There are 14 publish engines in `scripts/` - one per platform (`meta-social.mjs` handles Facebook and Instagram) - each spawned as a subprocess on a scheduler tick or on demand and each emitting a JSON envelope. Plans and state are local JSON. The workspace root holding `.env`, `config.json`, `state.json`, and `data/` is overridable via `PENDPOST_ROOT` (default: the install dir).
+pendpost is one zero-dependency Node process (`server.mjs`) with four faces: a REST API at `/api`, an MCP server at `/mcp` (streamable-HTTP, JSON-RPC 2.0, 156 tools), a `/media` face that range-streams local files under `data/`, and `/`, which serves the built React dashboard from `app/dist`. Backend logic lives in `lib/*.mjs`. There are 14 publish engines in `scripts/` - one per platform (`meta-social.mjs` handles Facebook and Instagram) - each spawned as a subprocess on a scheduler tick or on demand and each emitting a JSON envelope. Plans and state are local JSON. The workspace root holding `.env`, `config.json`, `state.json`, and `data/` is overridable via `PENDPOST_ROOT` (default: the install dir).
 
 ## Platforms
 

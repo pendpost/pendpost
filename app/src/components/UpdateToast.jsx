@@ -23,13 +23,18 @@ export async function postDashboardUpdate() {
 }
 
 // Remembered in this browser, so a reload or the next app open keeps them:
-//   dismissed -> the commit whose offer the owner hid (a newer commit shows again)
+//   dismissed -> what the owner closed: a version (the notice stays closed for all of it), or
+//                a commit for a failure of a same-version change
 //   pending   -> an update this browser started: the server pid then and the target
 //   done      -> the version just installed, shown once after the automatic reload
 const DISMISSED_KEY = 'pendpost.update.dismissed';
 const PENDING_KEY = 'pendpost.update.pending';
 const DONE_KEY = 'pendpost.update.done';
 const DONE_MS = 4000;
+// Help and feedback starts a waiting same-version change through this window event, so one
+// place owns the click, the progress and the failure.
+const START_EVENT = 'pendpost:start-update';
+export const startUpdate = () => window.dispatchEvent(new Event(START_EVENT));
 // The apply may run 10 min plus the idle wait; an older pending marker is a leftover.
 const PENDING_MAX_MS = 30 * 60_000;
 // launchd relaunches within its 30 s throttle; gone for longer means it did not come back.
@@ -64,10 +69,17 @@ export function formatVersion(v) {
   return v?.version || null;
 }
 
+// Is the version on offer another one than the running one? An unknown version counts as new.
+export function isNewVersion(update) {
+  const version = update?.target?.version;
+  return !(version && version === update?.running?.version);
+}
+
 // The update flow shares one small toast, bottom-right, like a desktop app's
 // updater. It polls GET /api/dashboard-update and shows exactly one of:
-//   available -> "pendpost 2.11.0 is ready" (or "Small improvements ready" when only the
-//                commit moved), Update + dismiss
+//   available -> "pendpost 2.11.0 is ready", Update + dismiss. Once per version: closing it
+//                holds until the next version. A change of the same version never shows a
+//                notice; it waits beside the version in Help and feedback (FeedbackDialog).
 //   progress  -> the real step the server reports: downloading, installing, waiting
 //                for publishing or an agent, restarting (polled every 1.5 s)
 //   done      -> "Updated to 2.10.0" for a few seconds once the server is
@@ -189,6 +201,7 @@ export default function UpdateToast({ onReload = () => window.location.reload(),
   }, [runFailed, pending]);
 
   const triggerUpdate = async (retry = false) => {
+    setDismissed(null); // a failure of this run must show, also when its notice was closed
     setLocalError(null);
     setLostTooLong(false);
     setRetriedAt(retry ? Date.now() : null);
@@ -208,10 +221,23 @@ export default function UpdateToast({ onReload = () => window.location.reload(),
     query.refetch?.();
   };
 
+  const latestTrigger = useRef(null);
+  latestTrigger.current = triggerUpdate;
+  useEffect(() => {
+    const start = () => latestTrigger.current(false);
+    // Closed in another tab: closed here too.
+    const sync = (e) => { if (e.key === DISMISSED_KEY) setDismissedState(readStored(DISMISSED_KEY)); };
+    window.addEventListener(START_EVENT, start);
+    window.addEventListener('storage', sync);
+    return () => { window.removeEventListener(START_EVENT, start); window.removeEventListener('storage', sync); };
+  }, []);
+
   const offerId = update?.id || null;
+  const newVersion = isNewVersion(update);
+  // What closing the toast remembers: the version for a new version, else the commit.
+  const dismissId = newVersion && target?.version ? target.version : target?.commit || offerId;
   const dismiss = () => {
-    const id = target?.commit || offerId;
-    if (id) setDismissed(id);
+    if (dismissId) setDismissed(dismissId);
     setPending(null);
     setLocalError(null);
     setLostTooLong(false);
@@ -222,7 +248,7 @@ export default function UpdateToast({ onReload = () => window.location.reload(),
     : lostTooLong ? 'update.failed.restart'
       : runFailed ? (runFailed.step === 'pull' ? 'update.failed.pull' : 'update.failed.build')
         : null;
-  const failureHidden = Boolean(runFailed && !localError && !lostTooLong && dismissed && dismissed === (target?.commit || offerId));
+  const failureHidden = Boolean(runFailed && !localError && !lostTooLong && dismissed && dismissed === dismissId);
   const failed = Boolean(failureKey) && !failureHidden;
   // Why it failed, from the server's log tail (pull and build failures).
   const failureDetail = localError ? localDetail : !lostTooLong ? (runFailed?.detail || null) : null;
@@ -238,7 +264,7 @@ export default function UpdateToast({ onReload = () => window.location.reload(),
           : null;
   const updateReady = !pending && !step && bundleChanged && !quietReload;
   const runsTarget = Boolean(target?.commit && running?.commit && target.commit === running.commit);
-  const offer = Boolean(update?.available && update?.canApply && !runsTarget && offerId && offerId !== dismissed);
+  const offer = Boolean(update?.available && update?.canApply && newVersion && !runsTarget && offerId && dismissId !== dismissed);
 
   const hasNews = Boolean(news?.unseen?.length) && newsDone !== news.version;
   const seeNews = () => { setNewsDone(news?.version); markSeen(news?.version); };
@@ -266,21 +292,17 @@ export default function UpdateToast({ onReload = () => window.location.reload(),
   const stepIndex = (step === 'waiting' && update?.waitingFor === 'edits') ? 0 : step === 'installing' ? 1 : (step === 'waiting' || step === 'restarting') ? 2 : 0;
   const targetText = formatVersion(target);
   const doneText = formatVersion(done);
-  // The offer in one line: the new version, or "small improvements" when the version is the
-  // same and only the commit moved (the develop channel).
-  const offerText = !targetText ? t('update.available')
-    : targetText === formatVersion(running) ? t('update.patch')
-      : t('update.offer', { version: targetText });
+  const offerText = targetText ? t('update.offer', { version: targetText }) : t('update.available');
 
   // One text style for every state, so the toast reads as one control.
   const TEXT = 'min-w-0 flex-1 text-xs font-semibold';
-  const primary = `shrink-0 rounded-lg bg-brand px-2.5 py-1 text-xs font-bold text-white transition hover:bg-brand/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1 dark:bg-brand-light dark:text-zinc-900 ${TAP_TARGET}`;
+  const primary = `shrink-0 rounded-lg bg-brand px-2.5 py-1 text-xs font-bold text-white transition hover:bg-brand/90 dark:bg-brand-light dark:text-zinc-900 ${TAP_TARGET}`;
   const closeWith = (onClick) => (
     <button
       type="button"
       onClick={onClick}
       aria-label={t('update.dismiss')}
-      className={`shrink-0 rounded-lg p-0.5 text-zinc-500 transition hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-100 ${TAP_TARGET}`}
+      className={`shrink-0 rounded-lg p-0.5 text-zinc-500 transition hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-100 ${TAP_TARGET}`}
     >
       <X size={14} aria-hidden="true" />
     </button>
@@ -292,7 +314,7 @@ export default function UpdateToast({ onReload = () => window.location.reload(),
       <button
         type="button"
         aria-label={t('update.details')}
-        className={`shrink-0 rounded-lg p-0.5 text-zinc-500 transition hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-100 ${TAP_TARGET}`}
+        className={`shrink-0 rounded-lg p-0.5 text-zinc-500 transition hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-100 ${TAP_TARGET}`}
       >
         <Info size={14} aria-hidden="true" />
       </button>

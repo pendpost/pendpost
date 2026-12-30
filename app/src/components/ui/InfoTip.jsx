@@ -43,7 +43,7 @@ export default function InfoTip({ label, triggerLabel = null, side = 'top', chil
           aria-describedby={descId}
           data-infotip=""
           className={cn(
-            'mr-3 inline-flex shrink-0 items-center rounded text-zinc-500 transition hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-200',
+            'mr-3 inline-flex shrink-0 items-center rounded text-zinc-500 transition hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200',
             TAP_TARGET,
           )}
         >

@@ -28,6 +28,7 @@ vi.mock('../../lib/cloud.js', () => ({
   localTone: (r) => realLocalTone(r),
 }));
 vi.mock('../ClientSwitcher.jsx', () => ({ default: () => null }));
+vi.mock('../AgentPermission.jsx', () => ({ FullPermissionSign: () => null }));
 
 const LAST_RUN = '2026-11-01T08:59:00.000Z';
 const state = ({ scope = 'all', cloud = {}, local = {} } = {}) => ({

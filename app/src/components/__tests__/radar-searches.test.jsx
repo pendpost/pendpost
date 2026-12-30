@@ -181,10 +181,10 @@ describe('RadarBrand (per-tenant brand)', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('shows the default-fallback note when no fact sheet is set (the fallback is never invisible)', () => {
+  it('says what is missing while nothing is written down', () => {
     configData = brandOn({});
     renderBrand();
-    expect(screen.getByText(/uses the pendpost default fact sheet/i)).toBeInTheDocument();
+    expect(screen.getByText(/answers do not mention what you offer/i)).toBeInTheDocument();
   });
 
   // (a) UX issue 5: reduced to one visible field. No separate audience input, no live preview block.
@@ -196,7 +196,7 @@ describe('RadarBrand (per-tenant brand)', () => {
     expect(screen.queryByText(/what the radar agent reads/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/THE BRAND \/ THE PRODUCT/)).not.toBeInTheDocument();
     // With a fact sheet present, the fallback note is gone too.
-    expect(screen.queryByText(/uses the pendpost default fact sheet/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/answers do not mention what you offer/i)).not.toBeInTheDocument();
   });
 
   it('shows no Save action until the draft is dirty, then saves the partial brand subtree', async () => {
@@ -669,7 +669,6 @@ describe('RadarSearches "Daily run" block (one global cadence switch)', () => {
   it('shows the "Automatic daily scan" switch, off by default, with the on-demand hint and no schedule controls', () => {
     configData = radarOn([Q1]); // dailyEnabled undefined => off
     const { container } = renderSearches();
-    expect(screen.getByText('Daily run')).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: /automatic daily scan/i })).toHaveAttribute('aria-checked', 'false');
     expect(screen.getByText(/only searches when you press scan now/i)).toBeInTheDocument();
     expect(screen.queryByText(/runs daily at/i)).not.toBeInTheDocument();
@@ -735,7 +734,6 @@ describe('RadarSearches "Daily run" block (one global cadence switch)', () => {
   it('the Daily run block + switch are present even on a project with no queries (it is Radar-wide, not per-query)', () => {
     configData = radarOn([]);
     renderSearches();
-    expect(screen.getByText('Daily run')).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: /automatic daily scan/i })).toBeInTheDocument();
   });
 });

@@ -2,8 +2,7 @@
 // layer: App.jsx sets --accent / --accent-light / --accent-contrast on
 // document.documentElement from the active client's theme.accent, recomputed on
 // every client change and dark-mode toggle. tailwind.config.cjs maps the brand
-// colors to these variables, so every existing focus ring and primary button
-// re-colors per client without touching any component usage.
+// colors to these variables, so every primary button re-colors per client without touching any component usage.
 //
 // Accent is chrome-and-accents only. It never recolors the founder-request
 // status-chip semantics or the STATE_META / APPROVAL_META maps, which carry
@@ -75,8 +74,7 @@ function lighten(rgb, amount) {
 }
 
 // AA acceptance for an operator-chosen accent (spec 04 section 2.5). The accent
-// is a SURFACE color: it fills primary buttons and draws focus rings, so it must
-// stand out against the app background. AA for a UI surface bearing text is
+// is a SURFACE color: it fills primary buttons, so it must stand out against the app background. AA for a UI surface bearing text is
 // >= 4.5:1. The two surfaces are the light background (white) and the dark
 // background (zinc-950). Reject ONLY if the accent fails AA against BOTH - a
 // pale accent that fails on white still reads on the dark surface (and vice
@@ -138,6 +136,15 @@ export function applyAccent(accent, dark, doc = document) {
 // (current registry shape) and a nested `theme.accent`.
 export function clientAccent(client) {
   return client?.accent || client?.theme?.accent || null;
+}
+
+// A logo is a file in the project's own media folder. `url` counts only where there is no project yet
+// (the form of a new one), or for a picture on the web.
+export const logoAt = (path, clientId) => `/media?p=${encodeURIComponent(`data/media/${path}`)}${clientId ? `&clientId=${encodeURIComponent(clientId)}` : ''}`;
+export function logoUrl(client) {
+  const { path, url } = client?.logo || {};
+  if (/^https?:/.test(url || '')) return url;
+  return path ? (client.id ? logoAt(path, client.id) : url || logoAt(path)) : null;
 }
 
 // First two letters of a display name, uppercased, for the monogram fallback

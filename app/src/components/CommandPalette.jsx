@@ -279,7 +279,7 @@ export default function CommandPalette({ posts, onNavigate, onNew, onNewThread, 
             aria-autocomplete="list"
             autoComplete="off"
             spellCheck="false"
-            className="min-w-0 flex-1 bg-transparent text-sm font-bold text-zinc-800 placeholder:font-normal placeholder:text-zinc-500 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-500"
+            className="min-w-0 flex-1 bg-transparent text-sm font-bold text-zinc-800 placeholder:font-normal placeholder:text-zinc-500 dark:text-zinc-100 dark:placeholder:text-zinc-500"
           />
           <kbd aria-hidden="true" className="hidden shrink-0 rounded-md bg-zinc-200/60 px-1.5 py-0.5 text-[10px] font-bold text-zinc-500 dark:bg-zinc-800/60 dark:text-zinc-400 sm:inline-block">
             {t('palette.escKey')}

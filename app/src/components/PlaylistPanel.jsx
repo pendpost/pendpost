@@ -141,7 +141,7 @@ export default function PlaylistPanel({ campaign, postId, enabled = true }) {
                 type="button"
                 onClick={onAddExisting}
                 disabled={!selected || busy}
-                className={`inline-flex items-center gap-1.5 rounded-xl bg-brand px-2.5 py-1.5 text-xs font-bold text-white transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${DISABLED_PRIMARY}`}
+                className={`inline-flex items-center gap-1.5 rounded-xl bg-brand px-2.5 py-1.5 text-xs font-bold text-white transition hover:opacity-90 ${DISABLED_PRIMARY}`}
               >
                 <ListPlus size={13} aria-hidden="true" /> {t('postDetail.playlist.add')}
               </button>
@@ -171,14 +171,14 @@ export default function PlaylistPanel({ campaign, postId, enabled = true }) {
                   type="button"
                   onClick={onCreateAndAdd}
                   disabled={busy || !title.trim()}
-                  className={`inline-flex items-center gap-1.5 rounded-xl bg-brand px-2.5 py-1.5 text-xs font-bold text-white transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${DISABLED_PRIMARY}`}
+                  className={`inline-flex items-center gap-1.5 rounded-xl bg-brand px-2.5 py-1.5 text-xs font-bold text-white transition hover:opacity-90 ${DISABLED_PRIMARY}`}
                 >
                   <ListPlus size={13} aria-hidden="true" /> {t('postDetail.playlist.create')}
                 </button>
                 <button
                   type="button"
                   onClick={() => { setCreating(false); setTitle(''); }}
-                  className="rounded-xl px-2.5 py-1.5 text-xs font-bold text-zinc-600 transition hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-100"
+                  className="rounded-xl px-2.5 py-1.5 text-xs font-bold text-zinc-600 transition hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-100"
                 >
                   {t('postDetail.comments.cancel')}
                 </button>
@@ -188,7 +188,7 @@ export default function PlaylistPanel({ campaign, postId, enabled = true }) {
             <button
               type="button"
               onClick={() => setCreating(true)}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light"
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-brand hover:underline dark:text-brand-light"
             >
               <PlusCircle size={12} aria-hidden="true" /> {t('postDetail.playlist.new')}
             </button>

@@ -52,7 +52,7 @@ try {
   ok(codes(P.mediaProblems('facebook', [f('r.mp4', 'video', 50 * MB, { durationSec: 120, width: 1080, height: 1920 })], { type: 'reel' })).includes('preflight.tooLong'), 'Facebook reel: 120 s is over 90 s');
   ok(codes(P.mediaProblems('linkedin', [f('v.mp4', 'video', 5 * MB, { durationSec: 2 })])).includes('preflight.tooShort'), 'LinkedIn: a 2 s video is under 3 s');
   ok(codes(P.mediaProblems('telegram', [f('v.mp4', 'video', 60 * MB)])).includes('preflight.fileTooBig'), 'Telegram: a 60 MB video is over the 50 MB upload cap');
-  ok(codes(P.mediaProblems('bluesky', [f('a.jpg', 'image', 2_500_000)])).includes('preflight.fileTooBig'), 'Bluesky: a 2.5 MB image is over 2,000,000 bytes');
+  ok(P.mediaProblems('bluesky', [f('a.jpg', 'image', 2_500_000)]).length === 0, 'Bluesky: a picture over 2 MB is made smaller on the way (lib/fit-picture.mjs)');
   ok(codes(P.mediaProblems('discord', [f('a.mp4', 'video', 15 * 1_048_576), f('b.mp4', 'video', 15 * 1_048_576)])).includes('preflight.totalTooBig'), 'Discord: two 15 MiB files break the 25 MiB per-message cap');
   ok(codes(P.mediaProblems('gbp', [f('a.jpg', 'image', 50 * 1024, { width: 200, height: 400 })])).includes('preflight.tooSmallImage'), 'Google Business Profile: a 200 px short edge is under 250');
   ok(P.mediaProblems('youtube', [f('v.mp4', 'video', 500 * MB, { durationSec: 600 })]).length === 0, 'a platform with no hard limit we enforce raises nothing');
@@ -99,6 +99,23 @@ try {
   probeCalls.length = 0;
   await P.checkPost({ ...post, platforms: ['x', 'instagram'], ids: { xPostId: '123' }, media: {} }, deps());
   ok(probeCalls.join() === 'meta', 'a lane already published (its id minted) is not checked again');
+
+  // ===== (3b) fail-link: the public image link is opened before the slot, not only at it =====
+  const small = path.join(WS, 'small.jpg');
+  fs.writeFileSync(small, Buffer.alloc(200_000));
+  const igPost = { id: 'p', type: 'image', platforms: ['instagram'], ids: {}, media: { path: small, exists: true, file: 'small.jpg' } };
+  const link = (over = {}) => ({ url: 'https://cdn.example.com/a.jpg', diagnosis: null, notOnlineYet: false, ...over });
+  const DEAD = 'the public media URL https://cdn.example.com/a.jpg returned 404 text/html (not an image/video) - re-mirror the render or set imageUrl';
+  rows = await P.checkPost(igPost, deps({ probeLinks: async () => [link()] }));
+  ok(rows.length === 0, 'an image link that loads raises nothing');
+  rows = await P.checkPost(igPost, deps({ probeLinks: async () => [link(), link({ diagnosis: DEAD })] }));
+  ok(codes(rows).join() === 'preflight.mediaUrlDead' && rows[0].params.host === 'cdn.example.com' && rows[0].platform === 'instagram', `a dead link is named hours before the slot (got ${JSON.stringify(rows)})`);
+  rows = await P.checkPost(igPost, deps({ probeLinks: async () => [link({ diagnosis: DEAD, notOnlineYet: true })] }));
+  ok(codes(rows).join() === 'preflight.mediaNotOnline', 'an image on the own site that is not there yet says so, not "replace the image"');
+  let asked = 0;
+  await P.checkPost({ ...igPost, platforms: ['x', 'linkedin'] }, deps({ probeLinks: async () => { asked += 1; return []; } }));
+  await P.checkPost({ ...igPost, ids: { igMediaId: '1' } }, deps({ probeLinks: async () => { asked += 1; return []; } }));
+  ok(asked === 0, 'no link is opened for a network that takes the file, or for a lane already out');
 
   // ===== (4) the sweep end to end =====
   const { initMultiClient } = await import('../lib/multi-client.mjs');
@@ -161,6 +178,41 @@ try {
   r = await P.preflightSweep({ deps: sweepDeps, force: true });
   ok(r.enabled === false && !Object.keys(loadState().preflight || {}).length, '0 turns the check off and clears its rows');
   ok(setConfig({ ifRev: getConfig().rev, actor: 'owner', set: { posting: { preflightLeadMinutes: 2000 } } }).ok !== true, 'an out-of-range lead time is refused');
+
+  // fail-link end to end against a local server: nothing but a HEAD request.
+  {
+    const { createServer } = await import('node:http');
+    let status = 200;
+    const methods = [];
+    const srv = createServer((req, res) => { methods.push(req.method); res.writeHead(status, { 'content-type': status === 200 ? 'image/jpeg' : 'text/html' }); res.end(); });
+    await new Promise((r2) => { srv.listen(0, '127.0.0.1', r2); });
+    const imageUrl = `http://127.0.0.1:${srv.address().port}/a.jpg`;
+    process.env.PENDPOST_MODE = 'live';
+    const { deadMediaUrlDiagnosis } = await import('../lib/public-media.mjs');
+    ok(setConfig({ ifRev: getConfig().rev, actor: 'owner', set: { posting: { preflightLeadMinutes: 120 } } }).ok === true, 'the check is on again');
+    fs.mkdirSync(path.join(activeRoot(), 'data', 'media'), { recursive: true });
+    fs.copyFileSync(small, path.join(activeRoot(), 'data', 'media', 'small.jpg'));
+    const c = await w.createPost({ campaign: 'c1', post: { id: 'ig', type: 'image', platforms: ['instagram'], caption: 'a plain and tidy caption', media: { path: 'data/media/small.jpg' }, imageUrl, scheduledAt: iso(Date.now() + 1.9 * H) }, actor: 'agent:claude' });
+    if (!c.ok) throw new Error(JSON.stringify(c));
+    const a = await w.approvePost({ campaign: 'c1', postId: 'ig', actor: 'owner', force: true });
+    if (!a.ok) throw new Error(JSON.stringify(a));
+    const linkDeps = { ...sweepDeps, lanePreflight: () => ({ problems: [], problemCodes: [], needsSetup: false }), probeLane: async () => ({ ok: true }), probeFile: async () => null,
+      probeLinks: async (post) => Promise.all(w.postPublicMediaUrls(w.rawPostOf(post.campaign, post.id)).map(async (url) => ({ url, diagnosis: await deadMediaUrlDiagnosis(url), notOnlineYet: false }))) };
+    methods.length = 0;
+    await P.preflightSweep({ deps: linkDeps, force: true });
+    ok(methods.length === 1 && methods[0] === 'HEAD' && !loadState().preflight?.['c1:ig'], `the link is opened once with HEAD and a live one stays quiet (${methods})`);
+    status = 404;
+    await P.preflightSweep({ deps: linkDeps, force: true });
+    ok(loadState().preflight?.['c1:ig']?.problems?.[0]?.code === 'preflight.mediaUrlDead', 'a link that broke since the approval lands in Needs you before the slot');
+    status = 503;
+    await P.preflightSweep({ deps: linkDeps, force: true });
+    ok(!loadState().preflight?.['c1:ig'], 'a busy host is no verdict on the link');
+    status = 404;
+    await P.preflightSweep({ force: true });
+    ok(loadState().preflight?.['c1:ig']?.problems?.some((p) => p.code === 'preflight.mediaUrlDead'), 'the live seams open the same link');
+    process.env.PENDPOST_MODE = 'mock';
+    srv.close();
+  }
 
   // Nothing was ever published or written to a plan by the check (the reschedule above is ours).
   const after = JSON.parse(fs.readFileSync(planPath, 'utf8')).posts;

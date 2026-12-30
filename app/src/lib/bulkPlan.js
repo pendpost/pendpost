@@ -70,29 +70,6 @@ export function localDateValue(d = new Date()) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-/**
- * Where a move puts one post. `spec` is { days } (shift by N days) or { date: 'YYYY-MM-DD' }
- * (onto that day). Either way the post keeps its own local time of day, and a day shift keeps
- * the wall clock across a DST change (local setDate, not +N*24h).
- * Returns { iso } or { skip: 'noTime' | 'past' | 'same' }.
- */
-export function moveTarget(iso, spec = {}, now = Date.now()) {
-  if (!iso) return { skip: 'noTime' };
-  const from = new Date(iso);
-  if (Number.isNaN(from.getTime())) return { skip: 'noTime' };
-  const to = new Date(from.getTime());
-  if (typeof spec.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(spec.date)) {
-    const [y, m, d] = spec.date.split('-').map(Number);
-    to.setFullYear(y, m - 1, d);
-  } else {
-    const days = Math.trunc(Number(spec.days) || 0);
-    to.setDate(to.getDate() + days);
-  }
-  if (to.getTime() === from.getTime()) return { skip: 'same' };
-  if (to.getTime() <= now) return { skip: 'past' };
-  return { iso: to.toISOString() };
-}
-
 // "A, B and 2 more": a list of post names short enough for one line.
 export function nameList(posts, nameOf, t, max = 3) {
   const names = (posts || []).map(nameOf);

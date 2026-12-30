@@ -29,7 +29,7 @@ process.env.PENDPOST_ROOT = WS;
 process.env.PENDPOST_MODE = 'mock';
 
 try {
-  const { getConfig, setConfig } = await import('../lib/config.mjs');
+  const { getConfig, setConfig, CONFIG_OWNER_ACTION } = await import('../lib/config.mjs');
   const { engageState } = await import('../lib/writes.mjs');
   const { saveState } = await import('../lib/state.mjs');
   const { withClient } = await import('../lib/context.mjs');
@@ -40,7 +40,7 @@ try {
   const { sendOwnerMessage } = await import('../lib/telegram-owner.mjs');
 
   const asClient = (fn) => withClient(clientRoot(activeClientId()), fn);
-  const writeCfg = (set) => asClient(() => setConfig({ ifRev: getConfig().rev, actor: 'owner', set }));
+  const writeCfg = (set) => asClient(() => setConfig({ ifRev: getConfig().rev, actor: 'owner', [CONFIG_OWNER_ACTION]: true, set }));
 
   const cfgRes = writeCfg({
     posting: {
@@ -81,6 +81,8 @@ try {
   const first = await asClient(() => pushSweep({ send, notify }));
   ok(first.ran === true && first.sent === 2, 'the first sweep sends on BOTH channels (telegram + macos)');
   ok(telegram.calls.length === 1 && macos.calls.length === 1, 'exactly one call per channel');
+  ok(!/127\.0\.0\.1|localhost|https?:/.test(telegram.calls[0].text), 'the Telegram text carries no link to this computer: a phone cannot open it');
+  ok(/Open pendpost on your (Mac|computer)\.$/.test(telegram.calls[0].text), 'it says where to open pendpost instead');
   ok(store().pushes.length === 2, 'two ledger rows, one per channel');
   ok(store().pushes.every((p) => p.key === 'ask:ask-urgent-1'), 'both rows are keyed `ask:<id>`');
   ok(store().pushes.every((p) => typeof p.sentAt === 'string' && p.sentAt.includes('T')), 'each row records sentAt');
@@ -221,7 +223,7 @@ try {
   ok(allTexts.every((tx) => !/[—–]/.test(tx)), 'no em dash and no en dash in any push text (house rule)');
   ok(allTexts.every((tx) => tx.length > 0 && tx.length <= 260), 'every text is one short line');
   ok(allTexts.every((tx) => !/undefined|null|\[object/.test(tx)), 'no undefined / null / [object Object] leaks into a text');
-  ok(telegram.calls.every((c) => c.text.includes('#radar')), 'every Telegram text carries the Studio radar link');
+  ok(telegram.calls.every((c) => !c.text.includes('127.0.0.1')), 'no Telegram text carries a link to this computer');
   ok(allTexts.some((tx) => /linkedin/.test(tx)), 'the platform is named, because "something needs you" is not actionable');
 
   // =========================================================================

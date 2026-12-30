@@ -63,8 +63,9 @@ function renderComposer(p) {
 }
 
 describe('Composer - the Image URL field (spec 39)', () => {
-  it('renders for an instagram type=image post, with the vouching hint', () => {
+  it('renders for an instagram type=image post, with the vouching hint, once asked for', async () => {
     renderComposer(post());
+    await userEvent.setup().click(screen.getByRole('button', { name: '+ Public address of the picture' }));
     expect(screen.getByLabelText('Image URL (public)')).toBeInTheDocument();
     expect(screen.getByText(/Make sure it serves the same image/)).toBeInTheDocument();
   });

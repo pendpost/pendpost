@@ -77,6 +77,8 @@ export function destinationFor(platform, accounts) {
       return pick(null, (accounts.linkedin?.orgUrn || '').replace(/^urn:li:organization:/, ''));
     case 'youtube':
       return pick(accounts.youtube?.handle, accounts.youtube?.channelId);
+    case 'bluesky':
+      return pick(accounts.bluesky?.handle, null);
     case 'x':
       return pick(accounts.x?.handle, null);
     case 'mastodon':
@@ -189,7 +191,7 @@ export default function DestinationStrip({ platforms = [], accounts = null, setu
         type="button"
         aria-expanded={!collapsed}
         onClick={toggle}
-        className="flex w-full items-center gap-2 rounded-lg px-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+        className="flex w-full items-center gap-2 rounded-lg px-1 text-left"
       >
         <span className={EYEBROW}>{t('destination.title')}</span>
         {shown.length ? (

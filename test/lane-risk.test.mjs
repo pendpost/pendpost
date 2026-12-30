@@ -60,6 +60,42 @@ try {
   ] }] });
   ok(!lanes.x, 'a non-publish action (a first comment) is not a publish');
 
+  // ===== (1b) fail-risk: every action name the engines really record =====
+  // Read from the source, so an engine that starts recording a new name fails here instead of
+  // silently leaving its lane unmarked (Instagram and Facebook were invisible that way).
+  const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const recorded = new Map(); // action -> files
+  const literals = (src) => [...src.matchAll(/'([a-z-]+)'/g)].map((m) => m[1]);
+  for (const f of fs.readdirSync(path.join(REPO, 'scripts')).filter((n) => n.endsWith('.mjs'))) {
+    const src = fs.readFileSync(path.join(REPO, 'scripts', f), 'utf8');
+    for (const m of src.matchAll(/(?:appendAttempt|recordAttempt)\(post, \{([^\n]*)/g)) {
+      const named = m[1].match(/\baction: ([^,]+),/);
+      // `action,` shorthand: the nearest `const action = ...` above it.
+      const expr = named ? named[1].replace(/^.*\?/, '') : (src.slice(0, m.index).match(/const action = [^\n]*\?([^\n]*)/g) || []).pop()?.replace(/^.*\?/, '') || '';
+      for (const a of literals(expr)) recorded.set(a, (recorded.get(a) || new Set()).add(f));
+    }
+  }
+  const NOT_A_PUBLISH = new Set(['post-comment', 'resolve', 'edit', 'set-thumbnail', 'set-caption']);
+  const publishNames = [...recorded.keys()].filter((a) => !NOT_A_PUBLISH.has(a)).sort();
+  for (const a of ['publish-carousel', 'publish-image', 'publish-photo', 'publish-reel', 'publish-story']) {
+    ok(recorded.get(a)?.has('meta-social.mjs'), `the Meta engine records '${a}' in attempts`);
+  }
+  ok(!recorded.has('fbreel'), "'fbreel' is a command name, never a recorded attempt");
+  for (const action of publishNames) {
+    const L = failingLanes({ now, plans: [{ id: 'c', posts: [{ id: 'a', platforms: ['instagram'], attempts: [att('instagram', true, 5), att('instagram', false, 2, { action })] }] }] });
+    ok(L.instagram?.postId === 'a', `a failed '${action}' marks its lane`);
+    const C = failingLanes({ now, plans: [{ id: 'c', posts: [{ id: 'a', platforms: ['instagram'], attempts: [att('instagram', false, 5), att('instagram', true, 2, { action })] }] }] });
+    ok(!C.instagram, `a later successful '${action}' clears it`);
+  }
+  for (const action of NOT_A_PUBLISH) {
+    ok(!failingLanes({ now, plans: [{ id: 'c', posts: [{ id: 'a', platforms: ['x'], attempts: [att('x', false, 1, { action })] }] }] }).x, `'${action}' is not a publish`);
+  }
+  // pendpost's own holds say nothing about the platform.
+  for (const errorCode of ['late_held', 'mock_publish', 'story_cut_failed']) {
+    lanes = failingLanes({ now, plans: [{ id: 'c', posts: [{ id: 'a', platforms: ['facebook'], attempts: [att('facebook', true, 5), att('facebook', false, 1, { errorCode })] }] }] });
+    ok(!lanes.facebook, `a post pendpost held itself (${errorCode}) does not put the lane at risk`);
+  }
+
   lanes = failingLanes({ now, plans: [{ id: 'c', posts: [
     { id: 'a', platforms: ['x'], attempts: [att('x', false, 2)] },
     { id: 'b', platforms: ['x'], status: 'posted', postedAt: iso(now - 1 * H) },

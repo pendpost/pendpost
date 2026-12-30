@@ -65,8 +65,10 @@ export function exprStringLiterals(expr) {
       while (i < n && expr[i] !== '`') { if (expr[i] === '\\') i += 1; i += 1; }
       i += 1; continue;
     }
-    if (c === 't' && !ID.test(expr[i - 1] || '') && expr[i - 1] !== '.') {
-      let j = i + 1;
+    // t(...), and the words of the numbers page (insights/words.js): w.say('x') is t('numbers.x').
+    const words = c === 'w' && !ID.test(expr[i - 1] || '') ? /^w\.(?:say|count|metric|metricIn|t)(?=\()/.exec(expr.slice(i, i + 12))?.[0] : null;
+    if (words || (c === 't' && !ID.test(expr[i - 1] || '') && expr[i - 1] !== '.')) {
+      let j = i + (words ? words.length : 1);
       while (j < n && /\s/.test(expr[j])) j += 1;
       if (expr[j] === '(') { // skip the whole t( ... ) span
         i = j + 1; let d = 1;

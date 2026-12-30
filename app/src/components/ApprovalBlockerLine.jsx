@@ -5,7 +5,7 @@
 //
 // Glyphs carry the actions, words ride the tooltip and the accessible name (owner: "icons with
 // intuitive design instead of texts wherever possible; text as hover"). Every glyph is a 40px
-// target with a visible focus ring.
+// target.
 //   - agent: the existing IssueFixButton agent path (POST .../agent-fix), shown only when the
 //     post's project has an agent and some cause is one the agent can fix (not a connection,
 //     not a turned-off platform that is the post's only one);
@@ -29,7 +29,7 @@ import IssueFixButton from './IssueFixButton.jsx';
 
 export const COPY_CONFIRM_MS = 1500;
 
-// The house glyph button: 40px, a visible focus ring, the name on hover and for a screen reader.
+// The house glyph button: 40px, the name on hover and for a screen reader.
 export function GlyphButton({ icon: Icon, label, onClick, busy = false, disabled = false, tone = 'neutral', className = '', ...rest }) {
   const ink = tone === 'brand'
     ? 'text-brand hover:bg-brand/10 dark:text-brand-light'
@@ -42,7 +42,7 @@ export function GlyphButton({ icon: Icon, label, onClick, busy = false, disabled
         disabled={disabled || busy}
         aria-label={label}
         aria-busy={busy || undefined}
-        className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 ${ink} ${className}`}
+        className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition disabled:opacity-50 ${ink} ${className}`}
         {...rest}
       >
         {busy ? <Loader2 size={16} className="motion-safe:animate-spin" aria-hidden="true" /> : <Icon size={16} aria-hidden="true" />}
@@ -144,7 +144,7 @@ export default function ApprovalBlockerLine({ post, blockers = [], offlineLanes 
           <InfoTip label={full} />
           {rest.length ? (
             <Tip label={moreTip}>
-              <span tabIndex={0} aria-label={`${tCount(t, 'approvals.blocker.more', rest.length)}: ${moreTip}`} className="-ml-2 shrink-0 rounded px-1 text-[11px] font-bold tabular-nums text-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400">
+              <span tabIndex={0} aria-label={`${tCount(t, 'approvals.blocker.more', rest.length)}: ${moreTip}`} className="-ml-2 shrink-0 rounded px-1 text-[11px] font-bold tabular-nums text-zinc-500 dark:text-zinc-400">
                 +{rest.length}
               </span>
             </Tip>

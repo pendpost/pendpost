@@ -68,7 +68,8 @@ function withToken(init, token) {
 // the token header, and one token-error retry after refetching the token.
 export async function studioFetch(path, init = {}) {
   const method = String(init.method || 'GET').toUpperCase();
-  if (READ_METHODS.has(method)) return fetch(path, init);
+  // `owner`: a read only the owner may do (messages, backup, download) carries the token too.
+  if (READ_METHODS.has(method) && !init.owner) return fetch(path, init);
   const token = await studioToken();
   const res = await fetch(path, withToken(init, token));
   if (!(await isTokenError(res))) return res;

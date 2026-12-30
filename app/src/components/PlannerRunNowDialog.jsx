@@ -295,7 +295,7 @@ export default function PlannerRunNowDialog({ campaigns, clientName = '', onClos
         <button
           type="button"
           onClick={onClose}
-          className="rounded-xl px-3 py-1.5 text-sm font-bold text-zinc-600 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-300 dark:hover:bg-zinc-700/60"
+          className="rounded-xl px-3 py-1.5 text-sm font-bold text-zinc-600 transition hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60"
         >
           {t('planner.runDialog.cancel')}
         </button>

@@ -156,11 +156,13 @@ describe('Composer gates the sections on rel.tgCta / rel.dcEmbed', () => {
     renderComposer();
     expect(screen.queryByText('Telegram CTA')).not.toBeInTheDocument();
     expect(screen.queryByText('Discord embed')).not.toBeInTheDocument();
-    // Default create-mode selection is Instagram only; add Telegram + Discord.
+    // Default create-mode selection is Instagram only; add Telegram + Discord. With two
+    // platforms each has its own page.
     await user.click(screen.getByRole('button', { name: /telegram/i }));
     expect(screen.getByText('Telegram CTA')).toBeInTheDocument();
     expect(screen.queryByText('Discord embed')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /discord/i }));
+    await user.click(screen.getByRole('button', { name: 'Text for Discord' }));
     expect(screen.getByText('Discord embed')).toBeInTheDocument();
   });
 

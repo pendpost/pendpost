@@ -74,10 +74,12 @@ import { fileURLToPath } from 'node:url';
 import { resolveMode, isMockableCommand } from '../lib/mode.mjs';
 import { enforceCeremonyClient } from '../lib/cli-client.mjs';
 import { handOffAfterCeremony } from '../lib/cli-cloud-handoff.mjs';
-import { recordAttempt } from '../lib/publish-hold.mjs';
+import { holdStops, recordAttempt } from '../lib/publish-hold.mjs';
+import { sendOnce, refused, lost, sameVersion } from '../lib/lost-answer.mjs';
 import { runMockCommand } from '../lib/drivers/mock-driver.mjs';
 import { isPollPost, pollOptions, pollDurationMinutes, pollMultiple, pollBlocker, pollBlockRow, POLL_LANE_LIMITS } from '../lib/poll.mjs';
 import { envPath, describeFetchFailure } from '../lib/util.mjs';
+import { effectiveLaneText } from '../lib/capabilities.mjs';
 import { resolveCredential } from '../lib/cli-prompt.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -510,16 +512,53 @@ function relayExchange(url, { onOpen, onFrame }, timeoutMs = RELAY_TIMEOUT_MS) {
   });
 }
 
+// One note, once (lib/lost-answer.mjs). Its id is the hash of what it says and when it was signed, so
+// the SAME signed event sent again is the same note; a freshly signed one would be a second note. So
+// the mark keeps the event, and the relays are asked for it before anything else is sent.
+async function lookAtRelays(relays, mark, post) {
+  const event = mark.ref;
+  if (!event?.id) return null;
+  const said = await Promise.allSettled(relays.map((url) => fetchEventFromRelay(url, event.id)));
+  if (said.some((o) => o.status === 'fulfilled' && o.value)) return { found: { event, accepted: said.filter((o) => o.value).length } };
+  // A relay that shows nothing may still have it (some only take). The same event again is safe, another
+  // text would be a second note.
+  if (sameVersion(mark, post)) return { again: event };
+  return said.every((o) => o.status === 'fulfilled') ? null : { wait: 'not every relay answered' };
+}
+function sendEvent(abs, post, relays, build) {
+  return sendOnce({
+    abs, post, lane: 'nostr', idField: 'nostrEventId', idOf: (r) => r?.event?.id, look: (mark) => lookAtRelays(relays, mark, post),
+    send: async (arm, again) => {
+      const event = again || build();
+      await arm(event);
+      const outcomes = await Promise.allSettled(relays.map((url) => publishEventToRelay(url, event)));
+      let accepted = 0;
+      outcomes.forEach((o, i) => {
+        if (o.status === 'fulfilled') { accepted += 1; console.log(`[ok] ${post.id}: accepted by ${relays[i]}`); }
+        else console.log(`[warn] ${post.id}: ${relays[i]} - ${o.reason?.message || o.reason}`);
+      });
+      // Nostr's delivery model: ONE accepting relay makes the note live. A relay that got the event
+      // and never answered may have it too.
+      if (!accepted) {
+        const err = new Error(`no relay accepted the event (0/${relays.length})`);
+        throw outcomes.some((o) => o.reason?.sent) ? lost(err) : refused(err);
+      }
+      return { event, accepted };
+    },
+  });
+}
+
 // Send ["EVENT", event]; resolves on ["OK", id, true], rejects on ["OK", id, false, reason].
 function publishEventToRelay(url, event) {
+  let sent = false;
   return relayExchange(url, {
-    onOpen: (ws) => ws.send(JSON.stringify(['EVENT', event])),
+    onOpen: (ws) => { sent = true; ws.send(JSON.stringify(['EVENT', event])); },
     onFrame: (frame, ws, done, fail) => {
       if (frame[0] !== 'OK' || frame[1] !== event.id) return;
       if (frame[2] === true) done(true);
-      else fail(new Error(`relay rejected the event: ${frame[3] || 'no reason given'}`));
+      else { sent = false; fail(new Error(`relay rejected the event: ${frame[3] || 'no reason given'}`)); }
     },
-  });
+  }).catch((err) => { throw Object.assign(err instanceof Error ? err : new Error(String(err)), { sent }); });
 }
 
 // REQ by event id; resolves with the event (seen before EOSE) or null.
@@ -636,7 +675,7 @@ let ACTOR = 'cli';
 
 const isNostr = (post) => (post.platforms || []).includes('nostr');
 const isTextPost = (post) => post.type === 'text';
-const noteText = (post) => (post.nostrCaption || post.caption || '').trim();
+const noteText = (post) => effectiveLaneText(post, 'nostr');
 
 // Public permalink: njump.me resolves a NIP-19 note1... id on any relay set.
 function permalinkFor(eventId) {
@@ -652,6 +691,8 @@ export function buildImetaTag(media = {}) {
   if (media.m) parts.push(`m ${media.m}`);
   if (media.dim) parts.push(`dim ${media.dim}`);
   if (media.ox) parts.push(`ox ${media.ox}`);
+  const alt = String(media.alt || '').replace(/\s+/g, ' ').trim();
+  if (alt) parts.push(`alt ${alt}`);
   return ['imeta', ...parts];
 }
 
@@ -685,7 +726,7 @@ export function buildNostrEvent(post, { keys, relays = [], imageUrl = null, publ
   if (media && media.url) {
     const base = noteText(post);
     const content = base ? `${base}\n${media.url}` : media.url;
-    return buildEvent(keys, 1, [buildImetaTag(media)], content);
+    return buildEvent(keys, 1, [buildImetaTag({ ...media, alt: post.altText })], content);
   }
   return buildEvent(keys, 1, [], noteText(post));
 }
@@ -1194,10 +1235,11 @@ async function cmdPublishDue(args) {
     if (!isNostr(post)) continue;
     if (post.executionMode !== 'fully-scheduled') continue;
     if (post.status !== 'planned') continue;
+    if (post.nostrEventId) continue; // out already; the post is still open for another network
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI runs; the scheduler's lanesOwed already drops a
     // held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'nostr')) {
       console.log(`[skip] ${post.id}: publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry.`);
       continue;
     }
@@ -1295,15 +1337,7 @@ async function cmdPublishDue(args) {
       // (exported, so a test asserts each branch's kind/tags/content without a relay).
       // published_at reuses the FIRST-publish timestamp (NIP-23) so an edit-in-place
       // re-publish keeps the article's original date; noteMedia rides the NIP-92 imeta tag.
-      const event = buildNostrEvent(post, { keys, relays, imageUrl: articleImageUrl, publishedAt: publishedAtSecFor(post, now), media: noteMedia });
-      const outcomes = await Promise.allSettled(relays.map((url) => publishEventToRelay(url, event)));
-      let accepted = 0;
-      outcomes.forEach((o, i) => {
-        if (o.status === 'fulfilled') { accepted += 1; console.log(`[ok] ${post.id}: accepted by ${relays[i]}`); }
-        else console.log(`[warn] ${post.id}: ${relays[i]} - ${o.reason?.message || o.reason}`);
-      });
-      // Nostr's delivery model: ONE accepting relay makes the note live.
-      if (!accepted) throw new Error(`no relay accepted the event (0/${relays.length})`);
+      const { event, accepted } = await sendEvent(abs, post, relays, () => buildNostrEvent(post, { keys, relays, imageUrl: articleImageUrl, publishedAt: publishedAtSecFor(post, now), media: noteMedia }));
 
       post.nostrEventId = event.id;
       post.status = 'posted';
@@ -1314,9 +1348,9 @@ async function cmdPublishDue(args) {
       console.log(`[ok] ${post.id}: published on Nostr (${accepted}/${relays.length} relays accepted)${mediaWarning ? ' [text-only: media_not_configured]' : ''} - ${permalinkFor(event.id)}`);
       published += 1;
     } catch (err) {
-      appendAttempt(post, { ts: new Date().toISOString(), platform: 'nostr', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
+      appendAttempt(post, { ts: new Date().toISOString(), platform: 'nostr', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
-      RUN.results.push({ postId: post.id, platform: 'nostr', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300) });
+      RUN.results.push({ postId: post.id, platform: 'nostr', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300) });
       console.error(`[err] ${post.id}: Nostr publish failed - ${err.message}`);
       continue;
     }
@@ -1354,23 +1388,23 @@ async function cmdVerify(args) {
 // this was a no-op only because nothing ever REQ'd them. One combined REQ per
 // relay (kinds:[7,9735]) counts both; results are deduped by event id across
 // relays (the same reaction/receipt is commonly relayed by more than one). A
-// relay that errors or times out contributes zero and is never fatal to the
-// row (Promise.allSettled) - reactions/zaps read 0, never a throw. Node < 22
-// (no global WebSocket) degrades the same way: empty metrics, not a crash -
-// the row still stores so the digest/panel read an honest "0", never a gap.
+// relay that errors or times out contributes nothing and is never fatal to the
+// row. Nobody asked, or nobody answered (Node < 22 without a global WebSocket,
+// no relays set, every relay silent) is "not known": ok:true, noData, no
+// numbers. Only a relay that answered makes a 0 a real 0.
 async function cmdInsights(args) {
   const { plan } = loadPlan(args.plan);
   const targets = (plan.posts || []).filter((p) => isNostr(p) && p.nostrEventId && (!args.only || p.id === args.only));
   if (!targets.length) { console.log('[done] insights complete - no posts with a nostrEventId.'); return; }
   if (typeof WebSocket === 'undefined') {
-    for (const post of targets) RUN.results.push({ postId: post.id, platform: 'nostr', action: 'insights', ok: true, id: post.nostrEventId, metrics: { reactions: 0, zaps: 0, zapSats: 0 } });
+    for (const post of targets) RUN.results.push({ postId: post.id, platform: 'nostr', action: 'insights', ok: true, id: post.nostrEventId, noData: true, metrics: {} });
     console.log('[warn] nostr insights needs Node >= 22 (global WebSocket) - metrics unavailable on this runtime.');
     return;
   }
   const relays = relayUrls();
   for (const post of targets) {
-    const metrics = relays.length ? await gatherNoteEngagement(relays, post.nostrEventId) : { reactions: 0, zaps: 0, zapSats: 0 };
-    RUN.results.push({ postId: post.id, platform: 'nostr', action: 'insights', ok: true, id: post.nostrEventId, metrics });
+    const metrics = relays.length ? await gatherNoteEngagement(relays, post.nostrEventId) : null;
+    RUN.results.push({ postId: post.id, platform: 'nostr', action: 'insights', ok: true, id: post.nostrEventId, ...(metrics ? { metrics } : { noData: true, metrics: {} }) });
     console.log(`[ok] ${post.id}: nostr ${JSON.stringify(metrics)}`);
   }
   console.log(`[done] insights complete - ${RUN.results.filter((r) => r.ok).length} fetched.`);
@@ -1381,12 +1415,14 @@ async function cmdInsights(args) {
 // unit test can drive the real REQ/parse/dedupe/count path against a stubbed
 // WebSocket (fabricated EVENT/EOSE frames) - the mock driver only supplies canned
 // scalar values, never real frames. A relay that errors/times out contributes
-// zero (Promise.allSettled), so this never throws past itself.
+// nothing, so this never throws past itself. null when no relay answered.
 async function gatherNoteEngagement(relays, noteId) {
   const seen = new Map();
+  let answered = 0;
   await Promise.allSettled(relays.map(async (url) => {
     try {
       const events = await fetchEventsForNote(url, noteId, [7, 9735]);
+      answered += 1;
       // Trust nothing but the event's OWN tags: a rogue/buggy relay could return
       // events that do not actually reference this note (ignoring the '#e'
       // filter), inflating the counts. Only keep events that carry an
@@ -1398,6 +1434,7 @@ async function gatherNoteEngagement(relays, noteId) {
       }
     } catch { /* relay silent/unreachable - contributes zero, never fails the row */ }
   }));
+  if (!answered) return null;
   let reactions = 0;
   let zaps = 0;
   let zapMsat = 0;
@@ -2090,14 +2127,14 @@ async function cmdPublishRadar(args) {
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI runs; the scheduler's lanesOwed already drops a
     // held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'nostr')) {
       console.log(`[skip] ${post.id}: publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry.`);
       continue;
     }
     if ((post.approval || 'draft') !== 'approved') { console.log(`[skip] ${post.id}: approval is "${post.approval || 'draft'}" - only approved posts publish.`); continue; }
     const dueMs = Date.parse(post.scheduledAt);
     if (Number.isNaN(dueMs) || dueMs > now) continue;
-    const text = String(post.nostrCaption || post.caption || '').trim();
+    const text = noteText(post);
     if (!text) { RUN.results.push({ postId: post.id, platform: 'nostr', action: 'publish', ok: false, errorCode: 'invalid_input', errorMessage: 'radar reply needs note text (nostrCaption or caption)' }); continue; }
     if (args['dry-run']) { console.log(`[dry] ${post.id}: would reply to nostr event ${rr.externalId} (${text.length} chars).`); continue; }
     // Client-signed: nostr has NO OAuth scope - a missing keypair/relays is a real
@@ -2118,10 +2155,7 @@ async function cmdPublishRadar(args) {
       continue;
     }
     try {
-      const event = buildRadarReplyEvent(keys, rr.externalId, parent.pubkey, text);
-      const outcomes = await Promise.allSettled(relays.map((url) => publishEventToRelay(url, event)));
-      const accepted = outcomes.filter((o) => o.status === 'fulfilled').length;
-      if (!accepted) throw new Error(`no relay accepted the reply (0/${relays.length})`);
+      const { event, accepted } = await sendEvent(abs, post, relays, () => buildRadarReplyEvent(keys, rr.externalId, parent.pubkey, text));
       post.nostrEventId = event.id;
       // The reply's public address (njump) - persisted so the Radar card's
       // "Beantwortet" links the ANSWER, not the question (no bech32 in lib).
@@ -2133,9 +2167,9 @@ async function cmdPublishRadar(args) {
       RUN.results.push({ postId: post.id, platform: 'nostr', action: 'publish', ok: true, id: event.id, radarReply: rr.externalId, relaysAccepted: accepted });
       console.log(`[ok] ${post.id}: replied to nostr event ${rr.externalId} (${event.id}, ${accepted}/${relays.length} relays).`);
     } catch (err) {
-      appendAttempt(post, { ts: new Date().toISOString(), platform: 'nostr', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: String(err.message || err).slice(0, 300), actor: ACTOR });
+      appendAttempt(post, { ts: new Date().toISOString(), platform: 'nostr', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: String(err.message || err).slice(0, 300), actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
-      RUN.results.push({ postId: post.id, platform: 'nostr', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: String(err.message || err).slice(0, 300) });
+      RUN.results.push({ postId: post.id, platform: 'nostr', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: String(err.message || err).slice(0, 300) });
       console.error(`[err] ${post.id}: nostr radar reply failed - ${err.message}`);
     }
   }

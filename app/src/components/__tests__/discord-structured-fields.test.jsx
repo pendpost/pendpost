@@ -247,9 +247,9 @@ describe('Composer — Discord thread targeting + guild event (spec 26)', () => 
     renderCreateComposer();
     await user.click(screen.getByRole('button', { name: /discord/i }));
     await user.type(screen.getByLabelText('Post text'), 'Hi');
-    // A Termin is now mandatory to save - pick today from the schedule picker.
-    await user.click(screen.getByRole('button', { name: 'Pick a date' }));
-    await user.click(document.querySelector('button[aria-current="date"]'));
+    // A Termin is now mandatory to save - the exact time, because no slot is offered here.
+    await user.click(screen.getByRole('button', { name: 'Pick a time' }));
+    await user.click(screen.getByRole('button', { name: 'Use this time' }));
     await user.click(screen.getByRole('button', { name: 'Create draft' }));
     expect(createPost).toHaveBeenCalled();
     const fields = createPost.mock.calls.at(-1)[1];

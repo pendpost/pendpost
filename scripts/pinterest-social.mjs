@@ -69,12 +69,15 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolveMode, isMockableCommand } from '../lib/mode.mjs';
 import { enforceCeremonyClient } from '../lib/cli-client.mjs';
+import { readCounts } from '../lib/follower-count.mjs';
 import { resolveCredential } from '../lib/cli-prompt.mjs';
-import { recordAttempt } from '../lib/publish-hold.mjs';
+import { holdStops, recordAttempt } from '../lib/publish-hold.mjs';
+import { sendBlind } from '../lib/lost-answer.mjs';
 import { runMockCommand } from '../lib/drivers/mock-driver.mjs';
 import { isCarouselPost, carouselItems, carouselBlocker, carouselBlockRow, carouselUnsupported } from '../lib/carousel.mjs';
 import { effectivePublicUrl, effectiveSlideUrl, deadMediaUrlDiagnosis } from '../lib/public-media.mjs';
 import { envPath, describeFetchFailure, isFetchFailure } from '../lib/util.mjs';
+import { effectiveLaneText } from '../lib/capabilities.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // The .env lives in the ACTIVE client subtree, resolved by the shared envPath()
@@ -468,7 +471,7 @@ let ACTOR = 'cli';
 
 const isPinterest = (post) => (post.platforms || []).includes('pinterest');
 const pinTitle = (post) => (post.pinTitle || post.title || '').trim();
-const pinDescription = (post) => (post.pinDescription || post.caption || '').trim();
+const pinDescription = (post) => effectiveLaneText(post, 'pinterest');
 // Media is supplied by a PUBLIC image url - this engine does not host media.
 // Spec 39: the pin's public media URL resolves through the shared seam - the
 // manual post.imageUrl wins, else the §4.0 mirror derives base + render path.
@@ -632,10 +635,11 @@ async function cmdPublishDue(args) {
     if (!isPinterest(post)) continue;
     if (post.executionMode !== 'fully-scheduled') continue;
     if (post.status !== 'planned') continue;
+    if (post.pinId) continue; // out already; the post is still open for another network
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI runs; the scheduler's lanesOwed already drops a
     // held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'pinterest')) {
       console.log(`[skip] ${post.id}: publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry.`);
       continue;
     }
@@ -696,7 +700,7 @@ async function cmdPublishDue(args) {
           ...(post.pinBoardSection ? { board_section_id: post.pinBoardSection } : {}),
           ...(post.altText ? { alt_text: post.altText.slice(0, 500) } : {}),
         };
-        const result = await api('POST', '/pins', { body, token });
+        const result = await sendBlind({ abs, post, lane: 'pinterest', idField: 'pinId', idOf: (r) => r?.id, call: () => api('POST', '/pins', { body, token }) });
         const pinId = result?.id;
         if (!pinId) throw new Error(`create-pin returned no id: ${JSON.stringify(result).slice(0, 200)}`);
         post.pinId = String(pinId);
@@ -708,9 +712,9 @@ async function cmdPublishDue(args) {
         console.log(`[ok] ${post.id}: published on Pinterest (carousel pin ${pinId}).`);
         published += 1;
       } catch (err) {
-        appendAttempt(post, { ts: new Date().toISOString(), platform: 'pinterest', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
+        appendAttempt(post, { ts: new Date().toISOString(), platform: 'pinterest', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
         await savePlan(abs, plan, [post.id]);
-        RUN.results.push({ postId: post.id, platform: 'pinterest', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300) });
+        RUN.results.push({ postId: post.id, platform: 'pinterest', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300) });
         console.error(`[err] ${post.id}: Pinterest carousel publish failed - ${err.message}`);
       }
       continue;
@@ -812,7 +816,7 @@ async function cmdPublishDue(args) {
         // Spec 21: alt-text (v5 top-level alt_text, 500-char cap).
         ...(post.altText ? { alt_text: post.altText.slice(0, 500) } : {}),
       };
-      const result = await api('POST', '/pins', { body, token });
+      const result = await sendBlind({ abs, post, lane: 'pinterest', idField: 'pinId', idOf: (r) => r?.id, call: () => api('POST', '/pins', { body, token }) });
       const pinId = result?.id;
       if (!pinId) throw new Error(`create-pin returned no id: ${JSON.stringify(result).slice(0, 200)}`);
 
@@ -825,9 +829,9 @@ async function cmdPublishDue(args) {
       console.log(`[ok] ${post.id}: published on Pinterest (pin ${pinId}).`);
       published += 1;
     } catch (err) {
-      appendAttempt(post, { ts: new Date().toISOString(), platform: 'pinterest', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
+      appendAttempt(post, { ts: new Date().toISOString(), platform: 'pinterest', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
-      RUN.results.push({ postId: post.id, platform: 'pinterest', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300) });
+      RUN.results.push({ postId: post.id, platform: 'pinterest', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300) });
       console.error(`[err] ${post.id}: Pinterest publish failed - ${err.message}`);
       continue;
     }
@@ -866,13 +870,28 @@ async function cmdVerify(args) {
   }
 }
 
+// The four numbers out of the answer of GET /pins/<id>/analytics. Documented shape: one object per
+// app type ("all" by default) with summary_metrics (the period asked for), daily_metrics and
+// lifetime_metrics. Written after the documentation, not tried with a real login.
+const PIN_METRICS = ['IMPRESSION', 'PIN_CLICK', 'SAVE', 'OUTBOUND_CLICK'];
+function pinMetrics(data) {
+  const summary = (data?.all || Object.values(data || {}).find((v) => v?.summary_metrics))?.summary_metrics || {};
+  return Object.fromEntries(PIN_METRICS.filter((k) => typeof summary[k] === 'number').map((k) => [k, summary[k]]));
+}
+
 // Per-pin analytics: GET /pins/<id>/analytics. Best-effort - the endpoint requires
 // the analytics scope/Standard access and 7 days of data, so failures degrade to an
 // honest ok:false row rather than fabricating metrics.
 async function cmdInsights(args) {
   const { plan } = loadPlan(args.plan);
   let token = null;
-  try { token = await ensureFreshToken(); } catch (err) { console.log(`[warn] insights: ${err.message}`); return; }
+  if (!(plan.posts || []).some((p) => isPinterest(p) && p.pinId && (!args.only || p.id === args.only))) return;
+  try { token = await ensureFreshToken(); } catch (err) {
+    // No login, no numbers for any pin: one row for the lane, so the sweep does not count it as read.
+    RUN.results.push({ postId: null, platform: 'pinterest', action: 'insights', ok: false, errorCode: err.code === 'not_configured' ? 'not_configured' : 'engine_failure', errorMessage: describeFetchFailure(err).slice(0, 300) });
+    console.log(`[warn] insights: ${err.message}`);
+    return;
+  }
   for (const post of (plan.posts || []).filter(isPinterest)) {
     if (args.only && post.id !== args.only) continue;
     if (!post.pinId) continue;
@@ -881,10 +900,11 @@ async function cmdInsights(args) {
       const start = new Date(end.getTime() - 29 * 24 * 60 * 60 * 1000);
       const fmt = (d) => d.toISOString().slice(0, 10);
       const data = await api('GET', `/pins/${post.pinId}/analytics`, {
-        query: { start_date: fmt(start), end_date: fmt(end), metric_types: 'IMPRESSION,PIN_CLICK,SAVE,OUTBOUND_CLICK' },
+        query: { start_date: fmt(start), end_date: fmt(end), metric_types: PIN_METRICS.join(',') },
         token,
       });
-      RUN.results.push({ postId: post.id, platform: 'pinterest', action: 'insights', ok: true, metrics: data, id: post.pinId });
+      const metrics = pinMetrics(data);
+      RUN.results.push({ postId: post.id, platform: 'pinterest', action: 'insights', ok: true, metrics, ...(Object.keys(metrics).length ? {} : { noData: true }), id: post.pinId });
     } catch (err) {
       RUN.results.push({ postId: post.id, platform: 'pinterest', action: 'insights', ok: false, errorCode: 'insights_unavailable', errorMessage: describeFetchFailure(err).slice(0, 200), id: post.pinId });
     }
@@ -1220,6 +1240,14 @@ function parseArgs(argv) {
   return args;
 }
 
+// How many follow this account now (lib/follower-count.mjs). Takes no --plan.
+async function cmdFollowers() {
+  await readCounts(RUN, [{
+    platform: 'pinterest', id: readEnv('PINTEREST_ACCESS_TOKEN') || readEnv('PINTEREST_REFRESH_TOKEN'), scope: 'user_accounts:read',
+    count: async () => { const me = await api('GET', '/user_account', { token: await ensureFreshToken() }); return { count: me.follower_count, id: me.id || me.username }; },
+  }]);
+}
+
 const COMMANDS = {
   auth: cmdAuth,
   connect: cmdAuth,
@@ -1229,6 +1257,7 @@ const COMMANDS = {
   status: cmdStatus,
   verify: cmdVerify,
   insights: cmdInsights,
+  followers: cmdFollowers,
   demographics: cmdDemographics,
   delete: cmdDelete,
   probe: cmdProbe,

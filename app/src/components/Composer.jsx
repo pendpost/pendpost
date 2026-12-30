@@ -1,18 +1,38 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { unconfirmedBody } from '../lib/confirmBody.js';
+import { useEffect, useMemo, useRef, useState, Fragment } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, Loader2, ArrowLeft, Clapperboard, ChevronDown, X, Search, Eye, Plus, Trash2, BarChart3, HelpCircle, Link2, AtSign, MapPin, Hash, Music, CornerUpLeft, Check, Upload, Wrench } from 'lucide-react';
+import { tagPostLinks } from '../lib/utm.js';
 import { useAssets, useConfig, usePlatformValidate, useValidateMedia, useActiveClient, useRedditFlairs, usePinterestBoardSections, createPost, updatePost, reschedulePost, lintText } from '../lib/api.js';
 import { useAssetUpload } from '../lib/useAssetUpload.js';
 import { useT, useLocale } from '../lib/i18n.js';
 import { splitTweetThread } from '../lib/thread.js';
 import { xWeightedLength } from '../lib/x-text.js';
 import { mastodonStatusLength } from '../lib/mastodon-text.js';
-import { PLATFORMS, TYPES, prettyCampaign, suggestPostId, visiblePlatforms, fieldRelevance, collapsedOverrideKey, formatsForPlatform, typeOptionLabel, platformsForField, POLL_DURATIONS, POLL_DEFAULT_DURATION, pollDurationKey, postNeedsMedia, storyLanes, storyPosted, isNativelyScheduled } from '../lib/format.js';
+import { blueskyOn, PLATFORMS, TYPES, prettyCampaign, openCampaigns, suggestPostId, visiblePlatforms, fieldRelevance, OVERRIDE_FIELD, formatsForPlatform, typeOptionLabel, platformsForField, POLL_DURATIONS, POLL_DEFAULT_DURATION, pollDurationKey, postNeedsMedia, storyLanes, storyPosted, isNativelyScheduled } from '../lib/format.js';
 import { RING_SAFE_SCROLL } from './ui/recipes.js';
 import { Select } from './ui/Select.jsx';
-import { PLATFORM_META, INNER_SURFACE, FIELD_SURFACE, FIELD, FIELD_MULTILINE, PostPreview, PlatformBlockers, CoverThumb, EYEBROW, DISABLED_PRIMARY, showsLinkedinCard, Skeleton } from './ui.jsx';
+import { PLATFORM_META, INNER_SURFACE, FIELD_SURFACE, FIELD, FIELD_MULTILINE, PostPreview, PlatformBlockers, CoverThumb, EYEBROW, DISABLED_PRIMARY, showsLinkCard, Skeleton } from './ui.jsx';
 import ClientBand from './ClientBand.jsx';
-import { DateTimePicker } from './ui/DateTimePicker.jsx';
+import { showToast } from './AppToast.jsx';
+import CampaignField from './CampaignField.jsx';
+import PostText from './PostText.jsx';
+import LinkedInFile, { isPdfAsset, pdfForForm } from './LinkedInFile.jsx';
+import PdfPages from './PdfPages.jsx';
+import NetLines, { NetLine } from './NetLines.jsx';
+import { useBetas } from '../lib/betas.js';
+import { BlueskyCard, BlueskyLinkField } from './BlueskyPost.jsx';
+import InstagramPeople, { PeoplePicture } from './InstagramPeople.jsx';
+import { isVideoFile } from '../lib/ig-people.js';
+import { BLUESKY_MAX, blueskyCardLink, blueskyLength } from '../lib/bluesky-text.js';
+import { useWritingPrefs } from '../lib/writingPrefs.js';
+import { useIsWide } from '../lib/useIsPhone.js';
+import SavedTexts from './SavedTexts.jsx';
+import WritingSettings from './WritingSettings.jsx';
+import KeptLines, { KeptLine, TextConflict, conflictLabel, takenNames } from './KeptLines.jsx';
+import { changedKeys, mergeKept } from '../lib/keptText.js';
+import { useKeptText } from '../lib/useKeptText.js';
+import { SlotField, SlotLines, savedToast, useSlotSchedule } from './SlotSchedule.jsx';
 import { Popover, PopoverTrigger, PopoverContent } from './ui/Popover.jsx';
 import { Tip } from './ui/Tooltip.jsx';
 import { IconBadge } from './ui/IconBadge.jsx';
@@ -67,6 +87,12 @@ function defaultFormatFor(platforms) {
 }
 
 const CAPTION_CAPS = { instagram: 2200, facebook: 63206, linkedin: 3000, youtube: 5000, x: 280, mastodon: 500, gbp: 1500 };
+// What the counter under the post text counts to (lib/caption.mjs CAPTION_LIMITS, the same numbers
+// approval and publish read). No entry = no limit to show.
+const TEXT_CAPS = { ...CAPTION_CAPS, telegram: 1024, tiktok: 2200, bluesky: BLUESKY_MAX };
+
+// What a new post starts with. A platform that is still being tried out is never ticked by itself.
+const firstPlatform = (accounts, posting) => visiblePlatforms(accounts, posting).filter((p) => p !== 'bluesky').slice(0, 1);
 
 // Derive ONE representative platform for the live lint from the multi-select.
 // The server brandLint takes a single platform, so when several are selected we
@@ -187,10 +213,10 @@ const CAROUSEL_LANE_NOMIX = { x: true, mastodon: true };
 const CAROUSEL_STRUCTURAL_MAX = 20;
 
 // The MIME allow-list every in-composer upload accepts, kept identical to the
-// Assets library input so a file that uploads there uploads here (video + the two
+// Assets library input so a file that uploads there uploads here (video + the
 // still formats the engine ingests). One const, so the picker and the carousel
 // can never drift apart.
-export const MEDIA_UPLOAD_ACCEPT = 'video/*,image/png,image/jpeg';
+export const MEDIA_UPLOAD_ACCEPT = 'video/*,image/png,image/jpeg,image/webp,image/gif';
 
 // A compact per-file upload status line (uploading / done / error). Shared by the
 // VideoPicker popover and the CarouselPicker so both report progress the same way.
@@ -208,7 +234,7 @@ export function UploadStatus({ uploads, onDismiss }) {
           <span className={u.state === 'error' ? 'text-red-600 dark:text-red-300' : 'text-zinc-600 dark:text-zinc-400'}>{u.state === 'uploading' ? t('assets.upload.statusUploading') : u.state === 'done' ? t('assets.upload.statusDone') : u.error}</span>
           {u.state === 'error' && onDismiss ? (
             <Tip label={t('assets.upload.dismissTip')}>
-              <button type="button" onClick={() => onDismiss(u.name)} aria-label={t('assets.upload.dismissAria', { name: u.name })} className="grid h-5 w-5 shrink-0 place-items-center rounded-full text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-300/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60">
+              <button type="button" onClick={() => onDismiss(u.name)} aria-label={t('assets.upload.dismissAria', { name: u.name })} className="grid h-5 w-5 shrink-0 place-items-center rounded-full text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-300/60 dark:hover:bg-zinc-700/60">
                 <X size={11} aria-hidden="true" />
               </button>
             </Tip>
@@ -219,7 +245,10 @@ export function UploadStatus({ uploads, onDismiss }) {
   );
 }
 
-export function VideoPicker({ assets, assetsDir, value, onChange, placeholderKey = 'composer.video.choose', optionDisabledReason = null }) {
+// Always below its field: with little room it scrolls inside its own padding instead of turning up.
+const PICK_BELOW = 'w-[min(22rem,calc(100vw-4.5rem))] max-h-[max(16rem,var(--radix-popover-content-available-height))] overflow-y-auto';
+// nameless: the picture stands above the field, so the field only says what it does.
+export function VideoPicker({ assets, assetsDir, value, onChange, placeholderKey = 'composer.video.choose', optionDisabledReason = null, withPdf = false, openRef = null, nameless = false }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -233,6 +262,7 @@ export function VideoPicker({ assets, assetsDir, value, onChange, placeholderKey
   const selected = useMemo(() => assets.find((a) => `${assetsDir}/${a.file}` === value), [assets, assetsDir, value]);
   const shown = useMemo(
     () => assets.filter((a) => {
+      if (!withPdf && isPdfAsset(a)) return false; // a PDF is for LinkedIn only
       if (q && !a.file.toLowerCase().includes(q.toLowerCase())) return false;
       if (folder === 'unused') return !(a.usedBy && a.usedBy.length);
       if (folder === 'used') return Boolean(a.usedBy && a.usedBy.length);
@@ -241,8 +271,9 @@ export function VideoPicker({ assets, assetsDir, value, onChange, placeholderKey
       if (['story-9x16', 'feed-4x5', 'square-1x1'].includes(folder)) return a.checks?.resolution === folder;
       return true;
     }),
-    [assets, q, folder],
+    [assets, q, folder, withPdf],
   );
+  if (openRef) openRef.current = () => setOpen(true);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -259,7 +290,7 @@ export function VideoPicker({ assets, assetsDir, value, onChange, placeholderKey
         <input
           ref={upload.inputRef}
           type="file"
-          accept={MEDIA_UPLOAD_ACCEPT}
+          accept={withPdf ? `${MEDIA_UPLOAD_ACCEPT},application/pdf` : MEDIA_UPLOAD_ACCEPT}
           aria-label={t('composer.video.upload')}
           className="hidden"
           onChange={(e) => { upload.handleFiles(e.target.files); e.target.value = ''; }}
@@ -270,8 +301,8 @@ export function VideoPicker({ assets, assetsDir, value, onChange, placeholderKey
           </div>
         ) : null}
         <PopoverTrigger asChild>
-          <button type="button" className={`flex w-full items-center gap-2.5 ${FIELD} ${value ? 'pr-9' : ''}`}>
-            {selected ? (
+          <button type="button" className={`flex w-full items-center gap-2.5 ${FIELD} ${value ? 'pr-9' : ''} ${nameless ? 'max-md:!pl-2.5 max-md:!pr-7 max-md:!text-[13px]' : ''}`}>
+            {nameless ? null : selected ? (
               // US-ASSET-13: a chosen video shows its cover, or its own first
               // frame when cover-less - never a bare icon. The clapperboard stays
               // only as the empty-state "pick a video" affordance below.
@@ -279,26 +310,26 @@ export function VideoPicker({ assets, assetsDir, value, onChange, placeholderKey
             ) : (
               <Clapperboard size={16} className="shrink-0 text-zinc-500" aria-hidden="true" />
             )}
-            <span className="flex-1 truncate text-left">{selected ? selected.file : t(placeholderKey)}</span>
+            <span className="flex-1 truncate text-left">{selected && !nameless ? selected.file : t(placeholderKey)}</span>
             {value ? null : <ChevronDown size={14} className="shrink-0 text-zinc-500" aria-hidden="true" />}
           </button>
         </PopoverTrigger>
         {value ? (
           <Tip label={t('composer.video.removeSelected')}>
-            <button type="button" aria-label={t('composer.video.removeSelected')} onClick={() => onChange('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-500 dark:text-zinc-400 transition hover:bg-zinc-300/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-600/50">
+            <button type="button" aria-label={t('composer.video.removeSelected')} onClick={() => onChange('')} className={`absolute ${nameless ? 'right-1.5 md:right-2.5' : 'right-2.5'} top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-500 dark:text-zinc-400 transition hover:bg-zinc-300/50 dark:hover:bg-zinc-600/50`}>
               <X size={14} aria-hidden="true" />
             </button>
           </Tip>
         ) : null}
       </div>
-      <PopoverContent className="w-[420px] max-w-[90vw] space-y-2 p-3" align="start">
+      <PopoverContent className={`space-y-2 p-3 ${nameless ? PICK_BELOW : 'w-[420px] max-w-[90vw]'}`} align="start" avoidCollisions={!nameless}>
         {/* Upload sits ABOVE the library grid: the fresh-file path first, picking an
             existing file second. Clicking it opens the same hidden input the field's
             drag-drop feeds, so both routes share one transport. */}
         <button
           type="button"
           onClick={upload.openPicker}
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-zinc-300 px-3 py-2 text-[12px] font-bold text-zinc-600 transition hover:border-brand hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:border-zinc-600 dark:text-zinc-300 dark:hover:border-brand-light dark:hover:text-brand-light"
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-zinc-300 px-3 py-2 text-[12px] font-bold text-zinc-600 transition hover:border-brand hover:text-brand dark:border-zinc-600 dark:text-zinc-300 dark:hover:border-brand-light dark:hover:text-brand-light"
         >
           <Upload size={13} aria-hidden="true" />
           {t('composer.video.upload')}
@@ -316,7 +347,7 @@ export function VideoPicker({ assets, assetsDir, value, onChange, placeholderKey
               key={k}
               type="button"
               onClick={() => setFolder(k)}
-              className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${folder === k ? 'bg-brand text-white dark:bg-brand-light dark:text-zinc-900' : 'bg-zinc-200/60 text-zinc-600 hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:text-zinc-300'}`}
+              className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition ${folder === k ? 'bg-brand text-white dark:bg-brand-light dark:text-zinc-900' : 'bg-zinc-200/60 text-zinc-600 hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:text-zinc-300'}`}
             >
               {label}
             </button>
@@ -428,9 +459,7 @@ function StickerFields({ sticker, onPatch }) {
 // (the only surface where these stickers apply). Plus the per-post hashtags
 // override: a toggle between the inherited global presets (read-only) and a
 // custom per-post list. Both flow into the create/update payload.
-export function InteractiveFields({
-  stickers, onStickersChange, hashtagsMode, onHashtagsModeChange, hashtags, onHashtagsChange, globalHashtags,
-}) {
+export function InteractiveFields({ stickers, onStickersChange }) {
   const t = useT();
   const [menuOpen, setMenuOpen] = useState(false);
   const addSticker = (kind) => {
@@ -446,7 +475,7 @@ export function InteractiveFields({
         <h3 className={EYEBROW}>{t('composer.interactive.heading')}</h3>
         <Popover open={menuOpen} onOpenChange={setMenuOpen}>
           <PopoverTrigger asChild>
-            <button type="button" className="flex items-center gap-1 rounded-lg bg-zinc-200/60 px-2 py-1 text-[11px] font-bold transition hover:bg-zinc-300/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-zinc-800/60 dark:hover:bg-zinc-700/60">
+            <button type="button" className="flex items-center gap-1 rounded-lg bg-zinc-200/60 px-2 py-1 text-[11px] font-bold transition hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:hover:bg-zinc-700/60">
               <Plus size={12} aria-hidden="true" />
               {t('composer.interactive.addSticker')}
             </button>
@@ -455,7 +484,7 @@ export function InteractiveFields({
             <ul>
               {STICKER_KINDS.map(({ kind, Icon }) => (
                 <li key={kind}>
-                  <button type="button" onClick={() => addSticker(kind)} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-bold transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-800/60">
+                  <button type="button" onClick={() => addSticker(kind)} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-bold transition hover:bg-zinc-200/60 dark:hover:bg-zinc-800/60">
                     <Icon size={13} aria-hidden="true" />
                     {t(`composer.sticker.${kind}.label`)}
                   </button>
@@ -482,7 +511,7 @@ export function InteractiveFields({
                     label={meta.api === 'supported' ? t('composer.sticker.api.supportedHint') : t('composer.sticker.api.previewHint')}
                   />
                   <Tip label={t('composer.interactive.removeSticker')}>
-                    <button type="button" onClick={() => removeSticker(i)} aria-label={t('composer.interactive.removeStickerKind', { kind: t(`composer.sticker.${sticker.kind}.label`) })} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-300/60 hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200">
+                    <button type="button" onClick={() => removeSticker(i)} aria-label={t('composer.interactive.removeStickerKind', { kind: t(`composer.sticker.${sticker.kind}.label`) })} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-300/60 hover:text-zinc-600 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200">
                       <Trash2 size={12} aria-hidden="true" />
                     </button>
                   </Tip>
@@ -495,31 +524,6 @@ export function InteractiveFields({
       ) : (
         <p className="text-[11px] text-zinc-600 dark:text-zinc-400">{t('composer.interactive.noStickers')}</p>
       )}
-
-      <div className="space-y-1.5 border-t border-zinc-900/5 pt-2.5 dark:border-white/10">
-        <label className="flex items-center gap-2 text-xs font-bold">
-          <input
-            type="checkbox"
-            checked={hashtagsMode === 'global'}
-            onChange={(e) => onHashtagsModeChange(e.target.checked ? 'global' : 'custom')}
-            className="h-4 w-4 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
-          />
-          {t('composer.hashtags.useGlobal')}
-        </label>
-        {hashtagsMode === 'global' ? (
-          <p className="rounded-lg bg-white/40 px-2.5 py-1.5 text-[11px] text-zinc-600 dark:bg-zinc-900/30 dark:text-zinc-400">
-            {globalHashtags?.length ? globalHashtags.join(' ') : t('composer.hashtags.noGlobal')}
-          </p>
-        ) : (
-          <input
-            aria-label={t('composer.hashtags.perPost')}
-            placeholder={t('composer.hashtags.perPostPlaceholder')}
-            value={hashtags}
-            onChange={(e) => onHashtagsChange(e.target.value)}
-            className={`${FIELD} w-full`}
-          />
-        )}
-      </div>
     </section>
   );
 }
@@ -553,7 +557,7 @@ export function TelegramCtaFields({ cta, onChange }) {
       <div className="flex items-center justify-between gap-2">
         <h3 className={EYEBROW}>{t('composer.tgcta.heading')}</h3>
         {cta.buttons.length < TG_CTA_MAX_BUTTONS ? (
-          <button type="button" onClick={addButton} className="flex items-center gap-1 rounded-lg bg-zinc-200/60 px-2 py-1 text-[11px] font-bold transition hover:bg-zinc-300/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-zinc-800/60 dark:hover:bg-zinc-700/60">
+          <button type="button" onClick={addButton} className="flex items-center gap-1 rounded-lg bg-zinc-200/60 px-2 py-1 text-[11px] font-bold transition hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:hover:bg-zinc-700/60">
             <Plus size={12} aria-hidden="true" />
             {t('composer.tgcta.addButton')}
           </button>
@@ -566,7 +570,7 @@ export function TelegramCtaFields({ cta, onChange }) {
               <input aria-label={t('composer.tgcta.buttonLabel')} placeholder={t('composer.tgcta.buttonLabel')} value={b.label} onChange={(e) => patchButton(i, { label: e.target.value })} className={`${FIELD} w-full`} />
               <input aria-label={t('composer.tgcta.buttonUrl')} placeholder="https://example.com" value={b.url} onChange={(e) => patchButton(i, { url: e.target.value })} className={`${FIELD} w-full`} />
               <Tip label={t('composer.tgcta.removeButton')}>
-                <button type="button" onClick={() => removeButton(i)} aria-label={t('composer.tgcta.removeButton')} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-300/60 hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200">
+                <button type="button" onClick={() => removeButton(i)} aria-label={t('composer.tgcta.removeButton')} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-300/60 hover:text-zinc-600 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200">
                   <Trash2 size={12} aria-hidden="true" />
                 </button>
               </Tip>
@@ -582,7 +586,7 @@ export function TelegramCtaFields({ cta, onChange }) {
             type="checkbox"
             checked={cta.linkPreview !== false}
             onChange={(e) => set({ linkPreview: e.target.checked })}
-            className="h-4 w-4 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+            className="h-4 w-4 rounded"
           />
           {t('composer.tgcta.linkPreview')}
         </label>
@@ -912,7 +916,7 @@ export function TiktokFields({ interaction, onChange }) {
               type="checkbox"
               checked={interaction[k]}
               onChange={(e) => set({ [k]: e.target.checked })}
-              className="h-4 w-4 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+              className="h-4 w-4 rounded"
             />
             {t(`composer.tiktok.${k}`)}
           </label>
@@ -965,7 +969,7 @@ export function PollFields({ poll, onChange, max }) {
       <div className="flex items-center justify-between gap-2">
         <h3 className={EYEBROW}>{t('composer.poll.heading')}</h3>
         {poll.options.length < max ? (
-          <button type="button" onClick={addOption} className="flex items-center gap-1 rounded-lg bg-zinc-200/60 px-2 py-1 text-[11px] font-bold transition hover:bg-zinc-300/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-zinc-800/60 dark:hover:bg-zinc-700/60">
+          <button type="button" onClick={addOption} className="flex items-center gap-1 rounded-lg bg-zinc-200/60 px-2 py-1 text-[11px] font-bold transition hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:hover:bg-zinc-700/60">
             <Plus size={12} aria-hidden="true" />
             {t('composer.poll.addOption')}
           </button>
@@ -984,7 +988,7 @@ export function PollFields({ poll, onChange, max }) {
             />
             {poll.options.length > 2 ? (
               <Tip label={t('composer.poll.removeOption')}>
-                <button type="button" onClick={() => removeOption(i)} aria-label={t('composer.poll.removeOption')} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-300/60 hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200">
+                <button type="button" onClick={() => removeOption(i)} aria-label={t('composer.poll.removeOption')} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-300/60 hover:text-zinc-600 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200">
                   <Trash2 size={12} aria-hidden="true" />
                 </button>
               </Tip>
@@ -1014,7 +1018,7 @@ export function PollFields({ poll, onChange, max }) {
             type="checkbox"
             checked={poll.multiple}
             onChange={(e) => onChange({ ...poll, multiple: e.target.checked })}
-            className="h-4 w-4 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+            className="h-4 w-4 rounded"
           />
           {t('composer.poll.multiple')}
         </label>
@@ -1104,7 +1108,7 @@ export function CarouselPicker({ assets, assetsDir, items, onChange, max, slideU
               aria-disabled={atCap ? true : undefined}
               aria-label={atCap ? `${t('composer.carousel.upload')}: ${addReason}` : t('composer.carousel.upload')}
               onClick={atCap ? undefined : upload.openPicker}
-              className={`flex items-center gap-1 rounded-lg bg-zinc-200/60 px-2 py-1 text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-zinc-800/60 ${atCap ? 'cursor-not-allowed opacity-40' : 'hover:bg-zinc-300/60 dark:hover:bg-zinc-700/60'}`}
+              className={`flex items-center gap-1 rounded-lg bg-zinc-200/60 px-2 py-1 text-[11px] font-bold transition dark:bg-zinc-800/60 ${atCap ? 'cursor-not-allowed opacity-40' : 'hover:bg-zinc-300/60 dark:hover:bg-zinc-700/60'}`}
             >
               <Upload size={12} aria-hidden="true" />
               {t('composer.carousel.upload')}
@@ -1116,7 +1120,7 @@ export function CarouselPicker({ assets, assetsDir, items, onChange, max, slideU
               aria-disabled={atCap ? true : undefined}
               aria-label={addReason ? `${t('composer.carousel.add')}: ${addReason}` : undefined}
               onClick={atCap ? undefined : addSlot}
-              className={`flex items-center gap-1 rounded-lg bg-zinc-200/60 px-2 py-1 text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-zinc-800/60 ${atCap ? 'cursor-not-allowed opacity-40' : 'hover:bg-zinc-300/60 dark:hover:bg-zinc-700/60'}`}
+              className={`flex items-center gap-1 rounded-lg bg-zinc-200/60 px-2 py-1 text-[11px] font-bold transition dark:bg-zinc-800/60 ${atCap ? 'cursor-not-allowed opacity-40' : 'hover:bg-zinc-300/60 dark:hover:bg-zinc-700/60'}`}
             >
               <Plus size={12} aria-hidden="true" />
               {t('composer.carousel.add')}
@@ -1142,18 +1146,18 @@ export function CarouselPicker({ assets, assetsDir, items, onChange, max, slideU
               ) : null}
             </div>
             <Tip label={t('composer.carousel.moveUp')}>
-              <button type="button" onClick={() => move(i, -1)} disabled={i === 0} aria-label={t('composer.carousel.moveUp')} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-300/60 hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:cursor-not-allowed disabled:opacity-30 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200">
+              <button type="button" onClick={() => move(i, -1)} disabled={i === 0} aria-label={t('composer.carousel.moveUp')} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-300/60 hover:text-zinc-600 disabled:cursor-not-allowed disabled:opacity-30 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200">
                 <ChevronDown size={12} className="rotate-180" aria-hidden="true" />
               </button>
             </Tip>
             <Tip label={t('composer.carousel.moveDown')}>
-              <button type="button" onClick={() => move(i, 1)} disabled={i === rows.length - 1} aria-label={t('composer.carousel.moveDown')} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-300/60 hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:cursor-not-allowed disabled:opacity-30 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200">
+              <button type="button" onClick={() => move(i, 1)} disabled={i === rows.length - 1} aria-label={t('composer.carousel.moveDown')} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-300/60 hover:text-zinc-600 disabled:cursor-not-allowed disabled:opacity-30 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200">
                 <ChevronDown size={12} aria-hidden="true" />
               </button>
             </Tip>
             {rows.length > 2 ? (
               <Tip label={t('composer.carousel.remove')}>
-                <button type="button" onClick={() => removeSlot(i)} aria-label={t('composer.carousel.remove')} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-300/60 hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200">
+                <button type="button" onClick={() => removeSlot(i)} aria-label={t('composer.carousel.remove')} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-300/60 hover:text-zinc-600 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200">
                   <Trash2 size={12} aria-hidden="true" />
                 </button>
               </Tip>
@@ -1173,14 +1177,91 @@ export function CarouselPicker({ assets, assetsDir, items, onChange, max, slideU
 // slide from the plan on ANY later edit. Each raw ref becomes its path-or-file string (the
 // VideoPicker value shape); blanks are filtered. Shared by the state AND the isDirty
 // snapshot so an unedited carousel never reads as dirty.
-function carouselSeedRefs(isEdit, post) {
-  if (!isEdit || !Array.isArray(post?.mediaItems)) return [];
+function carouselSeedRefs(post) {
+  if (!Array.isArray(post?.mediaItems)) return [];
   return post.mediaItems.map((it) => (it && (it.path || it.file)) || '').filter(Boolean);
+}
+
+// What the form's fields hold for a saved post (the original on a copy, null = empty form). The
+// campaign, networks, format and time are not here: a new post brings its own defaults for them.
+// An own text of nothing but blanks is none: the platform sends the text for all.
+const ownOrNull = (v) => (String(v || '').trim() ? v : null);
+
+const liDocForForm = (d) => (d ? { path: d.path, title: d.title || '', pages: d.pages || null, bytes: d.bytes || null, sha256: d.sha256 || null } : null);
+
+function savedFields(source) {
+  return {
+    caption: source ? source.caption : '',
+    firstComment: source ? source.firstComment || '' : '',
+    altText: source ? source.altText || '' : '',
+    title: source ? source.title || '' : '',
+    link: source ? source.link || '' : '',
+    image: source ? source.image || '' : '',
+    imageUrl: source ? source.imageUrl || '' : '',
+    mediaPath: source ? source.media?.path || '' : '',
+    liDocument: source ? liDocForForm(source.liDocument) : null,
+    mediaItems: source ? carouselSeedRefs(source) : [],
+    slideUrls: Object.fromEntries((source && Array.isArray(source?.mediaItems) ? source.mediaItems : []).filter((it) => it && (it.path || it.file) && it.url).map((it) => [String(it.path || it.file), it.url])),
+    description: source ? source.description || '' : '',
+    liDescription: source ? source.liDescription || '' : '',
+    xCaption: source ? source.xCaption || '' : '',
+    xReplyTo: source ? source.xReplyTo || '' : '',
+    tags: source ? source.tags || '' : '',
+    blogSlug: source ? source.blogSlug || '' : '',
+    body: source ? source.body || '' : '',
+    excerpt: source ? source.excerpt || '' : '',
+    metaTitle: source ? source.metaTitle || '' : '',
+    metaDescription: source ? source.metaDescription || '' : '',
+    wpCategories: source ? source.wpCategories || '' : '',
+    featureImageAlt: source ? source.featureImageAlt || '' : '',
+    publishAsDraft: source ? source.publishAsDraft === true : false,
+    liAuthor: source && source.liAuthor === 'member' ? 'member' : 'organization',
+    canonicalUrl: source ? source.canonicalUrl || '' : '',
+    ghostEmail: source ? source.ghostEmail === true : false,
+    newsletter: source ? source.newsletter || '' : '',
+    emailSegment: source ? source.emailSegment || '' : '',
+    emailOnly: source ? source.emailOnly === true : false,
+    mastodonCaption: source ? source.mastodonCaption || '' : '',
+    nostrCaption: source ? source.nostrCaption || '' : '',
+    tgCaption: source ? source.tgCaption || '' : '',
+    dcCaption: source ? source.dcCaption || '' : '',
+    ttCaption: source ? source.ttCaption || '' : '',
+    igCaption: source ? source.igCaption || '' : '',
+    fbCaption: source ? source.fbCaption || '' : '',
+    liCaption: source ? source.liCaption || '' : '',
+    bskyCaption: source ? source.bskyCaption || '' : '',
+    bskyCard: source ? source.bskyCard !== false : true,
+    igPeople: source?.igPeople || null,
+    redditText: source ? source.redditText || '' : '',
+    pinTitle: source ? source.pinTitle || '' : '',
+    pinDescription: source ? source.pinDescription || '' : '',
+    redditUrl: source ? source.redditUrl || '' : '',
+    redditFlairId: source ? source.redditFlairId || '' : '',
+    redditFlairText: source ? source.redditFlairText || '' : '',
+    redditSubreddit: source ? source.redditSubreddit || '' : '',
+    isPromo: source ? source.isPromo !== false : true,
+    madeForKids: source?.madeForKids === true,
+    pinBoardSection: source ? source.pinBoardSection || '' : '',
+    gbp: source ? gbpFormState(source.gbp) : gbpFormState(null),
+    tgCta: source ? tgCtaFormState(source.tgCta) : tgCtaFormState(null),
+    dcEmbed: source ? dcEmbedFormState(source.dcEmbed) : dcEmbedFormState(null),
+    dcThreadName: source ? source.dcThreadName || '' : '',
+    dcThreadId: source ? source.dcThreadId || '' : '',
+    dcEvent: source ? dcEventFormState(source.dcEvent) : dcEventFormState(null),
+    ttInteraction: source ? ttInteractionFormState(source.ttInteraction) : ttInteractionFormState(null),
+    spoilerText: source ? source.spoilerText || '' : '',
+    xReplySettings: source ? source.xReplySettings || '' : '',
+    poll: source ? pollFormState(source.poll) : pollFormState(null),
+    stickers: source ? source.interactiveStory?.stickers || [] : [],
+    alsoStory: source ? source.alsoStory === true : false,
+    threadParts: [],
+    threadOriginal: null,
+  };
 }
 
 // Create + edit composer as a full page. Edit mode never touches approval/cover/
 // publish fields - those have their own controls in PostDetail.
-export default function Composer({ mode, post, campaigns, onClose, onSaved, seed, onNavigate, accounts, accountsLoading = false, posting, onStartThread, onDirtyChange }) {
+export default function Composer({ mode, post, campaigns, onClose, onSaved, seed, onNavigate, accounts, accountsLoading = false, posting, onStartThread, onDirtyChange, resume }) {
   const t = useT();
   const locale = useLocale();
   const queryClient = useQueryClient();
@@ -1189,6 +1270,9 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
   const { data: assetsData } = useAssets(true);
   const { data: configData } = useConfig(true);
   const isEdit = mode === 'edit';
+  // What the fields start from: the post on an edit, the original on a copy (seed.copyOf). A copy
+  // is a new draft with its own id and time; the server brings along what has no field here.
+  const source = isEdit ? post : seed?.copyOf || null;
   // B2: in edit mode, surface the SAVED post's publish-readiness blockers near
   // the save action so the owner sees a bad post before publishing. Validation
   // is server-side against the persisted post, so create-before-save shows
@@ -1210,7 +1294,10 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
   // plain pre-fill, same rules as the media seed - create mode only, gated createPost unchanged.
   const seedCaption = !isEdit ? seed?.caption || '' : '';
 
-  const [campaign, setCampaign] = useState(isEdit ? post.campaign : campaigns.find((c) => c.active)?.id || campaigns[0]?.id || '');
+  const offered = openCampaigns(campaigns);
+  const startCampaign = isEdit ? post.campaign
+    : (offered.find((c) => c.id === source?.campaign) || offered[0])?.id || '';
+  const [campaign, setCampaign] = useState(startCampaign);
   const [id, setId] = useState(isEdit ? post.id : '');
   // A new post's id is always generated (suggestPostId below); only an edit carries its own.
   const idEdited = isEdit;
@@ -1219,16 +1306,16 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
   // see). While accounts are still loading nothing is preselected; the effect below
   // applies the first visible platform once they arrive, unless the owner already
   // picked. Captured once so the dirty-check snapshot starts from the same value.
-  const [initialPlatforms] = useState(() => (isEdit ? post.platforms : visiblePlatforms(accounts, posting).slice(0, 1)));
+  const [initialPlatforms] = useState(() => (source ? source.platforms : firstPlatform(accounts, posting)));
   const [rawPlatforms, setPlatforms] = useState(initialPlatforms);
-  const [platformsTouched, setPlatformsTouched] = useState(isEdit);
+  const [platformsTouched, setPlatformsTouched] = useState(Boolean(source));
   // A new post's format defaults to Text where every selected platform publishes it (see
   // defaultFormatFor), else to a reel or the first format the first selected platform does publish (a YouTube-only brand starts
   // on a YouTube Short, never on a reel YouTube refuses). Like the platforms, it follows the
   // machine-default selection until the owner picks a format (or a seed brought one).
-  const [initialType] = useState(() => (isEdit ? post.type : seedType || defaultFormatFor(initialPlatforms)));
+  const [initialType] = useState(() => (source ? source.type : seedType || defaultFormatFor(initialPlatforms)));
   const [type, setType] = useState(initialType);
-  const [typeTouched, setTypeTouched] = useState(isEdit || Boolean(seedType));
+  const [typeTouched, setTypeTouched] = useState(Boolean(source || seedType));
   // The picker offers only connected + enabled + not-skipped lanes, EXCEPT it always
   // keeps any lane the post being edited already targets so a real target is never
   // silently dropped. Union of visiblePlatforms(accounts, posting) and the post's
@@ -1237,11 +1324,13 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
   // back), in PLATFORMS order. Falls back to the full list when accounts/posting are
   // unavailable, so the picker is never empty on any render path.
   const pickerPlatforms = useMemo(() => {
-    if (!accounts) return PLATFORMS;
+    // Bluesky is offered once its beta is on, also before it is connected: the form connects it.
+    const beta = (p) => p !== 'bluesky' || blueskyOn(posting) || Boolean(source?.platforms?.includes(p));
+    if (!accounts) return PLATFORMS.filter(beta);
     const visible = visiblePlatforms(accounts, posting);
-    const allowed = new Set([...visible, ...(isEdit ? post.platforms : [])]);
+    const allowed = new Set([...visible, ...(blueskyOn(posting) ? ['bluesky'] : []), ...(source ? source.platforms : [])]);
     return PLATFORMS.filter((p) => allowed.has(p));
-  }, [accounts, posting, isEdit, post]);
+  }, [accounts, posting, source]);
   // #41: the selection everything downstream reads (payload, Format menu, hint, field
   // relevance) is the part the owner can SEE in the picker, so a saved post never
   // carries a platform that has no chip. Edit mode keeps the post's own targets (the
@@ -1254,22 +1343,26 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
   // while the owner has not touched the selection (a machine default, not an edit).
   useEffect(() => {
     if (isEdit || platformsTouched || !accounts) return;
-    const next = visiblePlatforms(accounts, posting).slice(0, 1);
+    const next = firstPlatform(accounts, posting);
     setPlatforms((prev) => (prev.length === next.length && prev.every((p, i) => p === next[i]) ? prev : next));
     if (!typeTouched) setType(defaultFormatFor(next));
   }, [isEdit, platformsTouched, typeTouched, accounts, posting]);
-  const [scheduledIso, setScheduledIso] = useState(isEdit ? post.scheduledAt || null : null);
-  const [caption, setCaption] = useState(isEdit ? post.caption : seedCaption);
-  const [firstComment, setFirstComment] = useState(isEdit ? post.firstComment || '' : '');
-  const [altText, setAltText] = useState(isEdit ? post.altText || '' : '');
-  const [title, setTitle] = useState(isEdit ? post.title || '' : '');
-  const [link, setLink] = useState(isEdit ? post.link || '' : '');
-  const [image, setImage] = useState(isEdit ? post.image || '' : '');
+  // The time: the next free slot until he picks one (SlotSchedule.jsx). `scheduledIso` is only the
+  // picked one, so an offered slot never makes an untouched composer read as edited.
+  const seedTime = !isEdit && typeof seed?.scheduledAt === 'string' ? seed.scheduledAt : null;
+  const slot = useSlotSchedule({ post: isEdit ? post : null, initial: seedTime, campaign, platforms, ready: Boolean(accounts) || !accountsLoading });
+  const scheduledIso = slot.picked;
+  const [caption, setCaption] = useState(source ? source.caption : seedCaption);
+  const [firstComment, setFirstComment] = useState(source ? source.firstComment || '' : '');
+  const [altText, setAltText] = useState(source ? source.altText || '' : '');
+  const [title, setTitle] = useState(source ? source.title || '' : '');
+  const [link, setLink] = useState(source ? source.link || '' : '');
+  const [image, setImage] = useState(source ? source.image || '' : '');
   // Specs 17+39: the public media URL for the URL-only lanes (pinterest pin /
   // video-pin cover, instagram feed IMAGE container). The operator vouches it
   // serves the same image as the attached local render.
-  const [imageUrl, setImageUrl] = useState(isEdit ? post.imageUrl || '' : '');
-  const [mediaPath, setMediaPath] = useState(isEdit ? post.media?.path || '' : seedMediaPath);
+  const [imageUrl, setImageUrl] = useState(source ? source.imageUrl || '' : '');
+  const [mediaPath, setMediaPath] = useState(source ? source.media?.path || '' : seedMediaPath);
   // Spec 05: native-carousel ordered slides as an array of media ref strings (the same
   // `${assetsDir}/${file}` shape the single VideoPicker emits for a resolved pick),
   // serialized to mediaItems:[{file}|{path}] at save time. Seeded from the RAW
@@ -1281,9 +1374,11 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
   // slide with an amber badge). carouselRawRefs remembers each seeded ref's ORIGINAL
   // { file } vs { path } shape so an untouched unresolved slide round-trips losslessly on
   // save (a new picker pick is an absolute path -> { path }); see mediaItemsPayload.
-  const [mediaItems, setMediaItems] = useState(isEdit ? carouselSeedRefs(isEdit, post) : seedMediaItems);
+  // The PDF LinkedIn gets in place of the shared file (LinkedInFile.jsx), or null.
+  const [liDocument, setLiDocument] = useState(source ? liDocForForm(source.liDocument) : null);
+  const [mediaItems, setMediaItems] = useState(source ? carouselSeedRefs(source) : seedMediaItems);
   const carouselRawRefs = useRef(new Map(
-    (isEdit && Array.isArray(post.mediaItems) ? post.mediaItems : [])
+    (source && Array.isArray(source.mediaItems) ? source.mediaItems : [])
       .filter((it) => it && (it.path || it.file))
       .map((it) => [String(it.path || it.file), it.path ? { path: it.path } : { file: it.file }]),
   ));
@@ -1292,109 +1387,115 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
   // its slide. Editable in the CarouselPicker for image-kind slides when
   // instagram is targeted; blank removes the url on save.
   const [slideUrls, setSlideUrls] = useState(() => Object.fromEntries(
-    (isEdit && Array.isArray(post?.mediaItems) ? post.mediaItems : [])
+    (source && Array.isArray(source?.mediaItems) ? source.mediaItems : [])
       .filter((it) => it && (it.path || it.file) && it.url)
       .map((it) => [String(it.path || it.file), it.url]),
   ));
-  const [description, setDescription] = useState(isEdit ? post.description || '' : '');
-  const [liDescription, setLiDescription] = useState(isEdit ? post.liDescription || '' : '');
+  const [description, setDescription] = useState(source ? source.description || '' : '');
+  const [liDescription, setLiDescription] = useState(source ? source.liDescription || '' : '');
   // X per-platform tweet-text override (capped 280); empty falls back to caption.
-  const [xCaption, setXCaption] = useState(isEdit ? post.xCaption || '' : '');
+  const [xCaption, setXCaption] = useState(source ? source.xCaption || '' : '');
   // X reply-chain intent: the same-campaign post id this tweet threads under.
   // Empty saves as null - the escape hatch for a dangling reference (parent
   // deleted -> the fail-closed X lane holds the child forever).
-  const [xReplyTo, setXReplyTo] = useState(isEdit ? post.xReplyTo || '' : '');
+  const [xReplyTo, setXReplyTo] = useState(source ? source.xReplyTo || '' : '');
   // Thread split (X hard cap): pending continuation texts, materialized as
   // sibling posts (xReplyTo chain) AFTER the main post saves. Each becomes its
   // own approvable draft - the split never publishes anything by itself.
   const [threadParts, setThreadParts] = useState([]);
-  const threadOriginalRef = useRef(null);
-  const [tags, setTags] = useState(isEdit ? post.tags || '' : '');
-  const [blogSlug, setBlogSlug] = useState(isEdit ? post.blogSlug || '' : '');
+  const [threadOriginal, setThreadOriginal] = useState(null);
+  const [tags, setTags] = useState(source ? source.tags || '' : '');
+  const [blogSlug, setBlogSlug] = useState(source ? source.blogSlug || '' : '');
   // Wave-2 article fields (wordpress/ghost): markdown body (falls back to the
   // caption when empty), short excerpt, Ghost's canonical source URL + the
   // "also send as newsletter" opt-in.
-  const [body, setBody] = useState(isEdit ? post.body || '' : '');
-  const [excerpt, setExcerpt] = useState(isEdit ? post.excerpt || '' : '');
+  const [body, setBody] = useState(source ? source.body || '' : '');
+  const [excerpt, setExcerpt] = useState(source ? source.excerpt || '' : '');
   // Spec 13: rich long-form metadata - SEO meta title/description + feature-image
   // alt (wordpress/ghost), WordPress-only category taxonomy (distinct from tags).
-  const [metaTitle, setMetaTitle] = useState(isEdit ? post.metaTitle || '' : '');
-  const [metaDescription, setMetaDescription] = useState(isEdit ? post.metaDescription || '' : '');
-  const [wpCategories, setWpCategories] = useState(isEdit ? post.wpCategories || '' : '');
-  const [featureImageAlt, setFeatureImageAlt] = useState(isEdit ? post.featureImageAlt || '' : '');
+  const [metaTitle, setMetaTitle] = useState(source ? source.metaTitle || '' : '');
+  const [metaDescription, setMetaDescription] = useState(source ? source.metaDescription || '' : '');
+  const [wpCategories, setWpCategories] = useState(source ? source.wpCategories || '' : '');
+  const [featureImageAlt, setFeatureImageAlt] = useState(source ? source.featureImageAlt || '' : '');
   // Spec 27: draft/pending-review publish status - hand off a native WordPress
   // draft or the TikTok inbox for a human to finish + publish. Approval (§H.2)
   // still gates whether the engine may act at all; this only changes the
   // destination status once that gate has passed.
-  const [publishAsDraft, setPublishAsDraft] = useState(isEdit ? post.publishAsDraft === true : false);
+  const [publishAsDraft, setPublishAsDraft] = useState(source ? source.publishAsDraft === true : false);
   // LinkedIn per-post author target: Company Page (default) or the member's personal profile.
-  const [liAuthor, setLiAuthor] = useState(isEdit && post.liAuthor === 'member' ? 'member' : 'organization');
-  const [canonicalUrl, setCanonicalUrl] = useState(isEdit ? post.canonicalUrl || '' : '');
-  const [ghostEmail, setGhostEmail] = useState(isEdit ? post.ghostEmail === true : false);
+  const [liAuthor, setLiAuthor] = useState(source && source.liAuthor === 'member' ? 'member' : 'organization');
+  const [canonicalUrl, setCanonicalUrl] = useState(source ? source.canonicalUrl || '' : '');
+  const [ghostEmail, setGhostEmail] = useState(source ? source.ghostEmail === true : false);
   // Spec 01: Ghost newsletter refinements, nested under the ghostEmail opt-in -
   // which newsletter (blank = first active), which audience segment (blank =
   // every subscriber), and email-only (no web version).
-  const [newsletter, setNewsletter] = useState(isEdit ? post.newsletter || '' : '');
-  const [emailSegment, setEmailSegment] = useState(isEdit ? post.emailSegment || '' : '');
-  const [emailOnly, setEmailOnly] = useState(isEdit ? post.emailOnly === true : false);
+  const [newsletter, setNewsletter] = useState(source ? source.newsletter || '' : '');
+  const [emailSegment, setEmailSegment] = useState(source ? source.emailSegment || '' : '');
+  const [emailOnly, setEmailOnly] = useState(source ? source.emailOnly === true : false);
   // Per-platform note overrides (additive xCaption pattern); empty falls back
   // to the shared caption.
-  const [mastodonCaption, setMastodonCaption] = useState(isEdit ? post.mastodonCaption || '' : '');
-  const [nostrCaption, setNostrCaption] = useState(isEdit ? post.nostrCaption || '' : '');
+  const [mastodonCaption, setMastodonCaption] = useState(source ? source.mastodonCaption || '' : '');
+  const [nostrCaption, setNostrCaption] = useState(source ? source.nostrCaption || '' : '');
   // B1 (ux-audit dim-6 P1): the remaining per-lane prose overrides the engines
   // publish - MCP-writable, so the approver must be able to see and author them
   // here too. Same additive xCaption pattern; empty falls back to the caption
   // (pinTitle falls back to the title - the engine's pinTitle || title).
-  const [tgCaption, setTgCaption] = useState(isEdit ? post.tgCaption || '' : '');
-  const [dcCaption, setDcCaption] = useState(isEdit ? post.dcCaption || '' : '');
-  const [ttCaption, setTtCaption] = useState(isEdit ? post.ttCaption || '' : '');
-  const [redditText, setRedditText] = useState(isEdit ? post.redditText || '' : '');
-  const [pinTitle, setPinTitle] = useState(isEdit ? post.pinTitle || '' : '');
-  const [pinDescription, setPinDescription] = useState(isEdit ? post.pinDescription || '' : '');
+  const [tgCaption, setTgCaption] = useState(source ? source.tgCaption || '' : '');
+  const [dcCaption, setDcCaption] = useState(source ? source.dcCaption || '' : '');
+  const [ttCaption, setTtCaption] = useState(source ? source.ttCaption || '' : '');
+  const [igCaption, setIgCaption] = useState(source ? source.igCaption || '' : '');
+  const [fbCaption, setFbCaption] = useState(source ? source.fbCaption || '' : '');
+  const [liCaption, setLiCaption] = useState(source ? source.liCaption || '' : '');
+  const [bskyCaption, setBskyCaption] = useState(source ? source.bskyCaption || '' : '');
+  const [bskyCard, setBskyCard] = useState(source ? source.bskyCard !== false : true);
+  const [igPeople, setIgPeople] = useState(source?.igPeople || null);
+  const [tagSlide, setTagSlide] = useState(0);
+  const [redditText, setRedditText] = useState(source ? source.redditText || '' : '');
+  const [pinTitle, setPinTitle] = useState(source ? source.pinTitle || '' : '');
+  const [pinDescription, setPinDescription] = useState(source ? source.pinDescription || '' : '');
   // Spec 16: the Reddit link submission URL + the picked link-flair template (id + the
   // editable-template text). The flair select drives both id and text together.
-  const [redditUrl, setRedditUrl] = useState(isEdit ? post.redditUrl || '' : '');
-  const [redditFlairId, setRedditFlairId] = useState(isEdit ? post.redditFlairId || '' : '');
-  const [redditFlairText, setRedditFlairText] = useState(isEdit ? post.redditFlairText || '' : '');
+  const [redditUrl, setRedditUrl] = useState(source ? source.redditUrl || '' : '');
+  const [redditFlairId, setRedditFlairId] = useState(source ? source.redditFlairId || '' : '');
+  const [redditFlairText, setRedditFlairText] = useState(source ? source.redditFlairText || '' : '');
   // Spec 36: the per-post destination subreddit (falls back to the connection default).
-  const [redditSubreddit, setRedditSubreddit] = useState(isEdit ? post.redditSubreddit || '' : '');
+  const [redditSubreddit, setRedditSubreddit] = useState(source ? source.redditSubreddit || '' : '');
   // Spec 37: organic-vs-promotional. Default PROMO (absence = promo, the safe manual-tier
   // default); an existing post is organic only when isPromo === false was explicitly set.
-  const [isPromo, setIsPromo] = useState(isEdit ? post.isPromo !== false : true);
+  const [isPromo, setIsPromo] = useState(source ? source.isPromo !== false : true);
+  // YouTube asks for every video whether it is made for children. No unless the owner says so.
+  const [madeForKids, setMadeForKids] = useState(source?.madeForKids === true);
   // Spec 17: the Pinterest board-section target (rides POST /v5/pins on either pin path).
-  const [pinBoardSection, setPinBoardSection] = useState(isEdit ? post.pinBoardSection || '' : '');
+  const [pinBoardSection, setPinBoardSection] = useState(source ? source.pinBoardSection || '' : '');
   // GBP local-post intent as flat form state; serialized back to a post.gbp
   // object (or null when it says nothing) at save time.
-  const [gbp, setGbp] = useState(isEdit ? gbpFormState(post.gbp) : gbpFormState(null));
+  const [gbp, setGbp] = useState(source ? gbpFormState(source.gbp) : gbpFormState(null));
   // Spec 14: Telegram CTA + Discord embed, as flat form state serialized back to
   // post.tgCta/post.dcEmbed (or null when neither carries content) at save time.
-  const [tgCta, setTgCta] = useState(isEdit ? tgCtaFormState(post.tgCta) : tgCtaFormState(null));
-  const [dcEmbed, setDcEmbed] = useState(isEdit ? dcEmbedFormState(post.dcEmbed) : dcEmbedFormState(null));
+  const [tgCta, setTgCta] = useState(source ? tgCtaFormState(source.tgCta) : tgCtaFormState(null));
+  const [dcEmbed, setDcEmbed] = useState(source ? dcEmbedFormState(source.dcEmbed) : dcEmbedFormState(null));
   // Spec 26: Discord forum/thread targeting (plain content strings, mutually
   // exclusive - platformValidate warns) + the guild-scheduled-event intent as
   // flat form state (mirrors dcEmbed/gbp), serialized back to post.dcEvent (or
   // null when it says nothing) at save time.
-  const [dcThreadName, setDcThreadName] = useState(isEdit ? post.dcThreadName || '' : '');
-  const [dcThreadId, setDcThreadId] = useState(isEdit ? post.dcThreadId || '' : '');
-  const [dcEvent, setDcEvent] = useState(isEdit ? dcEventFormState(post.dcEvent) : dcEventFormState(null));
+  const [dcThreadName, setDcThreadName] = useState(source ? source.dcThreadName || '' : '');
+  const [dcThreadId, setDcThreadId] = useState(source ? source.dcThreadId || '' : '');
+  const [dcEvent, setDcEvent] = useState(source ? dcEventFormState(source.dcEvent) : dcEventFormState(null));
   // Spec 25: disclosure & interaction settings - TikTok interaction/disclosure
   // flags (structured, mirrors gbp/tgCta/dcEmbed), a Mastodon content-warning
   // text, and an X reply-audience enum.
-  const [ttInteraction, setTtInteraction] = useState(isEdit ? ttInteractionFormState(post.ttInteraction) : ttInteractionFormState(null));
-  const [spoilerText, setSpoilerText] = useState(isEdit ? post.spoilerText || '' : '');
-  const [xReplySettings, setXReplySettings] = useState(isEdit ? post.xReplySettings || '' : '');
+  const [ttInteraction, setTtInteraction] = useState(source ? ttInteractionFormState(source.ttInteraction) : ttInteractionFormState(null));
+  const [spoilerText, setSpoilerText] = useState(source ? source.spoilerText || '' : '');
+  const [xReplySettings, setXReplySettings] = useState(source ? source.xReplySettings || '' : '');
   // Spec 10: native-poll options/duration as flat form state, serialized back to
   // post.poll (or null for a non-poll post) at save time.
-  const [poll, setPoll] = useState(isEdit ? pollFormState(post.poll) : pollFormState(null));
-  // FR4: interactive-story stickers + per-post hashtags override. hashtagsMode
-  // 'global' inherits the global presets (hashtags payload = null); 'custom' sends
-  // the typed list. On edit, an existing post.hashtags array switches to custom.
-  const [stickers, setStickers] = useState(isEdit ? post.interactiveStory?.stickers || [] : []);
-  const [hashtagsMode, setHashtagsMode] = useState(isEdit && Array.isArray(post.hashtags) ? 'custom' : 'global');
-  const [hashtags, setHashtags] = useState(isEdit && Array.isArray(post.hashtags) ? post.hashtags.join(' ') : '');
+  const [poll, setPoll] = useState(source ? pollFormState(source.poll) : pollFormState(null));
+  // FR4: interactive-story stickers. A post's own hashtag list has no field here: only a Nostr
+  // article uses it, so it is not sent and a stored list stays as it is.
+  const [stickers, setStickers] = useState(source ? source.interactiveStory?.stickers || [] : []);
   // "Also as story": the same photo or video also goes out as an Instagram/Facebook
   // story. Saved as post.alsoStory (true, or cleared) with the other fields.
-  const [alsoStory, setAlsoStory] = useState(isEdit ? post.alsoStory === true : false);
+  const [alsoStory, setAlsoStory] = useState(source ? source.alsoStory === true : false);
   const [busy, setBusy] = useState(false);
   // { text, raw }: the plain sentence is the alert, a server line rides the "?" (raw).
   const [error, setError] = useState(null);
@@ -1404,6 +1505,13 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
   const savedRevRef = useRef(post?.rev);
   const [showPreview, setShowPreview] = useState(false);
   const xReplyToRef = useRef(null);
+  const pdfNameRef = useRef(null);
+  // Fields that stay folded until he asks for them (first comment, picture address).
+  const [unfolded, setUnfolded] = useState({});
+  const betas = useBetas();
+  const wide = useIsWide();
+  // A single picture on LinkedIn is still being tried out (lib/network-betas.mjs).
+  const formatsOf = (p) => (p === 'linkedin' && betas.on('linkedinFiles') ? [...formatsForPlatform(p), 'image'] : formatsForPlatform(p));
   // Focus targets for the no-platforms / no-campaign save() guards, so a keyboard user
   // lands on the blocking field, not just an alert.
   const platformsFieldsetRef = useRef(null);
@@ -1413,88 +1521,24 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
   // until the operator starts editing the caption).
   const srtSeededRef = useRef(false);
 
-  // Snapshot the editable fields at mount so the close handler can warn before
-  // discarding a drafted caption/video (finding #12). Captured once via the lazy
-  // initializer; the live values below are diffed against it for isDirty. The owner
-  // confirms before a dirty draft is dropped.
-  const [initialSnapshot] = useState(() => JSON.stringify({
-    campaign: isEdit ? post.campaign : campaigns.find((c) => c.active)?.id || campaigns[0]?.id || '',
-    id: isEdit ? post.id : '',
+  // Where the form started. What differs from it is the owner's (lib/useKeptText.js keeps it); in
+  // edit mode it moves along when the post changes meanwhile.
+  const [start, setStart] = useState(() => ({
+    campaign: startCampaign,
     type: initialType,
     platforms: initialPlatforms,
-    scheduledIso: isEdit ? post.scheduledAt || null : null,
-    caption: isEdit ? post.caption : '',
-    firstComment: isEdit ? post.firstComment || '' : '',
-    altText: isEdit ? post.altText || '' : '',
-    title: isEdit ? post.title || '' : '',
-    link: isEdit ? post.link || '' : '',
-    image: isEdit ? post.image || '' : '',
-    imageUrl: isEdit ? post.imageUrl || '' : '',
-    mediaPath: isEdit ? post.media?.path || '' : seedMediaPath,
-    mediaItems: isEdit ? carouselSeedRefs(isEdit, post) : seedMediaItems,
-    slideUrls: Object.fromEntries((isEdit && Array.isArray(post?.mediaItems) ? post.mediaItems : []).filter((it) => it && (it.path || it.file) && it.url).map((it) => [String(it.path || it.file), it.url])),
-    description: isEdit ? post.description || '' : '',
-    liDescription: isEdit ? post.liDescription || '' : '',
-    xCaption: isEdit ? post.xCaption || '' : '',
-    xReplyTo: isEdit ? post.xReplyTo || '' : '',
-    tags: isEdit ? post.tags || '' : '',
-    blogSlug: isEdit ? post.blogSlug || '' : '',
-    body: isEdit ? post.body || '' : '',
-    excerpt: isEdit ? post.excerpt || '' : '',
-    metaTitle: isEdit ? post.metaTitle || '' : '',
-    metaDescription: isEdit ? post.metaDescription || '' : '',
-    wpCategories: isEdit ? post.wpCategories || '' : '',
-    featureImageAlt: isEdit ? post.featureImageAlt || '' : '',
-    publishAsDraft: isEdit ? post.publishAsDraft === true : false,
-    liAuthor: isEdit && post.liAuthor === 'member' ? 'member' : 'organization',
-    canonicalUrl: isEdit ? post.canonicalUrl || '' : '',
-    ghostEmail: isEdit ? post.ghostEmail === true : false,
-    newsletter: isEdit ? post.newsletter || '' : '',
-    emailSegment: isEdit ? post.emailSegment || '' : '',
-    emailOnly: isEdit ? post.emailOnly === true : false,
-    mastodonCaption: isEdit ? post.mastodonCaption || '' : '',
-    nostrCaption: isEdit ? post.nostrCaption || '' : '',
-    tgCaption: isEdit ? post.tgCaption || '' : '',
-    dcCaption: isEdit ? post.dcCaption || '' : '',
-    ttCaption: isEdit ? post.ttCaption || '' : '',
-    redditText: isEdit ? post.redditText || '' : '',
-    pinTitle: isEdit ? post.pinTitle || '' : '',
-    pinDescription: isEdit ? post.pinDescription || '' : '',
-    redditUrl: isEdit ? post.redditUrl || '' : '',
-    redditFlairId: isEdit ? post.redditFlairId || '' : '',
-    redditFlairText: isEdit ? post.redditFlairText || '' : '',
-    redditSubreddit: isEdit ? post.redditSubreddit || '' : '',
-    isPromo: isEdit ? post.isPromo !== false : true,
-    pinBoardSection: isEdit ? post.pinBoardSection || '' : '',
-    gbp: isEdit ? gbpFormState(post.gbp) : gbpFormState(null),
-    tgCta: isEdit ? tgCtaFormState(post.tgCta) : tgCtaFormState(null),
-    dcEmbed: isEdit ? dcEmbedFormState(post.dcEmbed) : dcEmbedFormState(null),
-    dcThreadName: isEdit ? post.dcThreadName || '' : '',
-    dcThreadId: isEdit ? post.dcThreadId || '' : '',
-    dcEvent: isEdit ? dcEventFormState(post.dcEvent) : dcEventFormState(null),
-    ttInteraction: isEdit ? ttInteractionFormState(post.ttInteraction) : ttInteractionFormState(null),
-    spoilerText: isEdit ? post.spoilerText || '' : '',
-    xReplySettings: isEdit ? post.xReplySettings || '' : '',
-    poll: isEdit ? pollFormState(post.poll) : pollFormState(null),
-    stickers: isEdit ? post.interactiveStory?.stickers || [] : [],
-    hashtagsMode: isEdit && Array.isArray(post.hashtags) ? 'custom' : 'global',
-    hashtags: isEdit && Array.isArray(post.hashtags) ? post.hashtags.join(' ') : '',
-    alsoStory: isEdit ? post.alsoStory === true : false,
+    scheduledIso: isEdit ? post.scheduledAt || null : seedTime,
+    ...savedFields(source),
+    ...(source ? {} : { caption: seedCaption, mediaPath: seedMediaPath, mediaItems: seedMediaItems }),
   }));
 
   // The single platform whose caps the live lint should use (most-permissive of
   // the multi-select). Memoized so useLint's effect deps stay stable while typing.
   const lintPlatform = useMemo(() => representativePlatform(platforms), [platforms]);
-  const lint = useLint(caption, lintPlatform);
   const descLint = useLint(description, lintPlatform);
   const commentLint = useLint(firstComment, lintPlatform); // S4: anti-slop the first comment too
   const assets = useMemo(() => assetsData?.assets || [], [assetsData]);
   const assetsDir = assetsData?.dir || '';
-  // B10: the inherited global hashtag presets, read from the active client's
-  // config (same shape Settings.jsx reads). Guarded so a still-loading config
-  // never crashes the global-mode panel; the InteractiveFields fallback copy
-  // shows when the array is empty.
-  const globalHashtags = useMemo(() => configData?.posting?.hashtagPresets || [], [configData]);
   const selectedAsset = useMemo(() => assets.find((a) => `${assetsDir}/${a.file}` === mediaPath), [assets, assetsDir, mediaPath]);
   const campaignPosts = useMemo(() => campaigns.find((c) => c.id === campaign)?.posts || [], [campaigns, campaign]);
   // While the brand's accounts are still loading (App passes accountsLoading), the picker cannot
@@ -1510,12 +1554,12 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
   // Why Create draft cannot run yet, said beside the button (null = it can).
   const saveBlockedReason = noPlatformAvailable ? t('composer.saveBlocked.noPlatform')
     : platformsLoading ? t('composer.platforms.loading') : null;
-  // The campaign select only when there is a choice: one campaign is simply where the post goes.
-  const showCampaign = !isEdit && (campaigns.length !== 1 || !campaign);
+  // Always there for a new post, also with one campaign: a new campaign starts here too.
+  const showCampaign = !isEdit;
   // A shared field's label names the platforms it feeds on THIS post: the selected ones
   // (platformsForField), never a platform the brand cannot even see.
   const fieldLabel = (key, field) => {
-    const lanes = platformsForField(field, platforms).map((p) => PLATFORM_META[p]?.label || p);
+    const lanes = platformsForField(field, platforms, type).map((p) => PLATFORM_META[p]?.label || p);
     return lanes.length ? `${t(key)} (${lanes.join(', ')})` : t(key);
   };
   // The media field is named after what it holds: an image format or an image file reads
@@ -1532,7 +1576,10 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
   const alsoStoryLocked = isEdit && storyPosted(post);
   const alsoStoryOn = alsoStory && alsoStoryLanes.length > 0;
   // Are all offered platforms selected? Drives the select-all/clear control's label.
-  const allPlatformsSelected = pickerPlatforms.length > 0 && pickerPlatforms.every((p) => platforms.includes(p));
+  // "All" means those that can post: Bluesky without a login only by its own button.
+  const bskyReady = Boolean(accounts?.bluesky?.authenticated);
+  const selectable = pickerPlatforms.filter((p) => p !== 'bluesky' || bskyReady);
+  const allPlatformsSelected = selectable.length > 0 && selectable.every((p) => platforms.includes(p));
   // The SHARED field-relevance model (lib/format.js), consumed identically by the
   // PostDetail review dialog so the authoring form and the review view can never
   // drift on which fields a post uses. Every conditional field below gates on
@@ -1560,21 +1607,6 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
   const { data: pinterestSectionsData, isLoading: pinterestSectionsLoading, isError: pinterestSectionsError } = usePinterestBoardSections(pinterestBoardId, rel.pinBoardSection);
   const pinterestSections = useMemo(() => (pinterestSectionsData?.ok ? pinterestSectionsData.items || [] : []), [pinterestSectionsData]);
   const pinterestSectionsUnavailable = Boolean(pinterestSectionsError) || (Boolean(pinterestSectionsData) && pinterestSectionsData.ok === false);
-  // Single-lane override collapse (shared rule, lib/format.js): a post targeting
-  // ONE override lane authors ONE text — the caption — so its override field is
-  // hidden unless it already carries content (saved on the post, or typed in
-  // this session before the platform set changed). Covers every OVERRIDE_FIELD
-  // lane (x/mastodon/nostr + the B1 lanes telegram/discord/tiktok/reddit/pinterest).
-  const hiddenOverride = useMemo(() => collapsedOverrideKey(platforms, {
-    xCaption: (isEdit && post.xCaption) || xCaption,
-    mastodonCaption: (isEdit && post.mastodonCaption) || mastodonCaption,
-    nostrCaption: (isEdit && post.nostrCaption) || nostrCaption,
-    tgCaption: (isEdit && post.tgCaption) || tgCaption,
-    dcCaption: (isEdit && post.dcCaption) || dcCaption,
-    ttCaption: (isEdit && post.ttCaption) || ttCaption,
-    redditText: (isEdit && post.redditText) || redditText,
-    pinDescription: (isEdit && post.pinDescription) || pinDescription,
-  }), [platforms, isEdit, post, xCaption, mastodonCaption, nostrCaption, tgCaption, dcCaption, ttCaption, redditText, pinDescription]);
   // Article authoring (wave 2): the long-form fields apply whenever a blog lane
   // is targeted - WordPress and Ghost publish title + markdown body (falling
   // back to the caption), excerpt, hero image and tags.
@@ -1595,13 +1627,20 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
   // toggle rather than leave an empty labelled region dangling over nothing (a carousel
   // previews its slides inline in the CarouselPicker, not the single-media card).
   const nothingToPreview = !isArticle && (type === 'text'
-    ? !showsLinkedinCard({ platforms, type, link })
+    ? !showsLinkCard({ platforms, type, link })
     : (type === 'poll' || type === 'carousel' || type === 'nostr-longform') && !link && !image);
   const showFirstComment = rel.firstComment;
   // FR4: interactive-story authoring applies only to an Instagram story - there is
   // no story surface to attach stickers to for any other type or platform.
   const showInteractive = rel.interactiveStory;
 
+  // Link tracking (posting.utm, lib/utm.js) goes on at save, by the server. The preview, the
+  // counters and a line under the text show it before that. The fields stay as typed: changing
+  // them on the way would break a link that is still being written.
+  const written = { caption, firstComment, description, liDescription, body, excerpt, xCaption, mastodonCaption, nostrCaption, tgCaption, dcCaption, ttCaption, igCaption, fbCaption, liCaption, bskyCaption, redditText, pinDescription, link, redditUrl };
+  const tracked = tagPostLinks(written, configData?.posting?.utm, { before: isEdit ? post : {}, keepRemoved: true });
+  const trackedLinks = [...new Set(Object.keys(written).filter((k) => tracked[k] !== written[k])
+    .flatMap((k) => (tracked[k].match(/https?:\/\/\S+/g) || []).filter((u) => !written[k].includes(u))))];
   // Note-override counters (findings r2-1/r2-3): the effective text is the
   // per-platform override else the shared caption; CharCounter +
   // useOverLimitAnnounce carry the shared accessibility contract (icon +
@@ -1610,45 +1649,282 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
   // long posts, else 280; still loading or never probed = 280), the same limit approval
   // and publish read. Counted the way X does (URLs 23, emoji 2).
   const xMax = accounts?.x?.postLimit ?? CAPTION_CAPS.x;
-  const xLen = xWeightedLength(xCaption || caption);
-  const xOver = xLen > xMax;
-  const xOverAnnounce = useOverLimitAnnounce(xOver, xLen, xMax);
-  // Counted the way Mastodon does (lib/mastodon-text.js, the engine's twin): a link is 23, a
-  // remote mention @user, emoji one each, and the content warning adds to the same cap.
-  const mastodonLen = mastodonStatusLength(mastodonCaption || caption, spoilerText);
-  const mastodonOver = mastodonLen > CAPTION_CAPS.mastodon;
-  const mastodonOverAnnounce = useOverLimitAnnounce(mastodonOver, mastodonLen, CAPTION_CAPS.mastodon);
+  // The platforms that send the post text, and their own texts (PostText.jsx). Mastodon is counted
+  // the way it does (lib/mastodon-text.js, the engine's twin): a link is 23, a remote mention
+  // @user, emoji one each, and the content warning adds to the same cap.
+  const textPlatforms = platformsForField('caption', platforms, type);
+  const ownTexts = Object.fromEntries(textPlatforms.filter((p) => OVERRIDE_FIELD[p]).map((p) => [p, written[OVERRIDE_FIELD[p]]]));
+  const OWN_SETTERS = { x: setXCaption, mastodon: setMastodonCaption, nostr: setNostrCaption, telegram: setTgCaption, discord: setDcCaption, tiktok: setTtCaption, instagram: setIgCaption, facebook: setFbCaption, linkedin: setLiCaption, bluesky: setBskyCaption, reddit: setRedditText, pinterest: setPinDescription };
+  const textCount = (p) => {
+    const max = p === 'x' ? xMax : TEXT_CAPS[p];
+    if (!max) return null;
+    const own = tracked[OVERRIDE_FIELD[p]];
+    const out = String(own || '').trim() ? own : tracked.caption;
+    return { max, len: p === 'x' ? xWeightedLength(out) : p === 'mastodon' ? mastodonStatusLength(out, spoilerText) : p === 'bluesky' ? blueskyLength(out) : out.length };
+  };
+  // A template: what the form holds of the text, the platforms and the format, never the time.
+  const TEMPLATE_TEXTS = ['caption', ...Object.values(OVERRIDE_FIELD), 'firstComment'];
+  const templateOfForm = () => {
+    const texts = Object.fromEntries(TEMPLATE_TEXTS.map((k) => [k, form[k]]).filter(([, v]) => String(v || '').trim()));
+    return Object.keys(texts).length ? { ...texts, platforms, type } : null;
+  };
+  const undoTooLate = () => showToast({ text: t('kept.undoLate') });
+  const startFrom = (item, mark) => {
+    const was = form;
+    const p = item.post || {};
+    const wanted = p.platforms || [];
+    const can = accounts || isEdit ? wanted.filter((x) => pickerPlatforms.includes(x)) : wanted;
+    const left = wanted.filter((x) => !can.includes(x));
+    const typed = TEMPLATE_TEXTS.some((k) => String(form[k] || '').trim());
+    const place = kept.place();
+    // Parts split off the text that was here would go out under the new one.
+    const next = { ...Object.fromEntries(TEMPLATE_TEXTS.map((k) => [k, p[k] || ''])), platforms: can.length ? can : form.platforms, type: p.type || form.type, threadParts: [], threadOriginal: null };
+    setForm({ ...form, ...next });
+    setTextTab('all');
+    const gap = (p.caption || '').match(/\[[^\]]+\]/);
+    if (gap) mark(gap.index, gap.index + gap[0].length); else mark((p.caption || '').length, (p.caption || '').length);
+    showToast({
+      text: `${t(typed ? 'saved.replacedText' : 'saved.startedFrom', { name: item.name })}${left.length ? ` ${t('saved.leftOut', { names: left.map((x) => PLATFORM_META[x]?.label || x).join(', ') })}` : ''}`,
+      duration: 10_000,
+      action: { label: t('kept.undo'), onClick: () => {
+        // Only what the template brought goes back, and only while nobody wrote on in it.
+        const now = live.current.form;
+        if (kept.place() !== place || TEMPLATE_TEXTS.some((k) => now[k] !== next[k])) { undoTooLate(); return; }
+        setForm({ ...now, ...Object.fromEntries(Object.keys(next).map((k) => [k, was[k]])) });
+      } },
+    });
+  };
+  const [wantedTab, setTextTab] = useState('all');
+  const textTab = textPlatforms.length === 1 ? textPlatforms[0] : ownTexts[wantedTab] === undefined ? 'all' : wantedTab;
+  const xCount = textCount('x');
+  const xOver = textPlatforms.includes('x') && xCount.len > xCount.max;
+  // What the check under the box reads: the text that stands in it.
+  const shownText = textTab !== 'all' && String(ownTexts[textTab] || '').trim() ? ownTexts[textTab] : caption;
+  const lint = useLint(shownText, textTab === 'all' ? lintPlatform : textTab);
+  // The platform with the most characters too many, for the spoken line.
+  const worst = textPlatforms.map((p) => ({ p, c: textCount(p) })).filter((x) => x.c && x.c.len > x.c.max).sort((a, b) => (b.c.len - b.c.max) - (a.c.len - a.c.max))[0];
+  const overAnnounce = useOverLimitAnnounce(Boolean(worst), worst?.c.len || 0, worst?.c.max || 0);
 
-  // Unsaved-changes guard (finding #12): diff the live editable fields against the
-  // mount snapshot; the close handler confirms before discarding a dirty draft.
-  const isDirty = useMemo(
-    // Key order MUST mirror the initialSnapshot literal exactly: JSON.stringify
-    // preserves insertion order, so a mis-ordered key (altText once trailed here
-    // while the snapshot lists it after firstComment) makes the strings differ
-    // forever and the composer reads dirty from mount.
-    // The id is compared only once the OWNER edited it: the auto-suggest effect
-    // (suggestPostId) rewrites it right after mount, and a machine suggestion
-    // must never make an untouched composer read dirty.
-    () => JSON.stringify({
-      campaign, id: idEdited ? id : '', type: typeTouched ? type : initialType, platforms: platformsTouched ? platforms : initialPlatforms, scheduledIso, caption, firstComment, altText, title,
-      link, image, imageUrl, mediaPath, mediaItems, slideUrls, description, liDescription, xCaption, xReplyTo, tags, blogSlug,
-      body, excerpt, metaTitle, metaDescription, wpCategories, featureImageAlt, publishAsDraft, liAuthor, canonicalUrl, ghostEmail, newsletter, emailSegment, emailOnly, mastodonCaption, nostrCaption, tgCaption, dcCaption, ttCaption, redditText, pinTitle, pinDescription, redditUrl, redditFlairId, redditFlairText, redditSubreddit, isPromo, pinBoardSection, gbp, tgCta, dcEmbed, dcThreadName, dcThreadId, dcEvent,
-      ttInteraction, spoilerText, xReplySettings, poll,
-      stickers, hashtagsMode, hashtags, alsoStory,
-    }) !== initialSnapshot,
-    [campaign, id, idEdited, type, typeTouched, initialType, platforms, platformsTouched, initialPlatforms, scheduledIso, caption, firstComment, title, link, image, imageUrl, mediaPath, mediaItems, slideUrls, description, liDescription, xCaption, xReplyTo, tags, blogSlug, body, excerpt, metaTitle, metaDescription, wpCategories, featureImageAlt, publishAsDraft, liAuthor, canonicalUrl, ghostEmail, newsletter, emailSegment, emailOnly, mastodonCaption, nostrCaption, tgCaption, dcCaption, ttCaption, redditText, pinTitle, pinDescription, redditUrl, redditFlairId, redditFlairText, redditSubreddit, isPromo, pinBoardSection, gbp, tgCta, dcEmbed, dcThreadName, dcThreadId, dcEvent, ttInteraction, spoilerText, xReplySettings, poll, stickers, hashtagsMode, hashtags, alsoStory, altText, initialSnapshot],
-  );
+  // Everything the form holds, under the same keys as `start`. The networks are the ticked ones,
+  // also one whose account is gone (it is named when a kept text comes back).
+  const form = {
+    campaign,
+    type: typeTouched ? type : start.type,
+    platforms: platformsTouched ? rawPlatforms : start.platforms,
+    scheduledIso,
+    caption,
+    firstComment,
+    altText,
+    title,
+    link,
+    image,
+    imageUrl,
+    mediaPath,
+    liDocument,
+    mediaItems,
+    slideUrls,
+    description,
+    liDescription,
+    xCaption,
+    xReplyTo,
+    tags,
+    blogSlug,
+    body,
+    excerpt,
+    metaTitle,
+    metaDescription,
+    wpCategories,
+    featureImageAlt,
+    publishAsDraft,
+    liAuthor,
+    canonicalUrl,
+    ghostEmail,
+    newsletter,
+    emailSegment,
+    emailOnly,
+    mastodonCaption,
+    nostrCaption,
+    tgCaption,
+    dcCaption,
+    ttCaption,
+    igCaption,
+    fbCaption,
+    liCaption,
+    bskyCaption,
+    bskyCard,
+    igPeople,
+    redditText,
+    pinTitle,
+    pinDescription,
+    redditUrl,
+    redditFlairId,
+    redditFlairText,
+    redditSubreddit,
+    isPromo,
+    madeForKids,
+    pinBoardSection,
+    gbp,
+    tgCta,
+    dcEmbed,
+    dcThreadName,
+    dcThreadId,
+    dcEvent,
+    ttInteraction,
+    spoilerText,
+    xReplySettings,
+    poll,
+    stickers,
+    alsoStory,
+    threadParts,
+    threadOriginal,
+  };
+  const setForm = (v) => {
+    if (!isEdit) setCampaign(v.campaign);
+    setType(v.type); setTypeTouched(true);
+    setPlatforms(v.platforms); setPlatformsTouched(true);
+    slot.set(v.scheduledIso);
+    setCaption(v.caption);
+    setFirstComment(v.firstComment);
+    setAltText(v.altText);
+    setTitle(v.title);
+    setLink(v.link);
+    setImage(v.image);
+    setImageUrl(v.imageUrl);
+    setMediaPath(v.mediaPath);
+    setLiDocument(v.liDocument || null);
+    setMediaItems(v.mediaItems);
+    setSlideUrls(v.slideUrls);
+    setDescription(v.description);
+    setLiDescription(v.liDescription);
+    setXCaption(v.xCaption);
+    setXReplyTo(v.xReplyTo);
+    setTags(v.tags);
+    setBlogSlug(v.blogSlug);
+    setBody(v.body);
+    setExcerpt(v.excerpt);
+    setMetaTitle(v.metaTitle);
+    setMetaDescription(v.metaDescription);
+    setWpCategories(v.wpCategories);
+    setFeatureImageAlt(v.featureImageAlt);
+    setPublishAsDraft(v.publishAsDraft);
+    setLiAuthor(v.liAuthor);
+    setCanonicalUrl(v.canonicalUrl);
+    setGhostEmail(v.ghostEmail);
+    setNewsletter(v.newsletter);
+    setEmailSegment(v.emailSegment);
+    setEmailOnly(v.emailOnly);
+    setMastodonCaption(v.mastodonCaption);
+    setNostrCaption(v.nostrCaption);
+    setTgCaption(v.tgCaption);
+    setDcCaption(v.dcCaption);
+    setTtCaption(v.ttCaption);
+    setIgCaption(v.igCaption || '');
+    setFbCaption(v.fbCaption || '');
+    setLiCaption(v.liCaption || '');
+    setBskyCaption(v.bskyCaption || '');
+    setBskyCard(v.bskyCard !== false);
+    setIgPeople(v.igPeople || null);
+    setRedditText(v.redditText);
+    setPinTitle(v.pinTitle);
+    setPinDescription(v.pinDescription);
+    setRedditUrl(v.redditUrl);
+    setRedditFlairId(v.redditFlairId);
+    setRedditFlairText(v.redditFlairText);
+    setRedditSubreddit(v.redditSubreddit);
+    setIsPromo(v.isPromo);
+    setMadeForKids(v.madeForKids);
+    setPinBoardSection(v.pinBoardSection);
+    setGbp(v.gbp);
+    setTgCta(v.tgCta);
+    setDcEmbed(v.dcEmbed);
+    setDcThreadName(v.dcThreadName);
+    setDcThreadId(v.dcThreadId);
+    setDcEvent(v.dcEvent);
+    setTtInteraction(v.ttInteraction);
+    setSpoilerText(v.spoilerText);
+    setXReplySettings(v.xReplySettings);
+    setPoll(v.poll);
+    setStickers(v.stickers);
+    setAlsoStory(v.alsoStory);
+    setThreadParts(v.threadParts || []);
+    setThreadOriginal(v.threadOriginal || null);
+  };
+  const live = useRef({});
+  live.current = { form };
+  const changed = changedKeys(start, form);
+  const isDirty = changed.length > 0;
+  // A new post with only a network ticked or a time picked holds nothing worth keeping.
+  const typed = isEdit ? isDirty : changed.some((k) => !['campaign', 'type', 'platforms', 'scheduledIso'].includes(k));
 
-  // Report dirtiness upward so App's client-switch guard (lib/clientSwitchGuard.js)
-  // can refuse a silent re-scope while this draft is unsaved. Cleared on unmount.
+  // ---- keep what is typed (docs/ux/writing-frame.md, D) ----
+  // A copy that came back still brings along what has no field here.
+  const [copyRef, setCopyRef] = useState(!isEdit && source ? { campaign: source.campaign, id: source.id } : null);
+  // The same field changed here and in the post: his text stays in the form, the other one waits.
+  const [conflicts, setConflicts] = useState([]);
+  const [taken, setTaken] = useState([]);
+  // What a text that came back can no longer use: { campaign, file, networks, late }.
+  const [missing, setMissing] = useState({});
+  const livePost = isEdit ? campaigns.find((c) => c.id === post.campaign)?.posts?.find((p) => p.id === post.id) || post : null;
+  const formOf = (p) => ({ campaign: p.campaign, type: p.type, platforms: p.platforms, scheduledIso: p.scheduledAt || null, ...savedFields(p) });
+  const mergeWith = (base, mine, p, open = []) => {
+    const next = formOf(p);
+    const m = mergeKept(base, mine, next);
+    setStart(next);
+    setForm(m.values);
+    setTaken((prev) => [...new Set([...prev, ...m.taken])].filter((k) => k !== 'campaign'));
+    setConflicts([...open.filter((c) => !m.conflicts.some((x) => x.key === c.key)), ...m.conflicts]);
+    savedRevRef.current = p.rev;
+  };
+  const emptyForm = () => ({ campaign: startCampaign, type: defaultFormatFor(start.platforms), platforms: firstPlatform(accounts, posting), scheduledIso: null, ...savedFields(null) });
+  const kept = useKeptText({
+    kind: 'post',
+    client: activeClient?.id,
+    post: isEdit ? `${post.campaign}:${post.id}` : null,
+    form,
+    typed,
+    extra: { base: start, conflicts, copyOf: copyRef },
+    fresh: !isEdit && Boolean(source || seedCaption || seedMediaPath || seedMediaItems.length || seedTime),
+    resume,
+    isGone: (key) => campaigns.length > 0 && !campaigns.some((c) => (c.posts || []).some((p) => `${c.id}:${p.id}` === key && p.status !== 'posted')),
+    apply: (row) => {
+      if (isEdit) { mergeWith(row.base, row.values, livePost, row.conflicts || []); return; }
+      const v = row.values;
+      const known = offered.some((c) => c.id === v.campaign);
+      const shown = accounts ? visiblePlatforms(accounts, posting) : null;
+      const gone = shown ? v.platforms.filter((p) => !shown.includes(p) && !(p === 'bluesky' && blueskyOn(posting))) : [];
+      setStart(emptyForm());
+      setForm({ ...v, campaign: known ? v.campaign : '' });
+      setCopyRef(row.copyOf || null);
+      setMissing({ campaign: known ? null : v.campaign, networks: gone, late: Boolean(v.scheduledIso) && Date.parse(v.scheduledIso) <= Date.now() });
+    },
+    clear: () => {
+      const v = isEdit ? formOf(livePost) : emptyForm();
+      setStart(v);
+      setForm(v);
+      if (!isEdit) { setTypeTouched(false); setPlatformsTouched(false); setCopyRef(null); }
+      setConflicts([]); setTaken([]); setMissing({});
+    },
+  });
+  // The post changed while it is open here (an agent, another tab): both changes stand.
+  const seenRevs = useRef(new Set([post?.rev]));
+  useEffect(() => {
+    if (!isEdit || seenRevs.current.has(livePost.rev)) return;
+    seenRevs.current.add(livePost.rev);
+    if (livePost.rev !== savedRevRef.current) mergeWith(start, form, livePost, conflicts);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [livePost?.rev]);
+
+  // Tell App whether leaving loses something: 'kept' = no question needed, true = this browser
+  // does not keep texts, so the project switch asks (lib/clientSwitchGuard.js).
+  const dirtyState = isDirty ? (typed && kept.failed ? true : 'kept') : false;
   useEffect(() => {
     if (!onDirtyChange) return undefined;
-    onDirtyChange(isDirty);
+    onDirtyChange(dirtyState);
     return () => onDirtyChange(false);
-  }, [isDirty, onDirtyChange]);
+  }, [dirtyState, onDirtyChange]);
 
   const requestClose = async () => {
-    if (isDirty) {
+    if (dirtyState === true) {
       const ok = await confirm({
         title: t('composer.discard.title'),
         // B4: name the active client so the owner knows whose draft is discarded.
@@ -1657,7 +1933,6 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
           : t('composer.discard.body'),
         confirmLabel: t('composer.discard.confirm'),
         danger: true,
-        rememberKey: 'composer.discard',
       });
       if (!ok) return;
     }
@@ -1733,12 +2008,8 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
   };
 
   // FR4: derive the payload shape from the authoring state. interactiveStory is
-  // null unless this is an IG story with at least one sticker; hashtags is null
-  // (inherit global presets) unless the operator chose a custom per-post list.
+  // null unless this is an IG story with at least one sticker.
   const interactiveStoryPayload = showInteractive && stickers.length ? { stickers } : null;
-  const hashtagsPayload = hashtagsMode === 'custom'
-    ? hashtags.split(/[\s,]+/).map((h) => h.trim()).filter(Boolean)
-    : null;
   // GBP intent, serialized from the flat form state: only the fields the chosen
   // topic/CTA actually use, and null when it says nothing at all (topic
   // standard, no CTA) - a plain "What's new" post needs no gbp object.
@@ -1894,17 +2165,28 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
     })
     : [];
 
+  // What goes out in words, under the picture. A story shows none.
+  const previewText = textPlatforms.length ? shownText.trim() : '';
+  const previewWords = previewText ? (
+    <div className="max-w-sm space-y-1 rounded-xl bg-zinc-100 p-3 dark:bg-white/5">
+      {textTab !== 'all' && textPlatforms.length > 1 ? <p className={EYEBROW}>{PLATFORM_META[textTab]?.label || textTab}</p> : null}
+      <p data-testid="preview-text" className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-700 [overflow-wrap:anywhere] dark:text-zinc-200">{previewText}</p>
+    </div>
+  ) : null;
   const previewPost = {
     type,
     platforms,
     title,
-    caption,
-    link,
+    // The preview follows the text row above the box.
+    caption: textTab !== 'all' && String(ownTexts[textTab] || '').trim() ? tracked[OVERRIDE_FIELD[textTab]] : tracked.caption,
+    link: tracked.link,
+    excerpt: tracked.excerpt,
+    description: tracked.description,
+    liDescription: tracked.liDescription,
+    xCaption: tracked.xCaption,
+    bskyCaption: tracked.bskyCaption,
+    bskyCard,
     image,
-    excerpt,
-    description,
-    liDescription,
-    xCaption,
     tags,
     interactiveStory: interactiveStoryPayload,
     media: type === 'carousel'
@@ -1921,7 +2203,7 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
       if (err?.code !== 'needs_confirm') throw err;
       const ok = await confirm({
         title: t('postDetail.confirm.title'),
-        body: t(err?.error === 'publish_unconfirmed' ? 'reschedule.confirm.unconfirmedBody' : 'reschedule.confirm.body'),
+        body: t(unconfirmedBody(err)),
         confirmLabel: t('postDetail.confirm.continue'),
         danger: true,
       });
@@ -1942,6 +2224,7 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
     const xReplyToClean = xReplyTo.trim();
     if (xReplyToClean && (!/^[a-zA-Z0-9_-]+$/.test(xReplyToClean) || xReplyToClean === (isEdit ? post.id : id))) {
       say(t('composer.error.xReplyToFormat'));
+      setTextTab('x');
       xReplyToRef.current?.focus();
       return;
     }
@@ -1956,14 +2239,14 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
     // create a post with no campaign rather than let createPost('', ...) fail
     // silently. (Edit mode always carries the post's own campaign.)
     if (!isEdit && !campaign) {
-      say(t('composer.error.noCampaign'));
+      say(t(campaigns.length && !offered.length ? 'composer.error.allArchived' : 'composer.error.noCampaign'));
       campaignSelectRef.current?.focus();
       return;
     }
     // A Termin (date+time) is mandatory - a time-less post never publishes, so it
     // may not be saved without one (mirrors the server createPost gate). Covers
     // create AND edit.
-    if (!scheduledIso) {
+    if (!slot.toSend) {
       say(t('composer.error.noSchedule'));
       scheduleFieldRef.current?.querySelector('button')?.focus();
       return;
@@ -1976,75 +2259,95 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
       scheduleFieldRef.current?.querySelector('button')?.focus();
       return;
     }
+    if (liDocument && !liDocument.title.trim()) {
+      say(t('net.pdf.nameFirst'));
+      if (platforms.includes('linkedin')) { setTextTab('linkedin'); setTimeout(() => pdfNameRef.current?.focus(), 0); }
+      return;
+    }
+    if (conflicts.length) { say(t('kept.chooseFirst')); return; }
     setBusy(true);
     try {
       // R6b receipt: the create/update response carries the humanizer gate's own
       // change report ({fixes, findings}) when it rewrote prose at save (present-
       // when-telly, absent-when-clean; lib/writes.mjs). Thread it to onSaved so the
       // App shell can show ONE quiet dismissable line naming what was auto-fixed.
+      // Every field of the form; null means empty.
+      const fields = {
+        type,
+        platforms,
+        caption,
+        firstComment: firstComment || null,
+        title: title || null,
+        link: link || null,
+        image: image || null,
+        imageUrl: imageUrl.trim() || null,
+        path: mediaPath || null,
+        description: description || null,
+        liDescription: liDescription || null,
+        xCaption: ownOrNull(xCaption),
+        xReplyTo: xReplyToClean || null,
+        tags: tags || null,
+        blogSlug: blogSlug || null,
+        body: body || null,
+        excerpt: excerpt || null,
+        metaTitle: metaTitle || null,
+        metaDescription: metaDescription || null,
+        wpCategories: wpCategories || null,
+        featureImageAlt: featureImageAlt || null,
+        publishAsDraft: publishAsDraft === true ? true : null,
+        liAuthor: liAuthor === 'member' ? 'member' : null,
+        canonicalUrl: canonicalUrl || null,
+        ghostEmail: ghostEmail === true ? true : null,
+        newsletter: newsletter || null,
+        emailSegment: emailSegment || null,
+        emailOnly: emailOnly === true ? true : null,
+        mastodonCaption: ownOrNull(mastodonCaption),
+        nostrCaption: ownOrNull(nostrCaption),
+        tgCaption: ownOrNull(tgCaption),
+        dcCaption: ownOrNull(dcCaption),
+        ttCaption: ownOrNull(ttCaption),
+        igCaption: ownOrNull(igCaption),
+        fbCaption: ownOrNull(fbCaption),
+        liCaption: ownOrNull(liCaption),
+        bskyCaption: ownOrNull(bskyCaption),
+        bskyCard: bskyCard === false ? false : null,
+        igPeople,
+        redditText: ownOrNull(redditText),
+        pinTitle: pinTitle || null,
+        pinDescription: ownOrNull(pinDescription),
+        redditUrl: redditUrl || null,
+        redditFlairId: redditFlairId || null,
+        redditFlairText: redditFlairText || null,
+        redditSubreddit: redditSubreddit || null,
+        // Spec 37: persist FALSE (organic) only; clear (null) when promo so absence
+        // reads as promo. NOT `|| null` - that would drop the meaningful false.
+        isPromo: isPromo === false ? false : null,
+        madeForKids: madeForKids || (source?.madeForKids ? false : null),
+        pinBoardSection: pinBoardSection || null,
+        gbp: gbpPayload,
+        tgCta: tgCtaPayload,
+        dcEmbed: dcEmbedPayload,
+        dcThreadName: dcThreadName || null,
+        dcThreadId: dcThreadId || null,
+        dcEvent: dcEventPayload,
+        ttInteraction: ttInteractionPayload,
+        spoilerText: spoilerText || null,
+        xReplySettings: xReplySettings || null,
+        poll: pollPayload,
+        mediaItems: mediaItemsPayload,
+        liDocument: liDocument ? { path: liDocument.path, title: liDocument.title.trim(), ...(liDocument.sha256 ? { sha256: liDocument.sha256 } : {}) } : null,
+        interactiveStory: interactiveStoryPayload,
+        altText: altText || null,
+        alsoStory: alsoStoryOn ? true : null,
+      };
+      const createNew = () => createPost(campaign, {
+        ...Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== null && !(Array.isArray(v) && !v.length))), id, scheduledAt: slot.toSend,
+      });
       let saveRes;
       if (isEdit) {
         saveRes = await updatePost(post.campaign, post.id, savedRevRef.current, {
-          type,
-          platforms,
+          ...fields,
           ...(movesNative ? {} : { scheduledAt: scheduledIso }),
-          caption,
-          firstComment: firstComment || null,
-          title: title || null,
-          link: link || null,
-          image: image || null,
-          imageUrl: imageUrl.trim() || null,
-          path: mediaPath || null,
-          description: description || null,
-          liDescription: liDescription || null,
-          xCaption: xCaption || null,
-          xReplyTo: xReplyToClean || null,
-          tags: tags || null,
-          blogSlug: blogSlug || null,
-          body: body || null,
-          excerpt: excerpt || null,
-          metaTitle: metaTitle || null,
-          metaDescription: metaDescription || null,
-          wpCategories: wpCategories || null,
-          featureImageAlt: featureImageAlt || null,
-          publishAsDraft: publishAsDraft === true ? true : null,
-          liAuthor: liAuthor === 'member' ? 'member' : null,
-          canonicalUrl: canonicalUrl || null,
-          ghostEmail: ghostEmail === true ? true : null,
-          newsletter: newsletter || null,
-          emailSegment: emailSegment || null,
-          emailOnly: emailOnly === true ? true : null,
-          mastodonCaption: mastodonCaption || null,
-          nostrCaption: nostrCaption || null,
-          tgCaption: tgCaption || null,
-          dcCaption: dcCaption || null,
-          ttCaption: ttCaption || null,
-          redditText: redditText || null,
-          pinTitle: pinTitle || null,
-          pinDescription: pinDescription || null,
-          redditUrl: redditUrl || null,
-          redditFlairId: redditFlairId || null,
-          redditFlairText: redditFlairText || null,
-          redditSubreddit: redditSubreddit || null,
-          // Spec 37: persist FALSE (organic) only; clear (null) when promo so absence
-          // reads as promo. NOT `|| null` - that would drop the meaningful false.
-          isPromo: isPromo === false ? false : null,
-          pinBoardSection: pinBoardSection || null,
-          gbp: gbpPayload,
-          tgCta: tgCtaPayload,
-          dcEmbed: dcEmbedPayload,
-          dcThreadName: dcThreadName || null,
-          dcThreadId: dcThreadId || null,
-          dcEvent: dcEventPayload,
-          ttInteraction: ttInteractionPayload,
-          spoilerText: spoilerText || null,
-          xReplySettings: xReplySettings || null,
-          poll: pollPayload,
-          mediaItems: mediaItemsPayload,
-          interactiveStory: interactiveStoryPayload,
-          hashtags: hashtagsPayload,
-          altText: altText || null,
-          alsoStory: alsoStoryOn ? true : null,
         });
         // After the content, so a platform that needs a new upload gets the new version.
         if (movesNative) {
@@ -2055,70 +2358,16 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
             return;
           }
         }
+      } else if (copyRef) {
+        // A copy: an emptied field is sent as null, or the server would bring the original's back.
+        // The original may be gone by now: then it is simply a new post.
+        saveRes = await createPost(campaign, { ...fields, id, scheduledAt: slot.toSend, copyOf: copyRef })
+          .catch((err) => { if (err?.code !== 'unknown_post') throw err; return createNew(); });
       } else {
-        saveRes = await createPost(campaign, {
-          id,
-          type,
-          platforms,
-          scheduledAt: scheduledIso,
-          caption,
-          firstComment: firstComment || undefined,
-          title: title || undefined,
-          link: link || undefined,
-          image: image || undefined,
-          imageUrl: imageUrl.trim() || undefined,
-          path: mediaPath || undefined,
-          description: description || undefined,
-          liDescription: liDescription || undefined,
-          xCaption: xCaption || undefined,
-          xReplyTo: xReplyToClean || undefined,
-          tags: tags || undefined,
-          blogSlug: blogSlug || undefined,
-          body: body || undefined,
-          excerpt: excerpt || undefined,
-          metaTitle: metaTitle || undefined,
-          metaDescription: metaDescription || undefined,
-          wpCategories: wpCategories || undefined,
-          featureImageAlt: featureImageAlt || undefined,
-          publishAsDraft: publishAsDraft === true ? true : undefined,
-          liAuthor: liAuthor === 'member' ? 'member' : undefined,
-          canonicalUrl: canonicalUrl || undefined,
-          ghostEmail: ghostEmail === true ? true : undefined,
-          newsletter: newsletter || undefined,
-          emailSegment: emailSegment || undefined,
-          emailOnly: emailOnly === true ? true : undefined,
-          mastodonCaption: mastodonCaption || undefined,
-          nostrCaption: nostrCaption || undefined,
-          tgCaption: tgCaption || undefined,
-          dcCaption: dcCaption || undefined,
-          ttCaption: ttCaption || undefined,
-          redditText: redditText || undefined,
-          pinTitle: pinTitle || undefined,
-          pinDescription: pinDescription || undefined,
-          redditUrl: redditUrl || undefined,
-          redditFlairId: redditFlairId || undefined,
-          redditFlairText: redditFlairText || undefined,
-          redditSubreddit: redditSubreddit || undefined,
-          // Spec 37: send FALSE (organic) only; omit when promo (absence = promo).
-          isPromo: isPromo === false ? false : undefined,
-          pinBoardSection: pinBoardSection || undefined,
-          gbp: gbpPayload || undefined,
-          tgCta: tgCtaPayload || undefined,
-          dcEmbed: dcEmbedPayload || undefined,
-          dcThreadName: dcThreadName || undefined,
-          dcThreadId: dcThreadId || undefined,
-          dcEvent: dcEventPayload || undefined,
-          ttInteraction: ttInteractionPayload || undefined,
-          spoilerText: spoilerText || undefined,
-          xReplySettings: xReplySettings || undefined,
-          poll: pollPayload || undefined,
-          mediaItems: mediaItemsPayload && mediaItemsPayload.length ? mediaItemsPayload : undefined,
-          interactiveStory: interactiveStoryPayload || undefined,
-          hashtags: hashtagsPayload || undefined,
-          altText: altText || undefined,
-          alsoStory: alsoStoryOn ? true : undefined,
-        });
+        saveRes = await createNew();
       }
+      // An offered slot is picked by pendpost at this moment: everything after uses its answer.
+      const savedAt = saveRes?.post?.scheduledAt || scheduledIso;
       // Materialize pending thread parts as sibling posts chained via xReplyTo.
       // Runs AFTER the main save so the chain's parent exists; each part is a
       // plain approvable draft (text, X-only, same slot) the owner reviews in
@@ -2132,33 +2381,473 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
             id: partId,
             type: 'text',
             platforms: ['x'],
-            scheduledAt: scheduledIso,
+            scheduledAt: savedAt,
             caption: threadParts[i],
             xReplyTo: parentId,
           });
           parentId = partId;
         }
         setThreadParts([]);
-        threadOriginalRef.current = null;
+        setThreadOriginal(null);
       }
-      queryClient.invalidateQueries({ queryKey: ['plans'] });
+      // Only now: a part that failed must not take the text with it.
+      kept.saved();
+      if (!isEdit) {
+        await slot.saveKept(savedAt, { campaign, id });
+        const toast = savedToast(slot, savedAt, t);
+        if (toast) showToast(toast);
+      }
+      for (const key of ['plans', 'slots', 'calendar']) queryClient.invalidateQueries({ queryKey: [key] });
       onSaved?.(campaign, isEdit ? post.id : id, saveRes?.humanizer);
       onClose();
     } catch (err) {
       // A stale write keeps its own sentence; anything else is one plain sentence with the
       // server's own line behind the "?" (humanizeAction), never inline.
-      if (err?.code === 'stale_write') say(t('composer.error.staleWrite'));
+      if (err?.code === 'stale_write') {
+        queryClient.invalidateQueries({ queryKey: ['plans'] });
+        say(t('composer.error.staleWrite'));
+      }
       else setError(humanizeAction(err, t, { fallbackKey: 'error.action' }));
     } finally {
       setBusy(false);
     }
   };
 
+  // ---- one page for all platforms and one for each (docs/ux/s3-networks-frame.md, pick `net`) ----
+  // The row above the text turns the pages. "All" holds the shared file, its description and the
+  // first comment, a platform's page holds what only that platform knows.
+  const textPages = rel.caption;
+  const hasPage = (p) => textPages && ownTexts[p] !== undefined;
+  const betaLi = betas.on('linkedinFiles');
+  const canTakePdf = betaLi && platforms.includes('linkedin') && !liDocument;
+  const formats = new Set(platforms.flatMap(formatsOf));
+  const takesFiles = type === 'text' && [...formats].some((f) => ['image', 'reel', 'video'].includes(f)) && textPages;
+  // A PDF without a shared file is a text post with a PDF, not a reel that waits for its video.
+  const pdfAlone = Boolean(liDocument) && !typeTouched && !mediaPath && type !== 'text' && formats.has('text');
+  useEffect(() => { if (pdfAlone) setType('text'); }, [pdfAlone]);
+  const pdfAsset = liDocument ? assets.find((a) => `data/media/${a.file}` === liDocument.path) : null;
+  const pdfUrl = pdfAsset?.url || (source?.liDocument?.path === liDocument?.path ? source?.liDocument?.url : null) || null;
+  const changePdf = (doc, { quiet = false } = {}) => {
+    const was = liDocument;
+    const place = kept.place();
+    setLiDocument(doc);
+    if (doc || !was || quiet) return;
+    showToast({ text: t('net.pdf.removed'), duration: 10_000, action: { label: t('kept.undo'), onClick: () => {
+      if (kept.place() !== place || live.current.form.liDocument) undoTooLate(); else setLiDocument(was);
+    } } });
+  };
+  // A file chosen for all. The format follows it where the post was only text so far; a PDF goes to
+  // LinkedIn, whose page then opens.
+  const takeFile = (path) => {
+    const asset = assets.find((a) => `${assetsDir}/${a.file}` === path);
+    if (/\.pdf$/i.test(path)) {
+      if (asset?.probe?.error) { say(t(`net.pdf.refused.${asset.probe.error}`, { file: asset.file })); return; }
+      setLiDocument(pdfForForm(asset || { file: path.split('/').pop() }));
+      setTextTab('linkedin');
+      return;
+    }
+    setMediaPath(path);
+    // A format he picked stays; the one the form started with follows the file.
+    if (!path || (type !== 'text' && typeTouched)) return;
+    const picture = /\.(png|jpe?g|gif|webp)$/i.test(path);
+    const next = picture ? (formats.has('image') ? 'image' : null) : needsMedia && mediaIsVideo ? null : ['reel', 'video'].find((f) => formats.has(f));
+    if (next) { setTypeTouched(true); setType(next); }
+  };
+  const pickerRef = useRef(null);
+  const pictureForAll = () => { setTextTab('all'); setTimeout(() => pickerRef.current?.(), 0); };
+
+  const hasFile = Boolean(needsMedia && mediaPath) || (type === 'carousel' && mediaItems.some(Boolean));
+  const mediaField = needsMedia || takesFiles ? (
+    <div key="media" className="space-y-1.5">
+      <label className={EYEBROW}>{canTakePdf ? t('net.media.titleWithPdf') : takesFiles ? t('net.media.title') : t(mediaFieldKey)}</label>
+      <VideoPicker assets={assets} assetsDir={assetsDir} value={needsMedia ? mediaPath : ''} onChange={takeFile} withPdf={canTakePdf} openRef={pickerRef} placeholderKey={canTakePdf ? 'net.media.chooseWithPdf' : takesFiles ? 'net.media.choose' : mediaIsVideo ? 'composer.video.choose' : 'composer.media.choose'} />
+      {alsoStoryLanes.length ? (
+        <div className="space-y-0.5 pt-1">
+          <ToggleRow label={t('composer.alsoStory.label')} checked={alsoStoryOn} onChange={setAlsoStory} disabled={alsoStoryLocked} />
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            {alsoStoryLocked
+              ? t('composer.alsoStory.posted')
+              : t(alsoStoryLanes.length > 1 ? 'composer.alsoStory.hintBoth' : `composer.alsoStory.hint.${alsoStoryLanes[0]}`)}
+            {!alsoStoryLocked && mediaIsVideo ? ` ${t('composer.alsoStory.videoCut')}` : ''}
+          </p>
+        </div>
+      ) : null}
+    </div>
+  ) : null;
+
+  // Spec 21: the picture's description, for every platform that takes one.
+  const altReminder = useWritingPrefs().altReminder === 'on';
+  const altTextField = rel.altText && (!textPages || hasFile || altText) ? (
+    <div key="altText" className="space-y-1.5">
+      <label className={EYEBROW} htmlFor="composer-alt-text">{fieldLabel('composer.field.altText', 'altText')}</label>
+      <textarea id="composer-alt-text" value={altText} onChange={(e) => setAltText(e.target.value)} rows={2} placeholder={t('net.media.altHint')} className={`${FIELD_MULTILINE} w-full resize-y`} />
+      {altReminder && hasFile && !altText.trim() ? <p className="text-xs text-zinc-600 dark:text-zinc-400">{t('net.media.altMissing')}</p> : null}
+    </div>
+  ) : null;
+
+  const unfold = (key, label) => (
+    <button key={key} type="button" onClick={() => { setUnfolded((u) => ({ ...u, [key]: true })); setTimeout(() => document.getElementById(key === 'firstComment' ? 'composer-comment' : 'composer-image-url')?.focus(), 0); }} className="text-xs font-bold text-brand hover:underline dark:text-brand-light">+ {label}</button>
+  );
+  // Once a folded field held something it stays open, also while he empties it.
+  const wasFilled = useRef({});
+  if (firstComment) wasFilled.current.firstComment = true;
+  if (imageUrl) wasFilled.current.imageUrl = true;
+  const folded = (key) => textPages && !wasFilled.current[key] && !unfolded[key];
+  const firstCommentField = !showFirstComment ? null : folded('firstComment') ? unfold('firstComment', t('net.field.firstComment')) : (
+    <div key="firstComment" className="space-y-1.5">
+      <label className={EYEBROW} htmlFor="composer-comment">{fieldLabel('composer.field.firstComment', 'firstComment')}</label>
+      <textarea id="composer-comment" value={firstComment} onChange={(e) => setFirstComment(e.target.value)} rows={2} className={`${FIELD_MULTILINE} w-full resize-y`} />
+      <LintPanel lint={commentLint} />
+    </div>
+  );
+
+  // X reply-chain (xReplyTo): thread this tweet under a same-campaign
+  // post. The X lane resolves the id to the parent's live tweet at
+  // publish time and fail-closes while the parent has not posted, so
+  // clearing the field (-> null) releases a post held by a dangling
+  // reference. The datalist offers sibling X posts; free text stays
+  // allowed for ids the campaign list does not carry yet.
+  const xReplyToField = rel.xReplyTo ? (
+    <div key="xReplyTo" className="space-y-1.5">
+      <label className={EYEBROW} htmlFor="composer-x-reply-to">{t('composer.field.xReplyTo')}</label>
+      <input
+        id="composer-x-reply-to"
+        ref={xReplyToRef}
+        value={xReplyTo}
+        onChange={(e) => setXReplyTo(e.target.value)}
+        list="composer-x-reply-to-posts"
+        placeholder={t('composer.field.xReplyToPlaceholder')}
+        className={`${FIELD} w-full`}
+      />
+      <datalist id="composer-x-reply-to-posts">
+        {campaignPosts
+          .filter((p) => p.id !== (isEdit ? post.id : id) && (p.platforms || []).includes('x'))
+          .map((p) => <option key={p.id} value={p.id} />)}
+      </datalist>
+    </div>
+  ) : null;
+
+  // Spec 25: who may reply to the tweet (reply_settings) - an
+  // interaction/comment control. X has no paid-partnership/branded-
+  // content create param (not API-exposed), so this is the one
+  // disclosure/interaction toggle X actually offers today. Unset (the
+  // default option) keeps X's own default (everyone).
+  const xReplySettingsField = rel.xReplySettings ? (
+    <div key="xReplySettings" className="space-y-1.5">
+      <label className={EYEBROW} htmlFor="composer-x-reply-settings">{t('composer.field.xReplySettings')}</label>
+      <Select id="composer-x-reply-settings" value={xReplySettings} onChange={(e) => setXReplySettings(e.target.value)} className={`${FIELD} w-full`}>
+        <option value="">{t('composer.field.xReplySettings.default')}</option>
+        {X_REPLY_SETTINGS.map((v) => (
+          <option key={v} value={v}>{t(`composer.field.xReplySettings.${v}`)}</option>
+        ))}
+      </Select>
+    </div>
+  ) : null;
+
+  // Spec 25: a Mastodon content warning - non-empty text also marks the
+  // status sensitive:true, so it renders behind the CW until expanded.
+  const spoilerField = rel.spoilerText ? (
+    <div key="spoiler" className="space-y-1.5">
+      <label className={EYEBROW} htmlFor="composer-spoiler-text">{t('composer.field.spoilerText')}</label>
+      <input id="composer-spoiler-text" value={spoilerText} onChange={(e) => setSpoilerText(e.target.value)} placeholder={t('composer.field.spoilerTextPlaceholder')} className={`${FIELD} w-full`} />
+      <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.field.spoilerTextHint')}</p>
+    </div>
+  ) : null;
+
+  // pinTitle is never collapse-hidden: it shadows the TITLE (the
+  // engine's pinTitle || title), and a pinterest post has no title
+  // field of its own to fall back to visibly.
+  const pinTitleField = rel.pinTitle ? (
+    <div key="pinTitle" className="space-y-1.5">
+      <label className={EYEBROW} htmlFor="composer-pin-title">{t('composer.field.pinTitle')}</label>
+      <input
+        id="composer-pin-title"
+        value={pinTitle}
+        onChange={(e) => setPinTitle(e.target.value)}
+        placeholder={t('composer.field.pinTitlePlaceholder')}
+        className={`${FIELD} w-full`}
+      />
+    </div>
+  ) : null;
+
+  // Specs 17+39: the public media URL the URL-only lanes fetch (pinterest
+  // pin image / video-pin cover, instagram feed IMAGE container). The
+  // operator vouches it serves the same image as the local render - the
+  // engine cannot fetch it to compare (local-first, no network client).
+  const imageUrlField = rel.imageUrl ? (
+    <div key="imageUrl" className="space-y-1.5">
+      <label className={EYEBROW} htmlFor="composer-image-url">{t('composer.field.imageUrl')}</label>
+      <input id="composer-image-url" value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} placeholder="https://res.cloudinary.com/<your-cloud>/..." className={`${FIELD} w-full`} />
+      <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.field.imageUrlHint')}</p>
+    </div>
+  ) : null;
+
+  // Spec 37: organic-vs-promotional. Reddit gates self-promotion (~9:1 norm); a
+  // promo post always stays MANUAL (Offene Aktionen). Marking a post organic lets a
+  // WARM account auto-post it after approval - so it defaults PROMO (checked) and the
+  // operator opts into organic by unchecking. Every reddit post still needs a distinct
+  // human approval; this only changes the post-approval tier.
+  const promoField = rel.isPromo ? (
+    <div key="promo" className="space-y-1.5">
+      <label className="flex items-center gap-2 text-xs font-bold">
+        <input
+          type="checkbox"
+          checked={isPromo}
+          onChange={(e) => setIsPromo(e.target.checked)}
+          className="h-4 w-4 rounded"
+        />
+        {t('composer.field.isPromo')}
+      </label>
+      <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.field.isPromoHint')}</p>
+    </div>
+  ) : null;
+
+  // Spec 36: the per-post destination subreddit (falls back to the connection
+  // default REDDIT_SUBREDDIT when blank). Drives the flair picker's read.
+  const subredditField = rel.redditSubreddit ? (
+    <div key="subreddit" className="space-y-1.5">
+      <label className={EYEBROW} htmlFor="composer-reddit-subreddit">{t('composer.field.redditSubreddit')}</label>
+      <input id="composer-reddit-subreddit" value={redditSubreddit} onChange={(e) => setRedditSubreddit(e.target.value)} placeholder={connectedSubreddit} className={`${FIELD} w-full`} />
+    </div>
+  ) : null;
+
+  // Spec 16: the Reddit link submission URL (a type=text reddit post with a URL
+  // publishes as a `link`; without one it is a self/text post).
+  const redditUrlField = rel.redditUrl ? (
+    <div key="redditUrl" className="space-y-1.5">
+      <label className={EYEBROW} htmlFor="composer-reddit-url">{t('composer.field.redditUrl')}</label>
+      <input id="composer-reddit-url" value={redditUrl} onChange={(e) => setRedditUrl(e.target.value)} placeholder="https://example.com/article" className={`${FIELD} w-full`} />
+    </div>
+  ) : null;
+
+  // Spec 16: the link-flair picker (reddit_list_flairs). States: loading (a
+  // disabled spinner option), unavailable (scope/config - an honest hint,
+  // publishing still works flair-less), empty (no templates on the sub), and
+  // the populated select. Picking an editable template carries its flair_text.
+  const flairField = rel.redditFlairId ? (
+    <div key="flair" className="space-y-1.5">
+      {/* The visible header is a span (not a <label htmlFor>) because the control
+          below is conditional - the loading/populated states render a select
+          (named via aria-label), the empty/unavailable states render a hint. */}
+      <span className={EYEBROW}>{t('composer.field.redditFlair')}</span>
+      {!effectiveSubreddit ? (
+        // No connected subreddit yet - a neutral nudge, never a fake "r/reddit".
+        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.reddit.flairNoSub')}</p>
+      ) : redditFlairsLoading ? (
+        <Select aria-label={t('composer.field.redditFlair')} disabled className={`${FIELD} w-full`}>
+          <option>{t('composer.reddit.flairLoading')}</option>
+        </Select>
+      ) : redditFlairsUnavailable ? (
+        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.reddit.flairUnavailable', { sub: effectiveSubreddit })}</p>
+      ) : redditFlairs.length ? (
+        <Select
+          aria-label={t('composer.field.redditFlair')}
+          value={redditFlairId}
+          onChange={(e) => {
+            const picked = redditFlairs.find((f) => f.id === e.target.value);
+            setRedditFlairId(e.target.value);
+            // flair_text only rides an EDITABLE template (Reddit ignores it otherwise).
+            setRedditFlairText(picked && picked.editable ? (picked.text || '') : '');
+          }}
+          className={`${FIELD} w-full`}
+        >
+          <option value="">{t('composer.reddit.flairNone')}</option>
+          {redditFlairs.map((f) => (
+            <option key={f.id} value={f.id}>{f.text || f.id}</option>
+          ))}
+        </Select>
+      ) : (
+        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.reddit.flairEmpty', { sub: effectiveSubreddit })}</p>
+      )}
+    </div>
+  ) : null;
+
+  // Spec 17: the Pinterest board-section picker (pinterest_list_board_sections).
+  // States: loading (a disabled spinner option), unavailable (scope/config - an
+  // honest hint, publishing still works section-less), empty (board has no
+  // sections), and the populated select. A video pin also needs a public cover
+  // (imageUrl) - the hint always shows for a video-typed post.
+  const boardSectionField = rel.pinBoardSection ? (
+    <div key="boardSection" className="space-y-1.5">
+      <label className={EYEBROW} htmlFor="composer-pin-board-section">{t('composer.field.pinBoardSection')}</label>
+      {pinterestSectionsLoading ? (
+        <Select id="composer-pin-board-section" disabled className={`${FIELD} w-full`}>
+          <option>{t('composer.pinterest.sectionsLoading')}</option>
+        </Select>
+      ) : pinterestSectionsUnavailable ? (
+        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.pinterest.sectionsUnavailable')}</p>
+      ) : (
+        <Select
+          id="composer-pin-board-section"
+          value={pinBoardSection}
+          onChange={(e) => setPinBoardSection(e.target.value)}
+          className={`${FIELD} w-full`}
+        >
+          <option value="">{t('composer.pinterest.sectionRoot')}</option>
+          {pinterestSections.map((s) => (
+            <option key={s.id} value={s.id}>{s.name}</option>
+          ))}
+        </Select>
+      )}
+      {!pinterestSectionsLoading && !pinterestSectionsUnavailable && !pinterestSections.length ? (
+        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.pinterest.sectionEmpty')}</p>
+      ) : null}
+      {type === 'video' ? <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.pinterest.coverHint')}</p> : null}
+    </div>
+  ) : null;
+
+  const dcEmbedField = rel.dcEmbed ? (
+    <DiscordEmbedFields key="dcEmbed"
+      embed={dcEmbed}
+      onChange={setDcEmbed}
+      threadName={dcThreadName}
+      threadId={dcThreadId}
+      onThreadNameChange={setDcThreadName}
+      onThreadIdChange={setDcThreadId}
+      dcEvent={dcEvent}
+      onDcEventChange={setDcEvent}
+    />
+  ) : null;
+
+  // Spec 05: native carousel ordered slides (type=carousel only). Media-BACKED,
+  // so it replaces the single VideoPicker (needsMedia is false for a carousel).
+  const carouselField = rel.mediaItems ? (
+    <CarouselPicker key="carousel"
+      assets={assets}
+      assetsDir={assetsDir}
+      items={mediaItems}
+      onChange={setMediaItems}
+      max={carouselMax}
+      slideUrls={slideUrls}
+      onSlideUrlChange={(ref, url) => setSlideUrls((prev) => ({ ...prev, [ref]: url }))}
+      showSlideUrl={platforms.includes('instagram')}
+      platforms={platforms}
+    />
+  ) : null;
+
+  // LinkedIn per-post author target: the Company Page (default) or the connected
+  // member's personal profile. Shown only when LinkedIn is a target lane.
+  const liAuthorField = rel.liAuthor ? (
+    <div key="liAuthor" className="space-y-1.5">
+      <span className={EYEBROW}>{t('composer.field.liAuthor')}</span>
+      <div className="flex gap-2" role="radiogroup" aria-label={t('composer.field.liAuthor')}>
+        {[{ v: 'organization', label: t('composer.field.liAuthorOrg') }, { v: 'member', label: t('composer.field.liAuthorMember') }].map((opt) => (
+          <label key={opt.v} className={`flex cursor-pointer items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold ${INNER_SURFACE} ${liAuthor === opt.v ? 'ring-1 ring-brand' : ''}`}>
+            <input
+              type="radio"
+              name="composer-liauthor"
+              value={opt.v}
+              checked={liAuthor === opt.v}
+              onChange={() => setLiAuthor(opt.v)}
+              className="h-3.5 w-3.5"
+            />
+            {opt.label}
+          </label>
+        ))}
+      </div>
+      <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.field.liAuthorHint')}</p>
+    </div>
+  ) : null;
+
+  const tgCtaField = rel.tgCta ? <TelegramCtaFields key="tgCta" cta={tgCta} onChange={setTgCta} /> : null;
+
+  const ttInteractionField = rel.ttInteraction ? <TiktokFields key="ttInteraction" interaction={ttInteraction} onChange={setTtInteraction} /> : null;
+
+  const linkedinFile = platforms.includes('linkedin') && (betaLi || liDocument) ? (
+    <LinkedInFile
+      key="linkedinFile"
+      doc={liDocument ? { ...liDocument, url: pdfUrl, gone: Boolean(assetsData) && betaLi && !pdfAsset } : null}
+      onDoc={(d, o) => changePdf(d ? { path: d.path, title: d.title, pages: d.pages, bytes: d.bytes, sha256: d.sha256 } : null, o)}
+      on={betaLi}
+      hasFile={hasFile}
+      assets={assets}
+      onPictureForAll={pictureForAll}
+      wide={wide}
+      nameRef={pdfNameRef}
+    />
+  ) : null;
+  // The picture address counts for Instagram and Pinterest: with both it stands with the shared file.
+  const pinToo = platforms.includes('pinterest');
+  const igAddress = !pinToo && imageUrlField && hasPage('instagram') && folded('imageUrl') ? unfold('imageUrl', t('net.field.imageUrl')) : imageUrlField;
+  // The title counts for LinkedIn alone (a video's or a link's): then it stands on LinkedIn's page. A
+  // picture or a PDF there has none.
+  const titleOnLinkedIn = platforms.includes('linkedin') && !['youtube', 'wordpress', 'ghost'].some((p) => platforms.includes(p)) && type !== 'nostr-longform';
+  const titleField = rel.title && !(titleOnLinkedIn && (type === 'image' || liDocument) && !title) ? (
+    <div key="title" className="space-y-1.5">
+      <label className={EYEBROW} htmlFor="composer-title">{fieldLabel('composer.field.title', 'title')}</label>
+      <input id="composer-title" value={title} onChange={(e) => setTitle(e.target.value)} className={`${FIELD} w-full`} />
+      {isArticle ? <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.field.titleArticleHint')}</p> : null}
+    </div>
+  ) : null;
+  // People on Instagram. A tag belongs to a picture, so the page knows the files with their addresses.
+  const igOn = betas.on('instagramPeople');
+  const igFiles = (type === 'carousel' ? mediaItems : needsMedia ? [mediaPath] : []).filter(Boolean).map((p) => ({ path: p, url: assets.find((a) => a.file === String(p).split('/').pop())?.url || null }));
+  const igSlide = igFiles[tagSlide] && !(type === 'carousel' && isVideoFile(igFiles[tagSlide].path)) ? tagSlide : Math.max(0, igFiles.findIndex((f) => !isVideoFile(f.path)));
+  const changePeople = (next) => {
+    const was = igPeople;
+    const place = kept.place();
+    setIgPeople(next);
+    const count = (v) => (v?.tags.length || 0) + (v?.coauthors.length || 0);
+    if (count(next) >= count(was)) return;
+    showToast({ text: t('net.ig.removed'), duration: 10_000, action: { label: t('kept.undo'), onClick: () => {
+      if (kept.place() !== place || JSON.stringify(live.current.form.igPeople) !== JSON.stringify(next)) undoTooLate(); else setIgPeople(was);
+    } } });
+  };
+  const peopleField = platforms.includes('instagram') && (igOn || igPeople) ? <InstagramPeople key="igPeople" type={type} value={igPeople} onChange={changePeople} on={igOn} files={igFiles} slide={igSlide} onSlide={setTagSlide} folded={!showPreview} /> : null;
+  const igShown = igFiles[igSlide];
+  const peopleInView = peopleField && ['image', 'carousel', 'story'].includes(type) && (textTab === 'instagram' || platforms.length === 1) && igShown?.url && !isVideoFile(igShown.path)
+    ? <PeoplePicture key={igShown.path} type={type} files={igFiles} url={igShown.url} file={igShown.path.split('/').pop()} value={igPeople} onChange={changePeople} on={igOn} /> : null;
+  const laneFields = {
+    linkedin: [linkedinFile, titleOnLinkedIn && hasPage('linkedin') ? titleField : null, liAuthorField],
+    instagram: [peopleField, pinToo ? null : igAddress],
+    x: [xReplyToField, xReplySettingsField],
+    mastodon: [spoilerField],
+    telegram: [tgCtaField],
+    discord: [dcEmbedField],
+    tiktok: [ttInteractionField],
+    reddit: [promoField, subredditField, redditUrlField, flairField],
+    bluesky: [platforms.includes('bluesky') ? <BlueskyLinkField key="bskyLink" post={previewPost} hasFile={hasFile} card={bskyCard} onCard={setBskyCard} /> : null],
+    pinterest: [pinTitleField, pinToo && !platforms.includes('instagram') ? imageUrlField : null, boardSectionField],
+  };
+  // LinkedIn alone with its PDF needs no shared file.
+  const pdfOnly = Boolean(liDocument) && !hasFile && platforms.length === 1;
+  const shared = [pdfOnly ? null : mediaField, carouselField, altTextField, pinToo && platforms.includes('instagram') ? imageUrlField : null, firstCommentField];
+  // LinkedIn's preview is the PDF, in place of the shared file.
+  const pdfInView = liDocument && pdfUrl && platforms.includes('linkedin') && (textTab === 'linkedin' || !hasFile) ? <PdfPages url={pdfUrl} title={liDocument.title} pages={liDocument.pages} /> : null;
+  const bskyCardShown = platforms.includes('bluesky') && (textTab === 'bluesky' || platforms.length === 1) && Boolean(blueskyCardLink(previewPost));
+  const noPreview = !pdfInView && nothingToPreview && !previewWords && !bskyCardShown;
+  const bskyPreview = bskyCardShown ? <BlueskyCard post={previewPost} /> : null;
+  const page = (tab) => (tab === 'all' ? shared : hasPage(tab) ? laneFields[tab] || [] : []);
+  // What saving does to an approval: the time does not count for it, everything else does.
+  const approvedNow = isEdit && livePost?.approval === 'approved' && !livePost.editedSinceApproval && livePost.status !== 'posted';
+  const leavesApproval = approvedNow && changed.some((k) => k !== 'scheduledIso');
+  const approvedLine = approvedNow ? (
+    <NetLine tone={leavesApproval ? 'warn' : 'info'} actions={leavesApproval ? [{ label: t('net.approved.back'), onClick: () => setForm({ ...formOf(livePost), scheduledIso }) }] : []}>
+      {t(leavesApproval ? 'net.approved.changed' : 'net.approved.now')}
+    </NetLine>
+  ) : null;
+  const netLines = (
+    <NetLines
+      platforms={platforms}
+      type={type}
+      typed={Boolean(caption.trim())}
+      hasFile={hasFile}
+      pdf={Boolean(liDocument)}
+      betas={betas}
+      onToggle={togglePlatform}
+      onRemovePdf={() => changePdf(null)}
+      onAddPicture={pictureForAll}
+      canAddPicture={Boolean(mediaField)}
+      slides={type === 'carousel' ? mediaItems.filter(Boolean) : []}
+      bskyConnected={!accounts || bskyReady}
+    />
+  );
+
   return (
     <div className="mx-auto w-full max-w-5xl">
       <header className="mb-4 flex items-center gap-3">
         <Tip label={t('composer.back')}>
-          <button type="button" onClick={requestClose} aria-label={t('composer.back')} className="rounded-xl bg-zinc-200/60 p-2 transition hover:bg-zinc-300/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-zinc-800/60 dark:hover:bg-zinc-700/60">
+          <button type="button" onClick={requestClose} aria-label={t('composer.back')} className="rounded-xl bg-zinc-200/60 p-2 transition hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:hover:bg-zinc-700/60">
             <ArrowLeft size={16} aria-hidden="true" />
           </button>
         </Tip>
@@ -2166,18 +2855,35 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
           {/* The title says it once: "New post" (the old "New draft" eyebrow above it said the
               same). Editing keeps the campaign line, the one thing the title does not say. */}
           {isEdit ? <p className={EYEBROW}>{prettyCampaign(post.campaign)}</p> : null}
-          <h2 className="font-display text-lg font-bold">{isEdit ? t('composer.editPost') : t('composer.newPost')}</h2>
+          <h2 className="font-display text-lg font-bold">{isEdit ? t('composer.editPost') : source ? t('composer.copyPost') : t('composer.newPost')}</h2>
         </div>
         {/* Per-client signage (B4), only where the sidebar switcher is out of view (the drawer
             below lg). From lg up the sidebar already names the project, so the band would say
             it twice. */}
-        <div className="ml-auto lg:hidden">
-          <ClientBand client={activeClient} />
+        <div className="ml-auto flex items-center gap-2">
+          <div className="lg:hidden"><ClientBand client={activeClient} /></div>
+          <WritingSettings />
         </div>
       </header>
 
       <div className="grid gap-6 lg:grid-cols-[1fr_19rem]">
         <div className="space-y-4">
+          <KeptLines kept={kept} isEdit={isEdit} textOf={(row) => row.values.caption || row.values.title || row.values.body || row.values.description} />
+          {conflicts.map((c) => (
+            <TextConflict
+              key={c.key}
+              label={conflictLabel(c.key, t)}
+              mine={form[c.key]}
+              theirs={c.theirs}
+              onMine={() => setConflicts((l) => l.filter((x) => x.key !== c.key))}
+              onTheirs={() => { setForm({ ...form, [c.key]: c.theirs }); setConflicts((l) => l.filter((x) => x.key !== c.key)); }}
+            />
+          ))}
+          {taken.length ? <KeptLine text={t('kept.taken', { fields: takenNames(taken, t) })} action={t('kept.ok')} onAction={() => setTaken([])} /> : null}
+          {missing.campaign ? <KeptLine warn Icon={AlertTriangle} text={t('kept.noCampaign', { name: prettyCampaign(missing.campaign) })} /> : null}
+          {missing.networks?.length ? <KeptLine warn Icon={AlertTriangle} text={t('kept.noNetwork', { names: missing.networks.map((p) => PLATFORM_META[p]?.label || p).join(', ') })} /> : null}
+          {kept.back && !isEdit && mediaPath && assetsData && !selectedAsset ? <KeptLine warn Icon={AlertTriangle} text={t('kept.noFile', { file: mediaPath.split('/').pop() })} action={t('kept.withoutFile')} onAction={() => setMediaPath('')} /> : null}
+          {missing.late && scheduledIso ? <KeptLine warn Icon={AlertTriangle} text={t('kept.late')} action={t('cal.next')} onAction={() => { slot.set(null, { next: true }); setMissing((m) => ({ ...m, late: false })); }} /> : null}
           {/* Platforms first: they gate every conditional field below. */}
           <fieldset ref={platformsFieldsetRef} className="space-y-1.5">
             <div className="flex items-center justify-between gap-3">
@@ -2187,8 +2893,8 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
               {pickerPlatforms.length > 1 && !platformsLoading ? (
                 <button
                   type="button"
-                  onClick={() => { setPlatformsTouched(true); setPlatforms(allPlatformsSelected ? [] : [...pickerPlatforms]); }}
-                  className="text-[11px] font-bold text-brand transition hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light"
+                  onClick={() => { setPlatformsTouched(true); setPlatforms(allPlatformsSelected ? [] : [...selectable]); }}
+                  className="text-[11px] font-bold text-brand transition hover:underline dark:text-brand-light"
                 >
                   {allPlatformsSelected ? t('composer.platforms.clear') : t('composer.platforms.all')}
                 </button>
@@ -2198,7 +2904,7 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-600 dark:text-zinc-300">
                 <span id="composer-no-platform">{t('composer.platforms.noneConnected')}</span>
                 {onNavigate ? (
-                  <button type="button" onClick={() => onNavigate('setup')} className="inline-flex items-center gap-1 rounded text-xs font-bold text-brand underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light">
+                  <button type="button" onClick={() => onNavigate('setup')} className="inline-flex items-center gap-1 rounded text-xs font-bold text-brand underline-offset-2 hover:underline dark:text-brand-light">
                     <Wrench size={12} aria-hidden="true" />
                     {t('settings.automation.platforms.setupLink')}
                   </button>
@@ -2224,7 +2930,7 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
                     type="button"
                     onClick={() => togglePlatform(p)}
                     aria-pressed={active}
-                    className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold ring-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
+                    className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold ring-1 transition ${
                       active
                         ? 'bg-brand text-white ring-brand dark:bg-brand-light dark:text-zinc-900 dark:ring-brand-light'
                         : 'text-zinc-500 ring-zinc-900/10 hover:bg-zinc-200/40 dark:text-zinc-400 dark:ring-white/10 dark:hover:bg-zinc-800/40'
@@ -2234,6 +2940,7 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
                       ? <Check size={13} aria-hidden="true" />
                       : <Icon size={13} className={meta.color} aria-hidden="true" />}
                     {meta.label}
+                    {p === 'bluesky' ? <>{' '}<span className={active ? 'rounded bg-white/20 px-1 text-[10px] leading-4 dark:bg-zinc-900/15' : 'rounded bg-zinc-900/10 px-1 text-[10px] leading-4 dark:bg-white/15'}>{t('radar.beta')}</span></> : null}
                   </button>
                 );
               })}
@@ -2258,27 +2965,21 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
             <button
               type="button"
               onClick={() => onStartThread(caption)}
-              className="flex items-center gap-1.5 text-xs font-semibold text-brand transition hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light"
+              className="flex items-center gap-1.5 text-xs font-semibold text-brand transition hover:underline dark:text-brand-light"
             >
               <CornerUpLeft size={13} aria-hidden="true" /> {t('composer.threadHint')}
             </button>
           ) : null}
 
-          {/* Campaign, format and schedule share one row. The post id is generated (suggestPostId)
+          {/* Campaign, format and schedule share one row where it is wide enough for the whole time;
+              below that the campaign stands above the other two. The post id is generated (suggestPostId)
               and never shown: it is plumbing, not a decision. The campaign select appears only when
               there is a choice to make (more than one campaign, or none picked yet). */}
-          <div className={`grid grid-cols-2 gap-3 ${showCampaign ? 'sm:grid-cols-3' : ''}`}>
+          <div className={`grid grid-cols-1 gap-3 min-[440px]:grid-cols-2 ${showCampaign ? 'xl:grid-cols-[minmax(0,0.9fr)_minmax(0,0.92fr)_minmax(0,1.2fr)]' : ''}`}>
             {showCampaign ? (
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 min-[440px]:col-span-2 xl:col-span-1">
                 <label className={EYEBROW} htmlFor="composer-campaign">{t('composer.field.campaign')}</label>
-                <Select id="composer-campaign" ref={campaignSelectRef} value={campaign} onChange={(e) => setCampaign(e.target.value)} className={`${FIELD} w-full h-10`}>
-                  <option value="" disabled>{t('composer.campaignPlaceholder')}</option>
-                  {campaigns.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {prettyCampaign(c.id)}{c.active ? '' : t('composer.campaignArchivedSuffix')}
-                    </option>
-                  ))}
-                </Select>
+                <CampaignField id="composer-campaign" ref={campaignSelectRef} value={campaign} onChange={setCampaign} campaigns={offered} className={`${FIELD} w-full h-10`} />
               </div>
             ) : null}
             <div className="space-y-1.5">
@@ -2291,16 +2992,16 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
                   rewrites the format. */}
               <Select id="composer-type" value={platformsLoading ? '' : type} disabled={platformsLoading} onChange={(e) => onTypeChange(e.target.value)} className={`${FIELD} w-full h-10`}>
                 {platformsLoading ? <option value="">…</option> : null}
-                {platformsLoading ? null : TYPES.filter((ty) => ty === type || (platforms.length ? platforms.some((p) => formatsForPlatform(p).includes(ty)) : true)).map((ty) => (
+                {platformsLoading ? null : TYPES.filter((ty) => ty === type || (platforms.length ? platforms.some((p) => formatsOf(p).includes(ty)) : true)).map((ty) => (
                   <option key={ty} value={ty}>{typeOptionLabel(t, platforms, ty)}</option>
                 ))}
               </Select>
             </div>
             <div className="space-y-1.5" ref={scheduleFieldRef}>
-              <label className={EYEBROW}>{t('composer.field.schedule')}</label>
-              <DateTimePicker value={scheduledIso} onChange={setScheduledIso} triggerClassName={`${FIELD} w-full h-10`} />
+              <SlotField slot={slot} post={isEdit ? post : null} campaign={campaign} platforms={platforms} label={t('composer.field.schedule')} triggerClassName={`${FIELD} w-full h-10`} />
             </div>
           </div>
+          <SlotLines slot={slot} campaign={campaign} />
 
           {/* Spec 18: a one-line note that a Nostr article is a NIP-23 kind-30023 post
               and re-publishing edits it in place (the stable d identifier). */}
@@ -2308,319 +3009,125 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
             <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.nostr.longformHint')}</p>
           ) : null}
 
-          {needsMedia ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW}>{t(mediaFieldKey)}</label>
-              <VideoPicker assets={assets} assetsDir={assetsDir} value={mediaPath} onChange={setMediaPath} placeholderKey={mediaIsVideo ? 'composer.video.choose' : 'composer.media.choose'} />
-              {alsoStoryLanes.length ? (
-                <div className="space-y-0.5 pt-1">
-                  <ToggleRow label={t('composer.alsoStory.label')} checked={alsoStoryOn} onChange={setAlsoStory} disabled={alsoStoryLocked} />
-                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                    {alsoStoryLocked
-                      ? t('composer.alsoStory.posted')
-                      : t(alsoStoryLanes.length > 1 ? 'composer.alsoStory.hintBoth' : `composer.alsoStory.hint.${alsoStoryLanes[0]}`)}
-                    {!alsoStoryLocked && mediaIsVideo ? ` ${t('composer.alsoStory.videoCut')}` : ''}
-                  </p>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+          {textPages ? null : mediaField}
 
           {/* Caption gates on rel.caption: a YouTube-only or blog-only post posts
               title+description / title+body, never a feed caption - so the field
               disappears there instead of standing empty. */}
           {rel.caption ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-caption">{t('composer.field.caption')}</label>
-              <textarea id="composer-caption" value={caption} onChange={(e) => setCaption(e.target.value)} rows={growRows(caption, 4, 14)} className={`${FIELD_MULTILINE} w-full resize-y leading-relaxed`} />
+            <PostText
+              platforms={textPlatforms}
+              own={ownTexts}
+              shared={caption}
+              onShared={setCaption}
+              onOwn={(p, v) => OWN_SETTERS[p](v)}
+              onReset={(p) => {
+                const was = ownTexts[p];
+                const place = kept.place();
+                OWN_SETTERS[p]('');
+                showToast({ text: t('composer.text.backDone', { platform: PLATFORM_META[p]?.label || p }), duration: 10_000, action: { label: t('kept.undo'), onClick: () => {
+                  if (kept.place() !== place || live.current.form[OVERRIDE_FIELD[p]]) undoTooLate(); else OWN_SETTERS[p](was);
+                } } });
+              }}
+              count={textCount}
+              tab={textTab}
+              onTab={setTextTab}
+              growRows={growRows}
+              counter={CharCounter}
+              page={page}
+              badge={(p) => (p === 'linkedin' && liDocument ? t('net.pdf.badge') : p === 'instagram' && igPeople ? `@${igPeople.tags.length + igPeople.coauthors.length}` : null)}
+              saved={({ picked, whole, put, mark, focus }) => (
+                <SavedTexts
+                  picked={picked}
+                  whole={whole}
+                  template={templateOfForm}
+                  restoreFocus={focus}
+                  onUse={(x) => {
+                    const back = put(x.text);
+                    const place = kept.place();
+                    showToast({ text: t('saved.isIn', { name: x.name }), duration: 10_000, action: { label: t('kept.undo'), onClick: () => { if (kept.place() !== place || !back()) undoTooLate(); } } });
+                  }}
+                  onTemplate={(x) => startFrom(x, mark)}
+                />
+              )}
+            >
               <div aria-live="polite">
                 <LintPanel lint={lint} />
               </div>
-            </div>
-          ) : null}
-
-          {rel.xCaption && hiddenOverride !== 'xCaption' ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-x-caption">{t('composer.field.xCaption')}</label>
-              <textarea
-                id="composer-x-caption"
-                value={xCaption}
-                onChange={(e) => setXCaption(e.target.value)}
-                rows={growRows(xCaption, 3, 12)}
-                placeholder={t('composer.field.xCaptionPlaceholder', { max: xMax })}
-                aria-describedby="composer-x-counter"
-                className={`${FIELD_MULTILINE} w-full resize-y leading-relaxed`}
-              />
-              <CharCounter id="composer-x-counter" len={xLen} max={xMax} over={xOver} />
               {/* r2-3: announce ONLY the over/under transition, not every keystroke. */}
-              <p role="status" aria-live="polite" className="sr-only">{xOverAnnounce}</p>
-              {/* X hard cap: over the account's limit the post cannot publish (X refuses
-                  it). Offer the one honest way to ship the WHOLE text: a
-                  visible split into thread replies, each its own approvable post. */}
-              {xOver && !threadParts.length ? (
-                <div className={`space-y-2 rounded-xl p-3 ${INNER_SURFACE}`}>
-                  <p className="text-xs text-zinc-600 dark:text-zinc-300">{t('composer.thread.hint', { max: xMax })}</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const effective = xCaption || caption;
-                      const parts = splitTweetThread(effective, xMax);
-                      if (parts.length < 2) return;
-                      threadOriginalRef.current = { xCaption, hadOverride: Boolean(xCaption) };
-                      setXCaption(parts[0]);
-                      setThreadParts(parts.slice(1));
-                    }}
-                    className="rounded-xl bg-brand px-3 py-1.5 text-xs font-bold text-white transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
-                  >
-                    {t('composer.thread.split')}
-                  </button>
-                </div>
-              ) : null}
-              {threadParts.length ? (
-                <div className={`space-y-2 rounded-xl p-3 ${INNER_SURFACE}`}>
-                  <p className="text-xs font-bold">{t('composer.thread.partsTitle', { count: threadParts.length + 1 })}</p>
-                  <p className="text-xs text-zinc-600 dark:text-zinc-300">{t('composer.thread.partsHint')}</p>
-                  <ol className="space-y-1.5">
-                    {threadParts.map((part, i) => (
-                      <li key={i} className={`rounded-lg p-2 text-xs leading-relaxed ${FIELD_SURFACE}`}>
-                        <span className="mr-1 font-bold tabular-nums text-zinc-600 dark:text-zinc-400">{i + 2}.</span>
-                        {part}
-                        <span className="ml-1 whitespace-nowrap text-[10px] tabular-nums text-zinc-600 dark:text-zinc-400">({part.length}/{xMax})</span>
-                      </li>
-                    ))}
-                  </ol>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const orig = threadOriginalRef.current;
-                      setXCaption(orig && orig.hadOverride ? orig.xCaption : '');
-                      setThreadParts([]);
-                      threadOriginalRef.current = null;
-                    }}
-                    className="text-xs font-bold text-zinc-600 underline-offset-2 hover:underline dark:text-zinc-300"
-                  >
-                    {t('composer.thread.remove')}
-                  </button>
-                </div>
-              ) : null}
-            </div>
+              {textPlatforms.some(textCount) ? <p role="status" aria-live="polite" className="sr-only">{overAnnounce}</p> : null}
+            {/* X hard cap: over the account's limit the post cannot publish (X refuses
+                it). Offer the one honest way to ship the WHOLE text: a
+                visible split into thread replies, each its own approvable post. */}
+            {xOver && textTab === 'x' && !threadParts.length ? (
+              <div className={`space-y-2 rounded-xl p-3 ${INNER_SURFACE}`}>
+                <p className="text-xs text-zinc-600 dark:text-zinc-300">{t('composer.thread.hint', { max: xMax })}</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const effective = xCaption || caption;
+                    const parts = splitTweetThread(effective, xMax);
+                    if (parts.length < 2) return;
+                    setThreadOriginal({ xCaption, hadOverride: Boolean(xCaption) });
+                    setXCaption(parts[0]);
+                    setThreadParts(parts.slice(1));
+                  }}
+                  className="rounded-xl bg-brand px-3 py-1.5 text-xs font-bold text-white transition hover:opacity-90"
+                >
+                  {t('composer.thread.split')}
+                </button>
+              </div>
+            ) : null}
+            {threadParts.length ? (
+              <div className={`space-y-2 rounded-xl p-3 ${INNER_SURFACE}`}>
+                <p className="text-xs font-bold">{t('composer.thread.partsTitle', { count: threadParts.length + 1 })}</p>
+                <p className="text-xs text-zinc-600 dark:text-zinc-300">{t('composer.thread.partsHint')}</p>
+                <ol className="space-y-1.5">
+                  {threadParts.map((part, i) => (
+                    <li key={i} className={`rounded-lg p-2 text-xs leading-relaxed ${FIELD_SURFACE}`}>
+                      <span className="mr-1 font-bold tabular-nums text-zinc-600 dark:text-zinc-400">{i + 2}.</span>
+                      {part}
+                      <span className="ml-1 whitespace-nowrap text-[10px] tabular-nums text-zinc-600 dark:text-zinc-400">({part.length}/{xMax})</span>
+                    </li>
+                  ))}
+                </ol>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const orig = threadOriginal;
+                    setXCaption(orig && orig.hadOverride ? orig.xCaption : '');
+                    setThreadParts([]);
+                    setThreadOriginal(null);
+                  }}
+                  className="text-xs font-bold text-zinc-600 underline-offset-2 hover:underline dark:text-zinc-300"
+                >
+                  {t('composer.thread.remove')}
+                </button>
+              </div>
+            ) : null}
+            </PostText>
+          ) : null}
+          {netLines}
+          {approvedLine}
+
+          {trackedLinks.length ? (
+            <p data-tracked-links="" className="break-all text-[11px] text-zinc-600 dark:text-zinc-400">
+              {t('composer.trackedLinks', { links: trackedLinks.slice(0, 3).join('  ') })}
+            </p>
           ) : null}
 
-          {/* X reply-chain (xReplyTo): thread this tweet under a same-campaign
-              post. The X lane resolves the id to the parent's live tweet at
-              publish time and fail-closes while the parent has not posted, so
-              clearing the field (-> null) releases a post held by a dangling
-              reference. The datalist offers sibling X posts; free text stays
-              allowed for ids the campaign list does not carry yet. */}
-          {rel.xReplyTo ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-x-reply-to">{t('composer.field.xReplyTo')}</label>
-              <input
-                id="composer-x-reply-to"
-                ref={xReplyToRef}
-                value={xReplyTo}
-                onChange={(e) => setXReplyTo(e.target.value)}
-                list="composer-x-reply-to-posts"
-                placeholder={t('composer.field.xReplyToPlaceholder')}
-                className={`${FIELD} w-full`}
-              />
-              <datalist id="composer-x-reply-to-posts">
-                {campaignPosts
-                  .filter((p) => p.id !== (isEdit ? post.id : id) && (p.platforms || []).includes('x'))
-                  .map((p) => <option key={p.id} value={p.id} />)}
-              </datalist>
-            </div>
-          ) : null}
-
-          {/* Spec 25: who may reply to the tweet (reply_settings) - an
-              interaction/comment control. X has no paid-partnership/branded-
-              content create param (not API-exposed), so this is the one
-              disclosure/interaction toggle X actually offers today. Unset (the
-              default option) keeps X's own default (everyone). */}
-          {rel.xReplySettings ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-x-reply-settings">{t('composer.field.xReplySettings')}</label>
-              <Select id="composer-x-reply-settings" value={xReplySettings} onChange={(e) => setXReplySettings(e.target.value)} className={`${FIELD} w-full`}>
-                <option value="">{t('composer.field.xReplySettings.default')}</option>
-                {X_REPLY_SETTINGS.map((v) => (
-                  <option key={v} value={v}>{t(`composer.field.xReplySettings.${v}`)}</option>
-                ))}
-              </Select>
-            </div>
-          ) : null}
-
-          {rel.mastodonCaption && hiddenOverride !== 'mastodonCaption' ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-mastodon-caption">{t('composer.field.mastodonCaption')}</label>
-              <textarea
-                id="composer-mastodon-caption"
-                value={mastodonCaption}
-                onChange={(e) => setMastodonCaption(e.target.value)}
-                rows={growRows(mastodonCaption, 3, 12)}
-                placeholder={t('composer.field.mastodonCaptionPlaceholder')}
-                aria-describedby="composer-mastodon-counter"
-                className={`${FIELD_MULTILINE} w-full resize-y leading-relaxed`}
-              />
-              <CharCounter id="composer-mastodon-counter" len={mastodonLen} max={CAPTION_CAPS.mastodon} over={mastodonOver} />
-              <p role="status" aria-live="polite" className="sr-only">{mastodonOverAnnounce}</p>
-            </div>
-          ) : null}
-
-          {/* Spec 25: a Mastodon content warning - non-empty text also marks the
-              status sensitive:true, so it renders behind the CW until expanded. */}
-          {rel.spoilerText ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-spoiler-text">{t('composer.field.spoilerText')}</label>
-              <input id="composer-spoiler-text" value={spoilerText} onChange={(e) => setSpoilerText(e.target.value)} placeholder={t('composer.field.spoilerTextPlaceholder')} className={`${FIELD} w-full`} />
-              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.field.spoilerTextHint')}</p>
-            </div>
-          ) : null}
-
-          {rel.nostrCaption && hiddenOverride !== 'nostrCaption' ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-nostr-caption">{t('composer.field.nostrCaption')}</label>
-              <textarea
-                id="composer-nostr-caption"
-                value={nostrCaption}
-                onChange={(e) => setNostrCaption(e.target.value)}
-                rows={growRows(nostrCaption, 3, 12)}
-                placeholder={t('composer.field.nostrCaptionPlaceholder')}
-                className={`${FIELD_MULTILINE} w-full resize-y leading-relaxed`}
-              />
-            </div>
-          ) : null}
-
-          {/* B1 (ux-audit dim-6 P1): the remaining per-lane prose overrides the
-              engines publish (tgCaption/dcCaption/ttCaption/redditText/
-              pinTitle/pinDescription) - MCP-writable, so they must be authorable
-              and reviewable here too. Same additive nostrCaption pattern:
-              rendered only when the lane is targeted, single-lane-collapsed
-              while empty, empty falls back to the shared caption (pinTitle: to
-              the title). */}
-          {rel.tgCaption && hiddenOverride !== 'tgCaption' ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-tg-caption">{t('composer.field.tgCaption')}</label>
-              <textarea
-                id="composer-tg-caption"
-                value={tgCaption}
-                onChange={(e) => setTgCaption(e.target.value)}
-                rows={growRows(tgCaption, 3, 12)}
-                placeholder={t('composer.field.tgCaptionPlaceholder')}
-                className={`${FIELD_MULTILINE} w-full resize-y leading-relaxed`}
-              />
-            </div>
-          ) : null}
-
-          {rel.dcCaption && hiddenOverride !== 'dcCaption' ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-dc-caption">{t('composer.field.dcCaption')}</label>
-              <textarea
-                id="composer-dc-caption"
-                value={dcCaption}
-                onChange={(e) => setDcCaption(e.target.value)}
-                rows={growRows(dcCaption, 3, 12)}
-                placeholder={t('composer.field.dcCaptionPlaceholder')}
-                className={`${FIELD_MULTILINE} w-full resize-y leading-relaxed`}
-              />
-            </div>
-          ) : null}
-
-          {rel.ttCaption && hiddenOverride !== 'ttCaption' ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-tt-caption">{t('composer.field.ttCaption')}</label>
-              <textarea
-                id="composer-tt-caption"
-                value={ttCaption}
-                onChange={(e) => setTtCaption(e.target.value)}
-                rows={growRows(ttCaption, 3, 12)}
-                placeholder={t('composer.field.ttCaptionPlaceholder')}
-                className={`${FIELD_MULTILINE} w-full resize-y leading-relaxed`}
-              />
-            </div>
-          ) : null}
-
-          {rel.redditText && hiddenOverride !== 'redditText' ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-reddit-text">{t('composer.field.redditText')}</label>
-              <textarea
-                id="composer-reddit-text"
-                value={redditText}
-                onChange={(e) => setRedditText(e.target.value)}
-                rows={growRows(redditText, 3, 12)}
-                placeholder={t('composer.field.redditTextPlaceholder')}
-                className={`${FIELD_MULTILINE} w-full resize-y leading-relaxed`}
-              />
-            </div>
-          ) : null}
-
-          {/* pinTitle is never collapse-hidden: it shadows the TITLE (the
-              engine's pinTitle || title), and a pinterest post has no title
-              field of its own to fall back to visibly. */}
-          {rel.pinTitle ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-pin-title">{t('composer.field.pinTitle')}</label>
-              <input
-                id="composer-pin-title"
-                value={pinTitle}
-                onChange={(e) => setPinTitle(e.target.value)}
-                placeholder={t('composer.field.pinTitlePlaceholder')}
-                className={`${FIELD} w-full`}
-              />
-            </div>
-          ) : null}
-
-          {rel.pinDescription && hiddenOverride !== 'pinDescription' ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-pin-description">{t('composer.field.pinDescription')}</label>
-              <textarea
-                id="composer-pin-description"
-                value={pinDescription}
-                onChange={(e) => setPinDescription(e.target.value)}
-                rows={growRows(pinDescription, 3, 12)}
-                placeholder={t('composer.field.pinDescriptionPlaceholder')}
-                className={`${FIELD_MULTILINE} w-full resize-y leading-relaxed`}
-              />
-            </div>
-          ) : null}
-
-          {showFirstComment ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-comment">{fieldLabel('composer.field.firstComment', 'firstComment')}</label>
-              <textarea id="composer-comment" value={firstComment} onChange={(e) => setFirstComment(e.target.value)} rows={2} className={`${FIELD_MULTILINE} w-full resize-y`} />
-              <LintPanel lint={commentLint} />
-            </div>
-          ) : null}
-
-          {/* Spec 21: cross-lane image alt-text (X media metadata, WordPress
-              attachment alt_text/caption, Pinterest pin alt_text). Meaningful only
-              with an image; each engine no-ops when the post carries none. */}
-          {rel.altText ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-alt-text">{fieldLabel('composer.field.altText', 'altText')}</label>
-              <textarea id="composer-alt-text" value={altText} onChange={(e) => setAltText(e.target.value)} rows={2} className={`${FIELD_MULTILINE} w-full resize-y`} />
-              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.field.altTextHint')}</p>
-            </div>
-          ) : null}
+          {textPages ? null : <>{carouselField}{altTextField}{firstCommentField}</>}
+          {/* What belongs to one platform stands on its page above; without a page it stands here. */}
+          {Object.keys(laneFields).filter((p) => !hasPage(p)).map((p) => laneFields[p].filter(Boolean).map((x) => <Fragment key={`${p}-${x.key}`}>{x}</Fragment>))}
 
           {showInteractive ? (
             <InteractiveFields
               stickers={stickers}
               onStickersChange={setStickers}
-              hashtagsMode={hashtagsMode}
-              onHashtagsModeChange={setHashtagsMode}
-              hashtags={hashtags}
-              onHashtagsChange={setHashtags}
-              globalHashtags={globalHashtags}
             />
           ) : null}
 
-          {rel.title ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-title">{fieldLabel('composer.field.title', 'title')}</label>
-              <input id="composer-title" value={title} onChange={(e) => setTitle(e.target.value)} className={`${FIELD} w-full`} />
-              {isArticle ? <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.field.titleArticleHint')}</p> : null}
-            </div>
-          ) : null}
+          {titleOnLinkedIn && hasPage('linkedin') ? null : titleField}
 
           {/* Wave-2 article fields (wordpress/ghost): markdown body + excerpt;
               the shared image field below doubles as the article hero. */}
@@ -2689,35 +3196,11 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
                   type="checkbox"
                   checked={publishAsDraft}
                   onChange={(e) => setPublishAsDraft(e.target.checked)}
-                  className="h-4 w-4 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                  className="h-4 w-4 rounded"
                 />
                 {t('composer.field.publishAsDraft')}
               </label>
               <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.field.publishAsDraftHint')}</p>
-            </div>
-          ) : null}
-
-          {/* LinkedIn per-post author target: the Company Page (default) or the connected
-              member's personal profile. Shown only when LinkedIn is a target lane. */}
-          {rel.liAuthor ? (
-            <div className="space-y-1.5">
-              <span className={EYEBROW}>{t('composer.field.liAuthor')}</span>
-              <div className="flex gap-2" role="radiogroup" aria-label={t('composer.field.liAuthor')}>
-                {[{ v: 'organization', label: t('composer.field.liAuthorOrg') }, { v: 'member', label: t('composer.field.liAuthorMember') }].map((opt) => (
-                  <label key={opt.v} className={`flex cursor-pointer items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold ${INNER_SURFACE} ${liAuthor === opt.v ? 'ring-1 ring-brand' : ''}`}>
-                    <input
-                      type="radio"
-                      name="composer-liauthor"
-                      value={opt.v}
-                      checked={liAuthor === opt.v}
-                      onChange={() => setLiAuthor(opt.v)}
-                      className="h-3.5 w-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
-                    />
-                    {opt.label}
-                  </label>
-                ))}
-              </div>
-              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.field.liAuthorHint')}</p>
             </div>
           ) : null}
 
@@ -2737,132 +3220,6 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
             </div>
           ) : null}
 
-          {/* Specs 17+39: the public media URL the URL-only lanes fetch (pinterest
-              pin image / video-pin cover, instagram feed IMAGE container). The
-              operator vouches it serves the same image as the local render - the
-              engine cannot fetch it to compare (local-first, no network client). */}
-          {rel.imageUrl ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-image-url">{t('composer.field.imageUrl')}</label>
-              <input id="composer-image-url" value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} placeholder="https://res.cloudinary.com/<your-cloud>/..." className={`${FIELD} w-full`} />
-              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.field.imageUrlHint')}</p>
-            </div>
-          ) : null}
-
-          {/* Spec 37: organic-vs-promotional. Reddit gates self-promotion (~9:1 norm); a
-              promo post always stays MANUAL (Offene Aktionen). Marking a post organic lets a
-              WARM account auto-post it after approval - so it defaults PROMO (checked) and the
-              operator opts into organic by unchecking. Every reddit post still needs a distinct
-              human approval; this only changes the post-approval tier. */}
-          {rel.isPromo ? (
-            <div className="space-y-1.5">
-              <label className="flex items-center gap-2 text-xs font-bold">
-                <input
-                  type="checkbox"
-                  checked={isPromo}
-                  onChange={(e) => setIsPromo(e.target.checked)}
-                  className="h-4 w-4 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
-                />
-                {t('composer.field.isPromo')}
-              </label>
-              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.field.isPromoHint')}</p>
-            </div>
-          ) : null}
-
-          {/* Spec 36: the per-post destination subreddit (falls back to the connection
-              default REDDIT_SUBREDDIT when blank). Drives the flair picker's read. */}
-          {rel.redditSubreddit ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-reddit-subreddit">{t('composer.field.redditSubreddit')}</label>
-              <input id="composer-reddit-subreddit" value={redditSubreddit} onChange={(e) => setRedditSubreddit(e.target.value)} placeholder={connectedSubreddit} className={`${FIELD} w-full`} />
-            </div>
-          ) : null}
-
-          {/* Spec 16: the Reddit link submission URL (a type=text reddit post with a URL
-              publishes as a `link`; without one it is a self/text post). */}
-          {rel.redditUrl ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-reddit-url">{t('composer.field.redditUrl')}</label>
-              <input id="composer-reddit-url" value={redditUrl} onChange={(e) => setRedditUrl(e.target.value)} placeholder="https://example.com/article" className={`${FIELD} w-full`} />
-            </div>
-          ) : null}
-
-          {/* Spec 16: the link-flair picker (reddit_list_flairs). States: loading (a
-              disabled spinner option), unavailable (scope/config - an honest hint,
-              publishing still works flair-less), empty (no templates on the sub), and
-              the populated select. Picking an editable template carries its flair_text. */}
-          {rel.redditFlairId ? (
-            <div className="space-y-1.5">
-              {/* The visible header is a span (not a <label htmlFor>) because the control
-                  below is conditional - the loading/populated states render a select
-                  (named via aria-label), the empty/unavailable states render a hint. */}
-              <span className={EYEBROW}>{t('composer.field.redditFlair')}</span>
-              {!effectiveSubreddit ? (
-                // No connected subreddit yet - a neutral nudge, never a fake "r/reddit".
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.reddit.flairNoSub')}</p>
-              ) : redditFlairsLoading ? (
-                <Select aria-label={t('composer.field.redditFlair')} disabled className={`${FIELD} w-full`}>
-                  <option>{t('composer.reddit.flairLoading')}</option>
-                </Select>
-              ) : redditFlairsUnavailable ? (
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.reddit.flairUnavailable', { sub: effectiveSubreddit })}</p>
-              ) : redditFlairs.length ? (
-                <Select
-                  aria-label={t('composer.field.redditFlair')}
-                  value={redditFlairId}
-                  onChange={(e) => {
-                    const picked = redditFlairs.find((f) => f.id === e.target.value);
-                    setRedditFlairId(e.target.value);
-                    // flair_text only rides an EDITABLE template (Reddit ignores it otherwise).
-                    setRedditFlairText(picked && picked.editable ? (picked.text || '') : '');
-                  }}
-                  className={`${FIELD} w-full`}
-                >
-                  <option value="">{t('composer.reddit.flairNone')}</option>
-                  {redditFlairs.map((f) => (
-                    <option key={f.id} value={f.id}>{f.text || f.id}</option>
-                  ))}
-                </Select>
-              ) : (
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.reddit.flairEmpty', { sub: effectiveSubreddit })}</p>
-              )}
-            </div>
-          ) : null}
-
-          {/* Spec 17: the Pinterest board-section picker (pinterest_list_board_sections).
-              States: loading (a disabled spinner option), unavailable (scope/config - an
-              honest hint, publishing still works section-less), empty (board has no
-              sections), and the populated select. A video pin also needs a public cover
-              (imageUrl) - the hint always shows for a video-typed post. */}
-          {rel.pinBoardSection ? (
-            <div className="space-y-1.5">
-              <label className={EYEBROW} htmlFor="composer-pin-board-section">{t('composer.field.pinBoardSection')}</label>
-              {pinterestSectionsLoading ? (
-                <Select id="composer-pin-board-section" disabled className={`${FIELD} w-full`}>
-                  <option>{t('composer.pinterest.sectionsLoading')}</option>
-                </Select>
-              ) : pinterestSectionsUnavailable ? (
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.pinterest.sectionsUnavailable')}</p>
-              ) : (
-                <Select
-                  id="composer-pin-board-section"
-                  value={pinBoardSection}
-                  onChange={(e) => setPinBoardSection(e.target.value)}
-                  className={`${FIELD} w-full`}
-                >
-                  <option value="">{t('composer.pinterest.sectionRoot')}</option>
-                  {pinterestSections.map((s) => (
-                    <option key={s.id} value={s.id}>{s.name}</option>
-                  ))}
-                </Select>
-              )}
-              {!pinterestSectionsLoading && !pinterestSectionsUnavailable && !pinterestSections.length ? (
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.pinterest.sectionEmpty')}</p>
-              ) : null}
-              {type === 'video' ? <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.pinterest.coverHint')}</p> : null}
-            </div>
-          ) : null}
-
           {rel.canonicalUrl ? (
             <>
               <div className="space-y-1.5">
@@ -2874,7 +3231,7 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
                   type="checkbox"
                   checked={ghostEmail}
                   onChange={(e) => setGhostEmail(e.target.checked)}
-                  className="h-4 w-4 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                  className="h-4 w-4 rounded"
                 />
                 {t('composer.field.ghostEmail')}
               </label>
@@ -2902,7 +3259,7 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
                       type="checkbox"
                       checked={emailOnly}
                       onChange={(e) => setEmailOnly(e.target.checked)}
-                      className="h-4 w-4 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                      className="h-4 w-4 rounded"
                     />
                     {t('composer.field.emailOnly')}
                   </label>
@@ -2948,65 +3305,50 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
             </div>
           ) : null}
 
+          {rel.madeForKids ? (
+            <div className="space-y-1.5">
+              <label className="flex items-center gap-2 text-xs font-bold">
+                <input
+                  id="composer-made-for-kids"
+                  type="checkbox"
+                  checked={madeForKids}
+                  onChange={(e) => setMadeForKids(e.target.checked)}
+                  className="h-4 w-4 rounded"
+                />
+                {t('composer.field.madeForKids')}
+              </label>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t('composer.field.madeForKidsHint')}</p>
+            </div>
+          ) : null}
+
           {showGbp ? <GbpFields gbp={gbp} onChange={setGbp} /> : null}
 
           {/* Spec 14: rich link/CTA - Telegram inline buttons + link-preview/
               format control, and a Discord rich embed card. */}
-          {rel.tgCta ? <TelegramCtaFields cta={tgCta} onChange={setTgCta} /> : null}
-          {rel.dcEmbed ? (
-            <DiscordEmbedFields
-              embed={dcEmbed}
-              onChange={setDcEmbed}
-              threadName={dcThreadName}
-              threadId={dcThreadId}
-              onThreadNameChange={setDcThreadName}
-              onThreadIdChange={setDcThreadId}
-              dcEvent={dcEvent}
-              onDcEventChange={setDcEvent}
-            />
-          ) : null}
-
-          {/* Spec 25: TikTok interaction/disclosure toggles. */}
-          {rel.ttInteraction ? <TiktokFields interaction={ttInteraction} onChange={setTtInteraction} /> : null}
-
           {/* Spec 10: native poll options + duration (type=poll only; the question is
               the caption above). Media-less, so the VideoPicker is hidden. */}
           {rel.poll ? <PollFields poll={poll} onChange={setPoll} max={pollMax} /> : null}
 
-          {/* Spec 05: native carousel ordered slides (type=carousel only). Media-BACKED,
-              so it replaces the single VideoPicker (needsMedia is false for a carousel). */}
-          {rel.mediaItems ? (
-            <CarouselPicker
-              assets={assets}
-              assetsDir={assetsDir}
-              items={mediaItems}
-              onChange={setMediaItems}
-              max={carouselMax}
-              slideUrls={slideUrls}
-              onSlideUrlChange={(ref, url) => setSlideUrls((prev) => ({ ...prev, [ref]: url }))}
-              showSlideUrl={platforms.includes('instagram')}
-              platforms={platforms}
-            />
-          ) : null}
-
           {/* Small-viewport preview (finding #56): the sticky <aside> is hidden
               below lg, so surface the same preview behind a toggle here. Hidden
               entirely when there is nothing to preview - no toggle over nothing. */}
-          {nothingToPreview ? null : (
+          {noPreview ? null : (
             <div className="lg:hidden">
               <button
                 type="button"
                 onClick={() => setShowPreview((v) => !v)}
                 aria-expanded={showPreview}
                 aria-controls="composer-preview-mobile"
-                className="flex items-center gap-1.5 rounded-xl bg-zinc-200/60 px-3 py-2 text-xs font-bold text-zinc-600 transition hover:bg-zinc-300/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-zinc-800/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60"
+                className="flex items-center gap-1.5 rounded-xl bg-zinc-200/60 px-3 py-2 text-xs font-bold text-zinc-600 transition hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60"
               >
                 <Eye size={14} aria-hidden="true" />
                 {showPreview ? t('composer.hidePreview') : t('composer.showPreview')}
               </button>
               {showPreview ? (
                 <div id="composer-preview-mobile" className="mt-2 space-y-2">
-                  <PostPreview post={previewPost} />
+                  {pdfInView || peopleInView || <PostPreview post={previewPost} />}
+                  {previewWords}
+                  {bskyPreview}
                 </div>
               ) : null}
             </div>
@@ -3030,7 +3372,7 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
               possible yet, the reason sits right beside the button, not just at the top. */}
           <div className="flex items-center justify-end gap-3 pt-1">
             {saveBlockedReason ? <p id="composer-save-blocked" className="min-w-0 text-right text-xs text-zinc-600 dark:text-zinc-300">{saveBlockedReason}</p> : null}
-            <button type="button" onClick={save} disabled={busy || Boolean(saveBlockedReason)} aria-describedby={saveBlockedReason ? 'composer-save-blocked' : undefined} className={`flex shrink-0 items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-sm font-bold text-white shadow-lg shadow-brand/20 transition hover:bg-brand/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-brand-light dark:text-zinc-900 ${DISABLED_PRIMARY}`}>
+            <button type="button" onClick={save} disabled={busy || Boolean(saveBlockedReason)} aria-describedby={saveBlockedReason ? 'composer-save-blocked' : undefined} className={`flex shrink-0 items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-sm font-bold text-white shadow-lg shadow-brand/20 transition hover:bg-brand/90 dark:bg-brand-light dark:text-zinc-900 ${DISABLED_PRIMARY}`}>
               {busy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : null}
               {isEdit ? t('composer.save') : t('composer.createDraft')}
             </button>
@@ -3040,8 +3382,10 @@ export default function Composer({ mode, post, campaigns, onClose, onSaved, seed
         {/* Live preview - the post's real shape as the owner edits. */}
         <aside className="hidden lg:block">
           <div className="sticky top-0 space-y-2">
-            {nothingToPreview ? null : <p className={EYEBROW}>{t('composer.preview')}</p>}
-            <PostPreview post={previewPost} />
+            {noPreview ? null : <p className={EYEBROW}>{t('composer.preview')}</p>}
+            {pdfInView || peopleInView || <PostPreview post={previewPost} />}
+            {previewWords}
+            {bskyPreview}
           </div>
         </aside>
       </div>

@@ -23,7 +23,13 @@ const archiveClient = vi.fn(() => Promise.resolve({ ok: true }));
 // raw setActiveClient. setActive is the function the hook returns.
 const setActive = vi.fn(() => Promise.resolve({ ok: true }));
 
-vi.mock('../../lib/api.js', () => ({
+// The settings, download and backup on this page have their own suite (projects-page.test.jsx).
+vi.mock('../projects/BackupCard.jsx', () => ({ default: () => null }));
+vi.mock('../projects/ProjectPosts.jsx', () => ({ default: () => null }));
+vi.mock('../projects/DownloadProject.jsx', () => ({ default: () => null }));
+vi.mock('../../lib/ownerData.js', async (importOriginal) => ({ ...(await importOriginal()), useBackup: () => ({ data: undefined }) }));
+vi.mock('../../lib/api.js', async (importOriginal) => ({
+  ...(await importOriginal()),
   usePlansAll: (clients) => (clients || []).map(() => ({ data: undefined, isLoading: true })),
   useClients: () => ({ data: clientsState, isLoading: false, isError: false, error: null }),
   useClientsOverview: () => ({ data: overviewState, isLoading: false, isError: false, error: null }),
@@ -82,28 +88,21 @@ function makeImage(name = 'logo.png', type = 'image/png') {
   return new File([new Uint8Array([1, 2, 3])], name, { type });
 }
 
-describe('Clients table Health cell (B5)', () => {
-  it('renders a Health column header', () => {
-    renderClients();
-    expect(screen.getByRole('columnheader', { name: /health/i })).toBeInTheDocument();
-  });
-
+describe('Health on a project card (B5)', () => {
   it('shows an action-blocked signal (accessible text) for the blocked client and an ok state for the clear one', () => {
     renderClients();
-    const acmeRow = screen.getByRole('row', { name: /acme retail/i });
+    const acmeRow = screen.getByRole('article', { name: /acme retail/i });
     expect(within(acmeRow).getByText(/action blocked/i)).toBeInTheDocument();
 
-    const globexRow = screen.getByRole('row', { name: /globex inc/i });
+    const globexRow = screen.getByRole('article', { name: /globex inc/i });
     expect(within(globexRow).queryByText(/action blocked/i)).not.toBeInTheDocument();
     expect(within(globexRow).getByText(/\bok\b/i)).toBeInTheDocument();
   });
 
-  // D13 (phase 3, LOAD cut): nothing in scheduling reads a project's timezone at a glance, so
-  // the table drops the column; the field stays in the edit form.
-  it('has no Timezone column and no timezone value in the rows', () => {
+  // Nothing in scheduling reads a project's timezone at a glance; the field stays in the edit form.
+  it('has no timezone value on the cards', () => {
     renderClients();
-    expect(screen.queryByRole('columnheader', { name: /timezone/i })).toBeNull();
-    const acmeRow = screen.getByRole('row', { name: /acme retail/i });
+    const acmeRow = screen.getByRole('article', { name: /acme retail/i });
     expect(within(acmeRow).queryByText('UTC')).toBeNull();
   });
 
@@ -156,7 +155,7 @@ describe('Clients C5 ifRev concurrency + hardened logo upload', () => {
     await waitFor(() => expect(uploadAssetFile).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(updateClient).toHaveBeenCalledTimes(1));
     const [, body] = updateClient.mock.calls[0];
-    expect(body.logo).toEqual({ path: 'logo.png', url: '/media/logo.png' });
+    expect(body.logo).toEqual({ path: 'logo.png', url: expect.stringMatching(/^\/media\?p=data%2Fmedia%2Flogo\.png&clientId=/) });
     expect(body.logo).not.toHaveProperty('file');
   });
 
@@ -200,7 +199,7 @@ describe('Clients make-active (R2: shared invalidation + SR announcement)', () =
     const user = userEvent.setup();
     renderClients();
     // globex is active=false, status=active, so its row shows the make-active control.
-    const globexRow = screen.getByRole('row', { name: /globex inc/i });
+    const globexRow = screen.getByRole('article', { name: /globex inc/i });
     // The make-active button carries an explicit aria-label (clients.action.makeActive,
     // "Make {name} active"); pre-merge t() returns the raw key, so match a pattern
     // robust to both the raw key id and the merged copy rather than the bare text.
@@ -214,7 +213,7 @@ describe('Clients make-active (R2: shared invalidation + SR announcement)', () =
     const status = screen.getByRole('status');
     expect(status).toHaveAttribute('aria-live', 'polite');
     expect(status).toHaveTextContent(''); // silent until a switch happens
-    const globexRow = screen.getByRole('row', { name: /globex inc/i });
+    const globexRow = screen.getByRole('article', { name: /globex inc/i });
     // The make-active button carries an explicit aria-label (clients.action.makeActive,
     // "Make {name} active"); pre-merge t() returns the raw key, so match a pattern
     // robust to both the raw key id and the merged copy rather than the bare text.
@@ -236,7 +235,7 @@ describe('Clients A4 archive-safety confirm', () => {
     // Default overviewState = { clients: [] } -> globex carries no in-flight row.
     const user = userEvent.setup();
     renderClients();
-    const globexRow = screen.getByRole('row', { name: /globex inc/i });
+    const globexRow = screen.getByRole('article', { name: /globex inc/i });
     await user.click(within(globexRow).getByRole('button', { name: /archive globex/i }));
     const dialog = await screen.findByRole('dialog');
     // The idle-archive dialog keeps its "don't show again" suppression checkbox.
@@ -251,7 +250,7 @@ describe('Clients A4 archive-safety confirm', () => {
     overviewState = { clients: [{ id: 'globex', inFlight: { total: 3, local: 3, native: 0 } }] };
     const user = userEvent.setup();
     renderClients();
-    const globexRow = screen.getByRole('row', { name: /globex inc/i });
+    const globexRow = screen.getByRole('article', { name: /globex inc/i });
     await user.click(within(globexRow).getByRole('button', { name: /archive globex/i }));
     const dialog = await screen.findByRole('dialog');
     // The count is SHOWN, not hidden behind a generic "archive?" copy.
@@ -268,7 +267,7 @@ describe('Clients A4 archive-safety confirm', () => {
     overviewState = { clients: [{ id: 'globex', inFlight: { total: 4, local: 2, native: 2 } }] };
     const user = userEvent.setup();
     renderClients();
-    const globexRow = screen.getByRole('row', { name: /globex inc/i });
+    const globexRow = screen.getByRole('article', { name: /globex inc/i });
     await user.click(within(globexRow).getByRole('button', { name: /archive globex/i }));
     const dialog = await screen.findByRole('dialog');
     // Both the total on the way and the platform-scheduled subset are named.
@@ -283,7 +282,7 @@ describe('Clients A4 archive-safety confirm', () => {
     overviewState = { clients: [{ id: 'globex', inFlight: { total: 2, local: 0, native: 2 } }] };
     const user = userEvent.setup();
     renderClients();
-    const globexRow = screen.getByRole('row', { name: /globex inc/i });
+    const globexRow = screen.getByRole('article', { name: /globex inc/i });
     await user.click(within(globexRow).getByRole('button', { name: /archive globex/i }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: /cancel/i }));
@@ -302,7 +301,7 @@ describe('Clients A4 archive-safety confirm', () => {
     );
     const user = userEvent.setup();
     renderClients();
-    const globexRow = screen.getByRole('row', { name: /globex inc/i });
+    const globexRow = screen.getByRole('article', { name: /globex inc/i });
     await user.click(within(globexRow).getByRole('button', { name: /archive globex/i }));
     const first = await screen.findByRole('dialog');
     await user.click(within(first).getByRole('button', { name: /^archive$/i }));
@@ -326,7 +325,7 @@ describe('Clients archived ordering', () => {
       ],
     };
     renderClients();
-    const bodyRows = screen.getAllByRole('row').slice(1).map((r) => r.textContent);
+    const bodyRows = screen.getAllByRole('article').map((r) => r.textContent);
     const acmeIdx = bodyRows.findIndex((tx) => /Acme Retail/.test(tx));
     const zedIdx = bodyRows.findIndex((tx) => /Zed Archived/.test(tx));
     expect(acmeIdx).toBeGreaterThanOrEqual(0);
@@ -336,57 +335,15 @@ describe('Clients archived ordering', () => {
   });
 });
 
-// final-a7: at 375px the overview table scrolled sideways (601px of table in a 309px box). Below
-// md each project now reflows into a stacked row (the SAME table and cells, re-laid by CSS, so
-// there is no second markup to drift): name and actions on top, status and timezone under it,
-// the health line last. The column headers stay for assistive tech (sr-only), the desktop table
-// is untouched, and nothing scrolls sideways on a phone. The real geometry (no sideways scroll
-// at 375) is measured in verify-shell-scroll.cjs.
-describe('Clients overview on a phone: stacked rows, no sideways scroll', () => {
-  const tok = (el, t) => (el.getAttribute('class') || '').split(/\s+/).includes(t);
-
-  it('the table is no sideways scroller below md and keeps its desktop scroller from md up', () => {
+describe('Clients cards', () => {
+  it('an archived project shows its name and the way back, no health line and no settings', () => {
+    clientsState.clients.push({ id: 'zed', displayName: 'Zed Archived', status: 'archived', timezone: 'UTC', rev: 'r1' });
     renderClients();
-    const table = screen.getByRole('table');
-    for (let el = table.parentElement; el && !tok(el, 'rounded-2xl'); el = el.parentElement) {
-      expect(tok(el, 'overflow-x-auto'), el.className).toBe(false);
-    }
-    expect(tok(table.parentElement, 'md:overflow-x-auto')).toBe(true);
-    expect(tok(table, 'max-md:block')).toBe(true);
-    expect(tok(table.querySelector('thead'), 'max-md:sr-only')).toBe(true);
-    expect(tok(table.querySelector('tbody'), 'max-md:block')).toBe(true);
-  });
-
-  it('each project row is a two-column stacked grid: name and actions share the top line', () => {
-    renderClients();
-    const row = screen.getByRole('row', { name: /acme retail/i });
-    for (const t of ['max-md:grid', 'max-md:grid-cols-[minmax(0,1fr)_auto]']) expect(tok(row, t), t).toBe(true);
-    const cells = within(row).getAllByRole('cell');
-    // D13: four cells, no Timezone column.
-    expect(cells).toHaveLength(4);
-    const [name, status, health, actions] = cells;
-    expect(tok(name, 'max-md:row-start-1')).toBe(true);
-    expect(tok(actions, 'max-md:row-start-1')).toBe(true);
-    expect(tok(actions, 'max-md:col-start-2')).toBe(true);
-    expect(tok(status, 'max-md:col-start-1')).toBe(true);
-    expect(tok(health, 'max-md:col-span-2')).toBe(true);
-    for (const c of cells) expect(tok(c, 'max-md:block'), c.className).toBe(true);
-  });
-
-  it('an empty cell takes no line on a phone (archived health)', () => {
-    clientsState = {
-      activeClientId: 'acme',
-      clients: [
-        { id: 'acme', displayName: 'Acme Retail', status: 'active', timezone: '', rev: 'r2' },
-        { id: 'zed', displayName: 'Zed Archived', status: 'archived', timezone: 'UTC', rev: 'r1' },
-      ],
-    };
-    renderClients();
-    const acme = within(screen.getByRole('row', { name: /acme retail/i })).getAllByRole('cell');
-    expect(tok(acme[2], 'max-md:hidden')).toBe(false);
-    const zed = within(screen.getByRole('row', { name: /zed archived/i })).getAllByRole('cell');
-    expect(tok(zed[2], 'max-md:hidden')).toBe(true);
-    expect(tok(zed[3], 'max-md:hidden')).toBe(false);
+    const zed = within(screen.getByRole('article', { name: /zed archived/i }));
+    expect(zed.getByText('Archived')).toBeInTheDocument();
+    expect(zed.queryByText('OK')).toBeNull();
+    expect(zed.queryByRole('heading', { name: 'Download this project' })).toBeNull();
+    expect(zed.queryByRole('button', { name: /switch to|make .* active/i })).toBeNull();
   });
 });
 
@@ -420,7 +377,7 @@ describe('Clients failures speak a plain sentence', () => {
     archiveClient.mockRejectedValueOnce(new Error('HTTP 500 internal'));
     const user = userEvent.setup();
     renderClients();
-    const globexRow = screen.getByRole('row', { name: /globex inc/i });
+    const globexRow = screen.getByRole('article', { name: /globex inc/i });
     await user.click(within(globexRow).getByRole('button', { name: /archive globex/i }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: /^archive$/i }));

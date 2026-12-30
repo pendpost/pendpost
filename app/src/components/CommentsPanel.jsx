@@ -1,20 +1,27 @@
-import { useState, useEffect } from 'react';
+import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  MessageSquare, Send, ExternalLink, ShieldAlert, CornerDownRight, AlertCircle,
+  MessageSquare, ExternalLink, ShieldAlert, CornerDownRight, AlertCircle,
   Shield, EyeOff, Eye, Trash2, Check, Clock, Ban, CircleSlash,
-  ThumbsUp, Award, HeartHandshake, Sparkles, Lightbulb, PartyPopper, Heart, Repeat2, Smile,
+  ThumbsUp, Award, HeartHandshake, Sparkles, Lightbulb, PartyPopper, Heart, Repeat2, Smile, X,
 } from 'lucide-react';
 import { fmtRelative } from '../lib/format.js';
-import { useComments, replyToComment, moderateComment, reactToPost } from '../lib/api.js';
-import { PLATFORM_META, INNER_SURFACE, EYEBROW, DISABLED_PRIMARY, FIELD_MULTILINE } from './ui.jsx';
+import { useActiveClient, useCommentInbox, useComments, moderateComment, reactToPost } from '../lib/api.js';
+import { PLATFORM_META, INNER_SURFACE, EYEBROW, DISABLED_PRIMARY } from './ui.jsx';
 import { useLint, LintPanel } from './Composer.jsx';
 import HistoryChip from './HistoryChip.jsx';
-import { useT } from '../lib/i18n.js';
+import { useT, tCount } from '../lib/i18n.js';
 import { humanizeAction } from '../lib/failureCopy.js';
 import InfoTip from './ui/InfoTip.jsx';
 import { CHIP } from './ui/recipes.js';
 import { threadOneLevel } from '../lib/replies.js';
+import { idOf, inboxItems, replyQueue, settledOf, sinceOf } from '../lib/replyQueue.js';
+import { whoWrote } from '../lib/replyText.js';
+import { useDraft } from '../lib/replyDrafts.js';
+import { useHiddenIds } from '../lib/pendingActs.js';
+import ReplyField from './radar/ReplyField.jsx';
+import { endedBy } from './radar/ReplyParts.jsx';
+import { useReplyActs } from './radar/useReplyActs.js';
 
 // The inbound-engagement (inbox) thread panel (spec 02, Pattern P6; moderation is
 // spec 06). Rendered as a <Section> inside PostDetail's bodyLeft when the operator
@@ -41,9 +48,8 @@ const MODERATE_ICON = {
   hide: EyeOff, unhide: Eye, delete: Trash2, approve: Check, hold: Clock, spam: Ban, remove: CircleSlash,
 };
 // The content-SUPPRESSING actions (mirror of lib/comments.mjs DESTRUCTIVE_MODERATE_ACTIONS):
-// each routes through an inline confirm step AND posts confirm:true (spec 06 review #1/#4),
-// so a suppressing action is never one-click. Restorative approve/unhide/hold execute
-// immediately (no confirm) and pass confirm:false.
+// each goes out 10 seconds after the click and can be undone until then (useReplyActs.moderate,
+// the same as in Radar). Restorative approve/unhide/hold go out at once with confirm:false.
 const DESTRUCTIVE_MODERATE_ACTIONS = new Set(['delete', 'hide', 'remove', 'spam']);
 // Action -> the resulting STATE badge key (spec 06 §6): the applied row shows what the
 // comment now IS (hidden/held/approved/removed/…), not the imperative verb it took.
@@ -100,18 +106,20 @@ function ActionError({ error, as: Tag = 'p' }) {
   );
 }
 
-function CommentRow({ comment, lane, laneMeta, moderateActions, reactActions, onReply, onModerate, onReact, replying, t, as: Tag = 'li', markedOpen = false }) {
-  const [draft, setDraft] = useState('');
+// The answer field with the brand lint under it, the same field as in Radar.
+function Answer({ item, project, onSent, ...props }) {
+  const draft = useDraft(idOf(item, project));
+  const lint = useLint(draft, item.platform);
+  return <ReplyField item={item} project={project} focus={1} extra={<LintPanel lint={lint} />} onSent={() => onSent(draft)} {...props} />;
+}
+
+function CommentRow({ comment, item, project, lane, laneMeta, moderateActions, reactActions, acts, field, onSent, onModerate, onReact, t, as: Tag = 'li', waiting = false, ended = null, me }) {
+  // Closing the field keeps the text: it is kept per message (lib/replyDrafts.js).
   const [open, setOpen] = useState(false);
-  const [error, setError] = useState(null);
-  // S4: anti-slop lint on the reply text (same brand-lint as the Composer), scoped to the
-  // comment's lane. Null until you type; lists only findings.
-  const replyLint = useLint(draft, comment.platform);
-  // Moderation local state (spec 06): the overflow menu, the suppressing action awaiting
-  // an inline confirm (null = none), the in-flight flag, the applied-state badge, and a
+  const draft = useDraft(idOf(item, project));
+  // Moderation local state (spec 06): the overflow menu, the in-flight flag, the applied-state badge, and a
   // failed-moderate message.
   const [menuOpen, setMenuOpen] = useState(false);
-  const [pendingAction, setPendingAction] = useState(null);
   const [moderating, setModerating] = useState(false);
   const [moderatedAs, setModeratedAs] = useState(null);
   const [modError, setModError] = useState(null);
@@ -122,29 +130,14 @@ function CommentRow({ comment, lane, laneMeta, moderateActions, reactActions, on
   const [reactMenuOpen, setReactMenuOpen] = useState(false);
   const [reacting, setReacting] = useState(false);
   const [reactError, setReactError] = useState(null);
-  const submit = async () => {
-    const text = draft.trim();
-    if (!text) return;
-    setError(null);
-    try {
-      await onReply(comment.commentId, text, comment.author, comment.platform);
-      setDraft('');
-      setOpen(false);
-    } catch (err) {
-      setError(laneAlert(err, t, 'reviews.reply.error', lane));
-    }
-  };
-  // A suppressing action arrives with confirm:true (the inline confirm already cleared
-  // it); a restorative action with confirm:false. moderateComment gates the suppressing
-  // set server-side, so this mirrors that on the client (spec 06 review #1/#4).
-  const runModerate = async (action, confirm) => {
+  const runModerate = async (action) => {
+    if (DESTRUCTIVE_MODERATE_ACTIONS.has(action)) { setMenuOpen(false); acts.moderate(item, action); return; }
     setModError(null);
     setModerating(true);
     try {
-      await onModerate(comment.commentId, action, confirm, comment.platform);
+      await onModerate(comment.commentId, action, false, comment.platform);
       setModeratedAs(action);
       setMenuOpen(false);
-      setPendingAction(null);
     } catch (err) {
       setModError(err?.error === 'unsupported_action'
         ? { text: t('postDetail.comments.moderate.unsupported'), raw: null }
@@ -172,27 +165,26 @@ function CommentRow({ comment, lane, laneMeta, moderateActions, reactActions, on
     }
   };
   const LaneIcon = laneMeta?.Icon;
-  const canModerate = !comment.local && Array.isArray(moderateActions) && moderateActions.length > 0;
-  const canReact = !comment.local && Array.isArray(reactActions) && reactActions.length > 0;
+  const canModerate = !comment.local && !comment.own && Array.isArray(moderateActions) && moderateActions.length > 0;
+  const canReact = !comment.local && !comment.own && Array.isArray(reactActions) && reactActions.length > 0;
   return (
     <Tag className={`space-y-2 rounded-xl px-3 py-2.5 ${INNER_SURFACE} ${moderatedAs ? 'opacity-60' : ''}`}>
-      <div className="flex items-center gap-2">
-        {LaneIcon ? <LaneIcon size={13} className={laneMeta.color} aria-hidden="true" /> : null}
-        <span className="text-sm font-bold">{comment.author || t('postDetail.comments.unknownAuthor')}</span>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        {LaneIcon ? <LaneIcon size={13} className={`shrink-0 ${laneMeta.color}`} aria-hidden="true" /> : null}
+        <span className="min-w-0 break-words text-sm font-bold" dir="auto">{comment.own || comment.local ? me : whoWrote({ ...comment, lane }, t)}{comment.own || comment.local ? <span className="font-normal text-zinc-600 dark:text-zinc-400"> ({t('postDetail.comments.you')})</span> : null}</span>
         {/* Relationship memory (spec 49 R12): a quiet "Nth exchange" chip beside the author,
             at the reply moment. Covers post comments AND gbp reviews (both ride this row via
             kind:'review'). Never on an optimistic local reply (that author is "you"). */}
-        {!comment.local && lane && comment.author ? <HistoryChip lane={lane} handle={comment.author} /> : null}
+        {!comment.local && !comment.own && lane && comment.author ? <HistoryChip lane={lane} handle={comment.author} /> : null}
         {comment.ts ? <span className="text-[11px] text-zinc-600 dark:text-zinc-400">{fmtRelative(comment.ts)}</span> : null}
-        {/* The messages Radar "Replies to you" counts as open carry the word, so the History count
-            and what the thread shows agree (judge round 2, item 16). */}
-        {markedOpen ? <span data-open-badge="" className={CHIP}>{t('replies.open.badge')}</span> : null}
+        {/* The same state as in Radar: who waits is the engine's word. */}
+        {waiting ? <span data-open-badge="" className={CHIP}>{t('replies.waits')}</span> : ended ? <span data-ended="" className="text-[11px] text-emerald-700 dark:text-emerald-300">{endedBy(ended, t)}</span> : null}
         {comment.permalink ? (
           <a
             href={comment.permalink}
             target="_blank"
             rel="noopener noreferrer"
-            className="ml-auto inline-flex items-center gap-0.5 text-[11px] text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light"
+            className="ml-auto inline-flex items-center gap-0.5 text-[11px] text-brand hover:underline dark:text-brand-light"
           >
             <ExternalLink size={11} aria-hidden="true" /> {t('postDetail.comments.viewOriginal')}
           </a>
@@ -204,57 +196,37 @@ function CommentRow({ comment, lane, laneMeta, moderateActions, reactActions, on
           <CornerDownRight size={11} aria-hidden="true" /> {t('replies.parent', { author: comment.replyTo })}
         </p>
       ) : null}
-      <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{comment.text}</p>
+      <p dir="auto" className={`whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere] ${comment.own || comment.local ? 'text-emerald-800 dark:text-emerald-300' : ''}`}>{comment.text}</p>
       {comment.local ? (
         <p className="flex items-center gap-1.5 text-[11px] text-emerald-600 dark:text-emerald-300">
           <CornerDownRight size={11} aria-hidden="true" /> {t('postDetail.comments.sent')}
         </p>
-      ) : open ? (
+      ) : comment.own ? null : open ? (
         <div className="space-y-1.5">
-          <textarea
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            aria-label={t('postDetail.comments.reply')}
-            placeholder={t('postDetail.comments.replyPlaceholder')}
-            rows={2}
-            className={`${FIELD_MULTILINE} w-full resize-y`}
-          />
-          <LintPanel lint={replyLint} />
-          <ActionError error={error} />
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={submit}
-              disabled={replying || !draft.trim()}
-              className={`inline-flex items-center gap-1.5 rounded-xl bg-brand px-2.5 py-1.5 text-xs font-bold text-white transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${DISABLED_PRIMARY}`}
-            >
-              <Send size={13} aria-hidden="true" /> {t('postDetail.comments.send')}
-            </button>
-            <button
-              type="button"
-              onClick={() => { setOpen(false); setDraft(''); setError(null); }}
-              className="rounded-xl px-2.5 py-1.5 text-xs font-bold text-zinc-600 transition hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-100"
-            >
-              {t('postDetail.comments.cancel')}
-            </button>
-          </div>
+          <Answer item={item} project={project} acts={acts} onSent={(text) => { setOpen(false); onSent(comment, text); }} {...field} />
+          <button type="button" onClick={() => setOpen(false)} className="rounded-xl px-2.5 py-1.5 text-xs font-bold text-zinc-600 transition hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-100">{t('replies.closeField')}</button>
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <button
             type="button"
             onClick={() => setOpen(true)}
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light"
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-brand hover:underline dark:text-brand-light"
           >
-            <CornerDownRight size={12} aria-hidden="true" /> {t('postDetail.comments.reply')}
+            <CornerDownRight size={12} aria-hidden="true" /> {t(draft ? 'replies.goOn' : 'postDetail.comments.reply')}
           </button>
+          {waiting ? (
+            <button type="button" onClick={() => acts.done(item)} className="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-600 transition hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-100">
+              <X size={12} aria-hidden="true" /> {t('replies.ignore')}
+            </button>
+          ) : null}
           {/* Moderation overflow (spec 06): only the lane's supported actions render. */}
           {canModerate && !moderatedAs ? (
             <button
               type="button"
-              onClick={() => { setMenuOpen((v) => !v); setPendingAction(null); setModError(null); }}
+              onClick={() => { setMenuOpen((v) => !v); setModError(null); }}
               aria-expanded={menuOpen}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-600 transition hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-100"
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-600 transition hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-100"
             >
               <Shield size={12} aria-hidden="true" /> {t('postDetail.comments.moderate.menu')}
             </button>
@@ -281,7 +253,7 @@ function CommentRow({ comment, lane, laneMeta, moderateActions, reactActions, on
                 disabled={reacting}
                 aria-pressed={active}
                 title={active ? t('postDetail.comments.react.remove') : undefined}
-                className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${DISABLED_PRIMARY} ${active ? 'bg-brand text-white' : `${INNER_SURFACE} text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100`}`}
+                className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-bold transition ${DISABLED_PRIMARY} ${active ? 'bg-brand text-white' : `${INNER_SURFACE} text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100`}`}
               >
                 <RIcon size={12} aria-hidden="true" /> {t(REACT_LABEL[reaction] || 'postDetail.comments.react.menu')}
               </button>
@@ -293,7 +265,7 @@ function CommentRow({ comment, lane, laneMeta, moderateActions, reactActions, on
                 type="button"
                 onClick={() => { setReactMenuOpen((v) => !v); setReactError(null); }}
                 aria-expanded={reactMenuOpen}
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-600 transition hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-100"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-zinc-600 transition hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-100"
               >
                 <TriggerIcon size={12} aria-hidden="true" /> {t('postDetail.comments.react.menu')}
               </button>
@@ -302,34 +274,9 @@ function CommentRow({ comment, lane, laneMeta, moderateActions, reactActions, on
           <ActionError error={reactError} as="span" />
         </div>
       )}
-      {/* The overflow action list + an inline confirm step for the suppressing actions (spec 06). */}
+      {/* The overflow action list (spec 06); what takes a message away can be undone for 10 seconds. */}
       {canModerate && menuOpen && !moderatedAs && !open ? (
         <div className="space-y-1.5">
-          {pendingAction ? (
-            (() => {
-              const ConfirmIcon = MODERATE_ICON[pendingAction] || Shield;
-              return (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-bold text-zinc-600 dark:text-zinc-300">{t('postDetail.comments.moderate.confirmAction')}</span>
-                  <button
-                    type="button"
-                    onClick={() => runModerate(pendingAction, true)}
-                    disabled={moderating}
-                    className={`inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${DISABLED_PRIMARY}`}
-                  >
-                    <ConfirmIcon size={12} aria-hidden="true" /> {t(MODERATE_LABEL[pendingAction] || 'postDetail.comments.moderate.menu')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPendingAction(null)}
-                    className="rounded-xl px-2.5 py-1 text-[11px] font-bold text-zinc-600 transition hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-100"
-                  >
-                    {t('postDetail.comments.cancel')}
-                  </button>
-                </div>
-              );
-            })()
-          ) : (
             <div className="flex flex-wrap gap-1.5">
               {moderateActions.map((action) => {
                 const Icon = MODERATE_ICON[action] || Shield;
@@ -338,16 +285,15 @@ function CommentRow({ comment, lane, laneMeta, moderateActions, reactActions, on
                   <button
                     key={action}
                     type="button"
-                    onClick={() => (isDestructive ? setPendingAction(action) : runModerate(action, false))}
+                    onClick={() => runModerate(action)}
                     disabled={moderating}
-                    className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 ${INNER_SURFACE} ${isDestructive ? 'text-red-600 dark:text-red-300' : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100'}`}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-[11px] font-bold transition disabled:opacity-50 ${INNER_SURFACE} ${isDestructive ? 'text-red-600 dark:text-red-300' : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100'}`}
                   >
                     <Icon size={12} aria-hidden="true" /> {t(MODERATE_LABEL[action] || 'postDetail.comments.moderate.menu')}
                   </button>
                 );
               })}
             </div>
-          )}
           <ActionError error={modError} />
         </div>
       ) : null}
@@ -367,7 +313,7 @@ function CommentRow({ comment, lane, laneMeta, moderateActions, reactActions, on
                 disabled={reacting}
                 aria-pressed={active}
                 title={active ? t('postDetail.comments.react.remove') : undefined}
-                className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${DISABLED_PRIMARY} ${active ? 'bg-brand text-white' : `${INNER_SURFACE} text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100`}`}
+                className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-[11px] font-bold transition ${DISABLED_PRIMARY} ${active ? 'bg-brand text-white' : `${INNER_SURFACE} text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100`}`}
               >
                 <RIcon size={12} aria-hidden="true" /> {t(REACT_LABEL[reaction] || 'postDetail.comments.react.emoji')}
               </button>
@@ -379,55 +325,41 @@ function CommentRow({ comment, lane, laneMeta, moderateActions, reactActions, on
   );
 }
 
-// onReplied (optional): called with the replied-to commentId after a successful reply. The
-// per-post PostDetail usage omits it (no behaviour change); the own-post comment inbox passes
-// it to mark that comment handled (comment_resolve) so it leaves the unanswered feed.
-// `clientId` (optional): in the all-projects comment inbox a thread may belong to a
-// project that is not the active one, so the read AND every write are scoped to ITS
-// client (the server reads ?clientId= for the GET and clientId from the body for the
-// writes). PostDetail passes none - single-client behaviour is byte-identical.
-export default function CommentsPanel({ campaign, postId, enabled = true, onReplied, clientId, openIds = null, onOpenCount = null }) {
+// `clientId` (optional): a thread of a project that is not the active one; the read AND every write
+// are then scoped to ITS client (the server reads ?clientId= for the GET and clientId from the body
+// for the writes). PostDetail passes none.
+export default function CommentsPanel({ campaign, postId, enabled = true, clientId, xLimit = null, onNavigate }) {
   const t = useT();
   const queryClient = useQueryClient();
+  const { activeClient, activeClientId } = useActiveClient();
+  const project = clientId || activeClientId || null;
   const { data, isLoading, isError, refetch } = useComments(campaign, postId, enabled, clientId);
-  // Optimistically-rendered local replies (spec 02: the reply appears inline on
-  // success). Keyed by parent comment id; each also triggers a real panel refetch.
+  // Who waits here, and what was answered or done, comes from the same list as Radar.
+  const { data: inbox } = useCommentInbox(enabled && (!clientId || clientId === activeClientId));
+  const hidden = useHiddenIds();
+  const acts = useReplyActs(project);
+  const of = (i) => i.campaign === campaign && String(i.postId) === String(postId);
+  const waiting = useMemo(() => new Map((inbox?.enabled === false ? [] : replyQueue(inbox, { hidden, project }).waiting.filter(of)).map((i) => [String(i.commentId), i])), [inbox, hidden, project, campaign, postId]); // eslint-disable-line react-hooks/exhaustive-deps -- `of` reads only campaign and postId
+  const ended = useMemo(() => new Map(settledOf(inbox, { project }).filter((s) => of(s.item)).map((s) => [String(s.item.commentId), s])), [inbox, project, campaign, postId]); // eslint-disable-line react-hooks/exhaustive-deps -- as above
+  const known = useMemo(() => new Map(inboxItems(inbox).filter(of).map((i) => [String(i.commentId), i])), [inbox, campaign, postId]); // eslint-disable-line react-hooks/exhaustive-deps -- as above
+  // Optimistically-rendered local replies (spec 02: the reply appears inline on success), until the
+  // network's own list carries them.
   const [sent, setSent] = useState([]);
-  const [replying, setReplying] = useState(false);
-
+  const onSent = (comment, text) => {
+    if (text.trim()) setSent((prev) => [...prev, { commentId: `local-${Date.now()}`, parentId: comment.commentId, text: text.trim(), ts: new Date().toISOString(), kind: 'comment', local: true }]);
+    queryClient.invalidateQueries({ queryKey: ['plans'] });
+    refetch();
+  };
   // Issue #7: a comment carries its own platform when the read merged several sides (a post
   // on Instagram AND Facebook). Reply and moderation go to THAT side, never the post-level
   // targetPlatform, so a Facebook comment is never answered through the Instagram node.
-  const onReply = async (commentId, text, author, side) => {
-    setReplying(true);
-    try {
-      await replyToComment(campaign, postId, commentId, text, side || data?.targetPlatform || undefined, author, clientId);
-      setSent((prev) => [
-        ...prev,
-        { commentId: `local-${Date.now()}`, parentId: commentId, author: t('postDetail.comments.you'), text, ts: new Date().toISOString(), kind: 'comment', local: true },
-      ]);
-      // Same mutation path as every other write + a panel refetch (spec 02 §2).
-      queryClient.invalidateQueries({ queryKey: ['plans'] });
-      // R12 (BU-9): a reply accretes a me->them exchange server-side, so the engager
-      // query (['engager', lane, handle], staleTime 15s) is now stale - without this the
-      // "Nth exchange" chip keeps serving the pre-reply count for 15s and never lights
-      // until a hard reload. Invalidate it here (the un-forget/link paths already do).
-      queryClient.invalidateQueries({ queryKey: ['engager'] });
-      // Own-post comment inbox (optional): the reply handled this comment, so let the inbox
-      // mark it resolved and drop the row. Non-throwing - a resolve failure never breaks the
-      // reply the operator already made.
-      if (typeof onReplied === 'function') { try { onReplied(commentId); } catch { /* inbox-only */ } }
-      refetch();
-    } finally {
-      setReplying(false);
-    }
-  };
+  const itemOf = (c) => known.get(String(c.commentId)) || { ...c, campaign, postId, platform: c.platform || data?.targetPlatform || undefined, lane: c.lane || c.platform || data?.targetPlatform, clientId };
 
   // Moderation mutation (spec 06): the SAME invalidateQueries(['plans']) + refetch
   // path. confirm rides through for the suppressing actions (server-gated). Throws on
   // failure so the row can surface the error affordance.
   const onModerate = async (commentId, action, confirm, side) => {
-    await moderateComment(campaign, postId, commentId, action, side || data?.targetPlatform || undefined, confirm, clientId);
+    await moderateComment(campaign, postId, commentId, action, side || data?.targetPlatform || undefined, confirm, project || undefined);
     queryClient.invalidateQueries({ queryKey: ['plans'] });
     refetch();
   };
@@ -438,7 +370,7 @@ export default function CommentsPanel({ campaign, postId, enabled = true, onRepl
   // p tag and ignored elsewhere. Throws on failure so the row can surface the error affordance.
   const onReact = async (commentId, reaction, remove, authorPubkey) => {
     const emoji = reaction === 'emoji' ? DEFAULT_REACT_EMOJI : undefined;
-    await reactToPost(campaign, postId, commentId, reaction, data?.targetPlatform || undefined, emoji, remove, authorPubkey, clientId);
+    await reactToPost(campaign, postId, commentId, reaction, data?.targetPlatform || undefined, emoji, remove, authorPubkey, project || undefined);
     queryClient.invalidateQueries({ queryKey: ['plans'] });
     refetch();
   };
@@ -446,12 +378,11 @@ export default function CommentsPanel({ campaign, postId, enabled = true, onRepl
   const laneMeta = data?.targetPlatform ? PLATFORM_META[data.targetPlatform] : (data?.platform ? PLATFORM_META[data.platform] : null);
   const moderateActions = Array.isArray(data?.moderateActions) ? data.moderateActions : [];
   const reactActions = Array.isArray(data?.reactActions) ? data.reactActions : [];
-  const items = [...(data?.items || []), ...sent];
-  // openIds (from Radar "Replies to you"): which of these messages the inbox counts as open. The
-  // panel marks them and reports how many it shows, so the row's History count matches.
-  const openSet = openIds ? new Set(openIds.map(String)) : null;
-  const shownOpen = openSet && data?.items ? data.items.filter((c) => openSet.has(String(c.commentId))).length : null;
-  useEffect(() => { if (onOpenCount && shownOpen != null) onOpenCount(shownOpen); }, [shownOpen, onOpenCount]);
+  const read = (data?.items || []).filter((c) => !hidden.has(`gone:${idOf(itemOf(c), project)}`));
+  const items = [...read, ...sent.filter((s) => !read.some((c) => c.own && String(c.parentId) === String(s.parentId) && c.text === s.text))];
+  // Who waits stands on top, longest first; the rest keeps the network's order.
+  const first = (root) => Math.min(...[root, ...root.replies].map((c) => (waiting.has(String(c.commentId)) ? sinceOf(waiting.get(String(c.commentId))) : Infinity)));
+  const roots = threadOneLevel(items).map((root) => [first(root), root]).sort((a, b) => (a[0] === b[0] ? 0 : a[0] - b[0])).map(([, root]) => root);
   // A failed lane read: one sentence, the engine's raw line and code behind the "?" only.
   const readFailed = isError || (data && (data.ok === false || data.error));
   const readRaw = readFailed ? [data?.message || data?.error, data?.code].filter((v) => typeof v === 'string' && v.trim()).join(' · ') : '';
@@ -461,7 +392,7 @@ export default function CommentsPanel({ campaign, postId, enabled = true, onRepl
 
   return (
     <section className="space-y-1.5" aria-label={t('postDetail.section.comments')}>
-      <h3 className={EYEBROW}>{t('postDetail.section.comments')}</h3>
+      <h3 className={EYEBROW}>{t('postDetail.section.comments')}{waiting.size ? <span className="ml-1.5 normal-case tracking-normal text-amber-700 dark:text-amber-300">({tCount(t, 'replies.waiting', waiting.size)})</span> : null}</h3>
 
       {isLoading ? (
         <ul className="space-y-1.5" aria-hidden="true">
@@ -492,16 +423,15 @@ export default function CommentsPanel({ campaign, postId, enabled = true, onRepl
         // Threaded one level (lib/replies.js): every reply hangs under its top-level comment,
         // oldest first; an optimistic local reply lands under the comment it answered.
         <ul className="space-y-1.5">
-          {threadOneLevel(items).map((root) => {
-            const rowProps = { laneMeta, moderateActions, reactActions, onReply, onModerate, onReact, replying, t };
-            const isOpen = (c) => Boolean(openSet && openSet.has(String(c.commentId)));
+          {roots.map((root) => {
+            const rowProps = (c) => ({ comment: c, item: itemOf(c), project, laneMeta, moderateActions, reactActions, acts, field: { limits: inbox?.limits, xMax: xLimit, onNavigate }, onSent, onModerate, onReact, waiting: waiting.has(String(c.commentId)), ended: ended.get(String(c.commentId)) || null, me: activeClient?.displayName || t('replies.me'), t });
             const laneOf = (c) => c.platform || data?.targetPlatform || data?.platform;
-            if (!root.replies.length) return <CommentRow key={root.commentId} comment={root} lane={laneOf(root)} markedOpen={isOpen(root)} {...rowProps} />;
+            if (!root.replies.length) return <CommentRow key={root.commentId} lane={laneOf(root)} {...rowProps(root)} />;
             return (
               <li key={root.commentId} className="space-y-1.5">
-                <CommentRow as="div" comment={root} lane={laneOf(root)} markedOpen={isOpen(root)} {...rowProps} />
-                <ul aria-label={t('replies.thread.aria', { author: root.author || t('postDetail.comments.unknownAuthor') })} className="ml-3 space-y-1.5 border-l border-zinc-900/10 pl-3 sm:ml-5 dark:border-white/10">
-                  {root.replies.map((r) => <CommentRow key={r.commentId} comment={r} lane={laneOf(r)} markedOpen={isOpen(r)} {...rowProps} />)}
+                <CommentRow as="div" lane={laneOf(root)} {...rowProps(root)} />
+                <ul aria-label={t('replies.thread.aria', { author: whoWrote({ ...root, lane: laneOf(root) }, t) })} className="ml-3 space-y-1.5 border-l border-zinc-900/10 pl-3 sm:ml-5 dark:border-white/10">
+                  {root.replies.map((r) => <CommentRow key={r.commentId} lane={laneOf(r)} {...rowProps(r)} />)}
                 </ul>
               </li>
             );

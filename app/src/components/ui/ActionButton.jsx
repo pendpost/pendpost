@@ -118,7 +118,7 @@ const ActionButton = forwardRef(function ActionButton({
       aria-busy={loading || undefined}
       aria-label={ariaLabel}
       className={cn(
-        'flex items-center gap-1.5 rounded-xl font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50',
+        'flex items-center gap-1.5 rounded-xl font-bold transition disabled:opacity-50',
         SIZES[size] || SIZES.sm,
         status === 'success'
           ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'

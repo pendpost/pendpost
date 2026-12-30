@@ -75,7 +75,7 @@ export function FailureDetails({ failure, code = null, lanes = null, attempts = 
     <details className="group text-[11px] text-zinc-600 dark:text-zinc-300" data-failure-details="">
       {/* The summary is its own line of text with the 44px hit area around it (TAP_TARGET_Y), so
           the banner's padding under "Details" matches the padding over its title. */}
-      <summary className={`${TAP_TARGET_Y} inline-flex cursor-pointer list-none items-center gap-1 rounded font-bold text-zinc-500 hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-200`}>
+      <summary className={`${TAP_TARGET_Y} inline-flex cursor-pointer list-none items-center gap-1 rounded font-bold text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200`}>
         {t('issue.details')}
       </summary>
       <div className="space-y-2 pb-1">

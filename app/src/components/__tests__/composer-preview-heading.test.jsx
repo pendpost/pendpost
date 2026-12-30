@@ -97,10 +97,11 @@ describe('Composer hides the preview label + toggle when there is nothing to pre
     expect(previewToggle()).not.toBeInTheDocument();
   });
 
-  it('edit mode, existing text-only post: hides BOTH the eyebrow and the toggle', () => {
+  it('edit mode, existing text-only post: the words are the preview', () => {
     renderComposer({ mode: 'edit', post: textOnlyPost, campaigns: [{ id: 'launch', active: true, posts: [textOnlyPost] }] });
-    expect(previewHeading()).not.toBeInTheDocument();
-    expect(previewToggle()).not.toBeInTheDocument();
+    expect(previewHeading()).toBeInTheDocument();
+    expect(screen.getByTestId('preview-text')).toHaveTextContent(textOnlyPost.caption);
+    expect(previewToggle()).toBeInTheDocument();
   });
 
   it('edit mode, LinkedIn text post WITH a link: keeps the eyebrow + toggle (the LinkedIn card renders)', () => {
@@ -112,19 +113,21 @@ describe('Composer hides the preview label + toggle when there is nothing to pre
   });
 
   // Only LinkedIn builds a link card; an X post with a link publishes as plain text, so
-  // there is nothing to preview (and never a card captioned as LinkedIn).
-  it('edit mode, X text post WITH a link: no LinkedIn card, no eyebrow, no toggle', () => {
+  // the preview is its words (and never a card captioned as LinkedIn).
+  it('edit mode, X text post WITH a link: no LinkedIn card, the words only', () => {
     const linked = { ...textOnlyPost, id: 't3', link: 'https://example.com' };
     renderComposer({ mode: 'edit', post: linked, campaigns: [{ id: 'launch', active: true, posts: [linked] }] });
     expect(screen.queryByText(/linkedin card preview/i)).not.toBeInTheDocument();
-    expect(previewHeading()).not.toBeInTheDocument();
-    expect(previewToggle()).not.toBeInTheDocument();
+    expect(previewHeading()).toBeInTheDocument();
+    expect(screen.getByTestId('preview-text')).toHaveTextContent(textOnlyPost.caption);
+    expect(previewToggle()).toBeInTheDocument();
   });
 
   it('edit mode, LinkedIn text post WITHOUT a link: no card (LinkedIn posts it as plain text)', () => {
     const plain = { ...textOnlyPost, id: 't4', platforms: ['linkedin'] };
     renderComposer({ mode: 'edit', post: plain, campaigns: [{ id: 'launch', active: true, posts: [plain] }] });
     expect(screen.queryByText(/linkedin card preview/i)).not.toBeInTheDocument();
-    expect(previewHeading()).not.toBeInTheDocument();
+    expect(previewHeading()).toBeInTheDocument();
+    expect(screen.getByTestId('preview-text')).toHaveTextContent(textOnlyPost.caption);
   });
 });

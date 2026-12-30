@@ -71,7 +71,7 @@ export default function HistoryChip({ lane, handle, slot = 'author' }) {
         <button
           type="button"
           onClick={unforget}
-          className="inline-flex items-center gap-0.5 text-[10px] font-bold text-zinc-500 hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-100"
+          className="inline-flex items-center gap-0.5 text-[10px] font-bold text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-100"
         >
           <RotateCcw size={10} aria-hidden="true" /> {t('engager.forgotten.unforget')}
         </button>
@@ -92,7 +92,7 @@ export default function HistoryChip({ lane, handle, slot = 'author' }) {
         onClick={() => setOpenId(open ? null : id)}
         aria-expanded={open}
         aria-label={t('engager.chip.open')}
-        className="inline-flex items-center gap-1 rounded-full bg-zinc-200/70 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-600 transition hover:bg-zinc-300/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-zinc-700/70 dark:text-zinc-300 dark:hover:bg-zinc-600/70"
+        className="inline-flex items-center gap-1 rounded-full bg-zinc-200/70 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-600 transition hover:bg-zinc-300/70 dark:bg-zinc-700/70 dark:text-zinc-300 dark:hover:bg-zinc-600/70"
       >
         <History size={11} aria-hidden="true" /> {t('engager.chip.nth', { n: nLabel })}
       </button>

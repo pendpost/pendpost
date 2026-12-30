@@ -218,7 +218,8 @@ function printLaneLine(lane, rt) {
   }[rt && rt.reason] || (rt && rt.reason) || 'unknown';
   const handle = rt && rt.handleSeen ? ` (@${rt.handleSeen})` : '';
   process.stdout.write(`  ${lane.padEnd(12)} ${label}${handle}\n`);
-  if (rt && rt.detail) process.stdout.write(`  ${' '.repeat(12)} ${rt.detail}\n`);
+  if (rt && rt.command) process.stdout.write(`  ${' '.repeat(12)} Run: ${rt.command}\n`);
+  else if (rt && rt.detail) process.stdout.write(`  ${' '.repeat(12)} ${rt.detail}\n`);
 }
 
 async function cmdStatus(args, mod) {

@@ -14,42 +14,26 @@ import ReadinessChecklist from './ReadinessChecklist.jsx';
 import InfoTip from './ui/InfoTip.jsx';
 import { humanizeAction } from '../lib/failureCopy.js';
 
-// The server validates the campaign id against this same rule (lib/writes.mjs
-// ID_RE) and uses it directly as a filesystem path segment, so a friendly
-// client-side guard maps the raw "[a-zA-Z0-9_-]+ id" failure to plain guidance
-// before the owner ever sees the developer-facing message (US-ONB-04/08).
-const ID_RE = /^[a-zA-Z0-9_-]+$/;
-
 export default function FirstRunEmptyState({ onNavigate = () => {} }) {
   const t = useT();
   const queryClient = useQueryClient();
-  const [id, setId] = useState('');
+  const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null); // null | { text, raw }
 
   const submit = async (e) => {
     e.preventDefault();
-    // Lowercase the slug before validating so the field self-corrects to the
-    // lowercase id the helper/hint promise, rather than silently accepting a
-    // "Spring_Launch" that the permissive ID_RE would otherwise let through and
-    // turn into a case-sensitive directory name.
-    const slug = id.trim().toLowerCase();
-    if (!slug || busy) return;
-    if (!ID_RE.test(slug)) {
-      setError({ text: t('firstRun.idHint'), raw: null });
-      return;
-    }
+    // By its name: pendpost picks the id behind it.
+    const wanted = name.trim();
+    if (!wanted || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await createCampaign({ id: slug });
+      await createCampaign({ name: wanted });
       queryClient.invalidateQueries({ queryKey: ['plans'] });
       queryClient.invalidateQueries({ queryKey: ['pendpost-health'] });
     } catch (err) {
-      // Map the server's developer-facing invalid_input message to the same
-      // friendly id hint (the hint says everything, so no "?"); any other failure is the
-      // plain create sentence with the server's raw line behind the "?".
-      setError(err.code === 'invalid_input' ? { text: t('firstRun.idHint'), raw: null } : humanizeAction(err, t, { fallbackKey: 'firstRun.error' }));
+      setError(humanizeAction(err, t, { fallbackKey: 'firstRun.error' }));
     } finally {
       setBusy(false);
     }
@@ -63,23 +47,23 @@ export default function FirstRunEmptyState({ onNavigate = () => {} }) {
       </div>
 
       <form onSubmit={submit} className={`space-y-2 rounded-2xl p-4 ${INNER_SURFACE}`}>
-        <label htmlFor="first-campaign-id" className={`block ${EYEBROW}`}>{t('firstRun.campaignLabel')}</label>
-        <p id="first-campaign-help" className="text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-400">{t('firstRun.idHelper')}</p>
+        <label htmlFor="first-campaign-name" className={`block ${EYEBROW}`}>{t('firstRun.campaignLabel')}</label>
         <div className="flex gap-2">
           <input
-            id="first-campaign-id"
-            value={id}
-            onChange={(e) => setId(e.target.value)}
+            id="first-campaign-name"
+            value={name}
+            maxLength={80}
+            onChange={(e) => setName(e.target.value)}
             placeholder={t('firstRun.campaignPlaceholder')}
             aria-invalid={Boolean(error)}
-            aria-describedby={error ? 'first-campaign-error' : 'first-campaign-help'}
-            className={`min-w-0 flex-1 rounded-xl border-0 px-3 py-2 text-sm ${INNER_SURFACE} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`}
+            aria-describedby={error ? 'first-campaign-error' : undefined}
+            className={`min-w-0 flex-1 rounded-xl border-0 px-3 py-2 text-sm ${INNER_SURFACE}`}
           />
           <button
             type="submit"
-            disabled={busy || !id.trim()}
+            disabled={busy || !name.trim()}
             aria-busy={busy}
-            className={`flex shrink-0 items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-sm font-bold text-white transition hover:bg-brand/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-brand-light dark:text-zinc-900 ${DISABLED_PRIMARY}`}
+            className={`flex shrink-0 items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-sm font-bold text-white transition hover:bg-brand/90 dark:bg-brand-light dark:text-zinc-900 ${DISABLED_PRIMARY}`}
           >
             {busy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
             {t('firstRun.createCampaign')}
@@ -104,7 +88,7 @@ export default function FirstRunEmptyState({ onNavigate = () => {} }) {
         <button
           type="button"
           onClick={() => onNavigate('setup')}
-          className={`group flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold transition hover:ring-1 hover:ring-brand/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${INNER_SURFACE}`}
+          className={`group flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold transition hover:ring-1 hover:ring-brand/40 ${INNER_SURFACE}`}
         >
           <Link2 size={14} className="shrink-0 text-brand dark:text-brand-light" aria-hidden="true" />
           <span className="flex-1">{t('firstRun.connectPlatform')}</span>

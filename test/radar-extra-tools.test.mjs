@@ -138,7 +138,7 @@ try {
   r = await asClient(() => setConfig({ ifRev: cfgNow().rev, actor: 'owner', set: { posting: { radar: { agent: { extraTools: tools } } } } }));
   ok(r.ok !== true && /Studio or by editing config\.json/.test(r.message || ''), 'actor:"owner" alone (what any MCP caller can type) cannot change extraTools');
   const rpc = await asClient(() => handleRpc({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'config_set', arguments: { ifRev: cfgNow().rev, actor: 'owner', set: { posting: { radar: { agent: { extraTools: tools } } } } } } }));
-  ok(JSON.stringify(rpc).includes('Studio or by editing config.json'), 'the MCP config_set face is refused too');
+  ok(rpc.result.isError && JSON.stringify(rpc).includes('An agent never counts as the owner'), 'the MCP config_set face is refused too');
   ok(cfgNow().posting.radar.agent.extraTools.length === 0, 'nothing was written by the refused calls');
   r = await asClient(() => setConfig({ ifRev: cfgNow().rev, actor: 'owner', set: { posting: { radar: { agent: { extraTools: ['mcp__pendpost__plan_delete_post'] } } } }, [CONFIG_OWNER_ACTION]: true }));
   ok(r.ok !== true && /reserved/.test(r.message || ''), 'even the verified owner cannot add a pendpost tool (specific refusal)');

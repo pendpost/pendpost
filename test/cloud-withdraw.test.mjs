@@ -31,7 +31,7 @@ const cloud = await import('../lib/cloud-client.mjs');
 const { setCloudEnabled } = await import('../lib/cloud-config.mjs');
 const { loadState, saveState } = await import('../lib/state.mjs');
 const { postRev, loadPlanStore } = await import('../lib/plans.mjs');
-const { cloudWithdrawReason, pruneCloudMarkers } = await import('../lib/scheduler.mjs');
+const { cloudWithdrawReason, pruneCloudMarkers, cloudHasJob } = await import('../lib/scheduler.mjs');
 
 let pass = 0;
 const ok = (cond, msg) => { assert.ok(cond, msg); console.log(`  ok - ${msg}`); pass += 1; };
@@ -40,6 +40,7 @@ const ok = (cond, msg) => { assert.ok(cond, msg); console.log(`  ok - ${msg}`); 
 // 'ok' (withdraws everything except the ids in `firing`).
 let withdrawMode = 'ok';
 const firing = new Set();
+const fired = new Set(); // the cloud already posted these
 const calls = [];
 global.fetch = async (input, opts = {}) => {
   const url = String(input);
@@ -60,8 +61,9 @@ global.fetch = async (input, opts = {}) => {
     if (withdrawMode === 'missing') return json({ error: 'not found' }, 404);
     const ids = JSON.parse(body || '{}').jobIds || [];
     return json({
-      withdrawn: ids.filter((id) => !firing.has(id)),
-      skipped: ids.filter((id) => firing.has(id)).map((jobId) => ({ jobId, reason: 'state_firing' })),
+      withdrawn: ids.filter((id) => !firing.has(id) && !fired.has(id)),
+      skipped: ids.filter((id) => firing.has(id)).map((jobId) => ({ jobId, reason: 'state_firing' }))
+        .concat(ids.filter((id) => fired.has(id)).map((jobId) => ({ jobId, reason: 'state_done' }))),
     });
   }
   return json({ error: 'not found' }, 404);
@@ -214,6 +216,26 @@ try {
   await cloud.pushApprovedJobs();
   ok(withdrawCalls().length === 1 && lastWithdrawIds().join() === jobId('rel', 'keep'), 'the next push withdraws it');
   ok(!('cloudWithdrawPending' in loadState()), 'and the pending entry clears');
+
+  // ---- the cloud already posted it, then the post is edited: never a second time from here ---
+  // (critic, 29.12.2026: an own text for LinkedIn set after the cloud fired went out twice.)
+  fired.add(jobId('rel', 'edit'));
+  r = await w.updatePost({ campaign: 'rel', postId: 'edit', ifRev: postRev(raw('rel', 'edit')), fields: { caption: 'edited after the cloud fired' }, actor: 'owner' });
+  ok(r.ok, 'a post the cloud already fired is edited here');
+  await cloud.pushApprovedJobs();
+  s = loadState();
+  ok((s.cloudEverAcked || {})['rel:edit:x']?.done === true && cloudHasJob(s, 'rel', 'edit', 'x'), 'state_done: the record that the cloud had the job stays, so the claim gate still asks first');
+  ok(!(s.cloudAccepted || {})['rel:edit:x'], 'the open ack is settled');
+  calls.length = 0;
+  await cloud.pushApprovedJobs();
+  ok(withdrawCalls().length === 0, 'and it is not asked again on every push');
+  fired.clear();
+  await w.approvePost({ campaign: 'rel', postId: 'edit', actor: 'owner' });
+  await cloud.pushApprovedJobs();
+  await w.updatePost({ campaign: 'rel', postId: 'edit', ifRev: postRev(raw('rel', 'edit')), fields: { caption: 'edited once more' }, actor: 'owner' });
+  calls.length = 0;
+  await cloud.pushApprovedJobs();
+  ok(withdrawCalls().length === 1, 'a new ack counts as an open job again: the next edit is withdrawn');
 
   // ---- the plan store still reads (sanity) ----------------------------------------------
   ok(!loadPlanStore().manifestError, 'the plan store reads clean throughout');

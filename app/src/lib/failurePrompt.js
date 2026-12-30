@@ -22,7 +22,7 @@
 //   2. agentPrompt: the ready-to-paste brief for that agent. The engine's raw words, the
 //      attempts and the validator findings, never a credential: redactSecrets scrubs every
 //      string that goes in.
-import { failureKey } from './failureCopy.js';
+import { failureKey, MEDIA_URL_DEAD_MARK } from './failureCopy.js';
 
 // The failure keys (lib/failureCopy.js failureKey) that mean "the platform or the network
 // stumbled": the same request can land on a later try. Mirrors lib/publish-hold.mjs
@@ -32,14 +32,13 @@ const RETRY_KEYS = new Set([
   'failure.pendingCheck', 'failure.unconfirmed', 'failure.cloudUnanswered',
   // YouTube's daily upload limit resets on its own: a retry after the reset lands it.
   'failure.uploadLimit',
+  // No platform refused anything: pendpost held it for the owner, and Try again is the answer.
+  'failure.lateHeld',
 ]);
 // The platform named the post's own media or size: an edit is the fix.
 const CONTENT_KEYS = new Set(['failure.media', 'failure.tooLarge']);
 const RECONNECT_KEYS = new Set(['failure.expired', 'failure.scope']);
 const SETUP_KEYS = new Set(['failure.apiDisabled', 'failure.notConfigured', 'failure.keyInvalid', 'failure.relaysDown', 'issue.notConnected']);
-// lib/public-media.mjs MEDIA_URL_DEAD_MARK: a probe-confirmed dead public media link. The
-// re-mirror fixes it and the held post's Try again is then the right verb (publish-hold.mjs).
-const MEDIA_URL_DEAD_MARK = 're-mirror the render or set imageUrl';
 
 // The sentences that only restate the status ("rejected the post as invalid" for any 400):
 // they guess a cause the platform never named, so the banner shows the raw words instead. A
@@ -55,6 +54,7 @@ export function genericFailure(failure) {
 // Can a retry plausibly land this failure? (The footer offers "Try again" only then.)
 export function retryPlausible(failure) {
   if (!failure) return false;
+  // A dead public image link: putting the image online fixes it, and Try again is then right.
   if (String(failure.message || '').includes(MEDIA_URL_DEAD_MARK)) return true;
   return RETRY_KEYS.has(failureKey({ message: failure.message, code: failure.code, haltCode: failure.haltCode }));
 }

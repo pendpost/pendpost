@@ -125,7 +125,8 @@ try {
     const want = `npx -y pendpost connect ${p.platform}`;
     assert.ok(p.connectAction.startsWith(`${want} `) || p.connectAction === want || p.connectAction.startsWith(`${want} --`), `${p.platform}: npx connectAction (${p.connectAction})`);
     assert.ok(p.connectAction.endsWith(`--root ${WS}`), `${p.platform}: npx connectAction carries --root (${p.connectAction})`);
-    assert.ok(p.validation.fix === p.connectAction, `${p.platform}: validation.fix is the npx command`);
+    assert.ok(p.validation.command === p.connectAction, `${p.platform}: validation.command is the npx command`);
+    assert.ok(/Setup/.test(p.validation.fix) && !/npx |node /.test(p.validation.fix), `${p.platform}: validation.fix names the place in the Studio, never a command`);
     const secret = p.missing.find((x) => x.kind === 'secret');
     assert.ok(secret && secret.action === p.connectAction, `${p.platform}: missing[].action is the npx command`);
     for (const s of (p.playbook && p.playbook.steps) || []) {
@@ -135,12 +136,12 @@ try {
       assert.ok(v && resolveLane(v[2]), `${p.platform}: playbook step names a lane the bin accepts (${s.cli})`);
     }
   }
-  ok(npxForm.platforms.length === 14, 'npx style: connectAction, validation.fix, missing action and playbook cli are npx commands for all 14 lanes');
+  ok(npxForm.platforms.length === 14, 'npx style: connectAction, validation.command, missing action and playbook cli are npx commands for all 14 lanes');
   ok(npxForm.agent.playbook.steps[0].cli === 'claude setup-token', 'npx style: the agent playbook `claude setup-token` passes through');
-  ok(npxForm.notify.telegram.fix.startsWith('npx -y pendpost connect telegram'), 'npx style: the notify fix is the npx command');
+  ok(npxForm.notify.telegram.command.startsWith('npx -y pendpost connect telegram'), 'npx style: the notify command is the npx command');
   const acct = accountStatus();
-  ok(/Not connected - npx -y pendpost connect linkedin --root /.test(acct.linkedin.hint), 'npx style: accounts hint carries the npx command');
-  ok(/npx -y pendpost run nostr keygen --save --root .*, then npx -y pendpost connect nostr/.test(acct.nostr.hint), 'npx style: nostr hint renders keygen as run and auth as connect');
+  ok(/^npx -y pendpost connect linkedin --root /.test(acct.linkedin.command) && !/npx /.test(acct.linkedin.hint), 'npx style: accounts command carries the npx command');
+  ok(/npx -y pendpost run nostr keygen --save --root .* && npx -y pendpost connect nostr/.test(acct.nostr.command), 'npx style: nostr command renders keygen as run and auth as connect');
   const { PLAYBOOKS } = await import('../lib/playbooks.mjs');
   ok(/^node scripts\/linkedin-social\.mjs auth/.test(PLAYBOOKS.linkedin.steps.find((s) => s.cli).cli), 'the PLAYBOOKS source keeps the canonical node form');
 

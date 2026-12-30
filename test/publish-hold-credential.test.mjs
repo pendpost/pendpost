@@ -173,6 +173,11 @@ try {
   ok(Boolean(getPost('x-cred').publishHold) && Boolean(getPost('x-dup').publishHold) && Boolean(getPost('li-cred').publishHold), 'all three posts start held');
   ok(getPost('x-cred').lastFailure?.recovery === 'reconnect', 'the held X post asks for a reconnect');
 
+  // A suspended Mastodon account (28.12.2026): a 403, but the ACCOUNT is off, so it parks at once.
+  const disabled = row('engine_failure', 'Mastodon POST /api/v1/statuses: HTTP 403 - Your login is currently disabled', 'mastodon');
+  ok(isCredentialFailure(disabled), 'a disabled account counts as a credential failure (first-strike park, released by a passing recheck)');
+  ok(!isCredentialFailure(row('engine_failure', 'Mastodon POST /api/v1/statuses: HTTP 403 - This action is not allowed', 'mastodon')), 'a plain 403 does not');
+
   await probeAll({ platform: 'x' }); // background-style (not forced): never releases
   ok(Boolean(getPost('x-cred').publishHold), 'an unforced (background) probe does not release a credential hold');
 

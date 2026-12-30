@@ -1,5 +1,4 @@
 import { render, screen } from '@testing-library/react';
-import { openSelect } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -8,9 +7,9 @@ import { TooltipProvider } from '../ui/Tooltip.jsx';
 import { ConfirmProvider } from '../ui/confirm.jsx';
 import { I18nProvider } from '../../lib/i18n.js';
 
-// US-CFG-12: on a brand-new project the Composer campaign <select> is empty, so
+// US-CFG-12: on a brand-new project the Composer campaign field is empty, so
 // `campaign` is '' and createPost('', ...) silently fails. save() must refuse and
-// surface an error instead, and the select must show a placeholder so the empty
+// surface an error instead, and the field must show a placeholder so the empty
 // state is visible.
 const createPost = vi.fn(() => Promise.resolve({ ok: true }));
 
@@ -53,12 +52,12 @@ describe('Composer campaign guard (US-CFG-12)', () => {
     expect(createPost).not.toHaveBeenCalled();
   });
 
-  it('offers a disabled placeholder option in the campaign select', () => {
+  it('says what is missing in the field and offers a new campaign there', async () => {
     renderCreate([]);
-    const select = screen.getByLabelText('Campaign');
-    const placeholder = openSelect(select).querySelector('[role="option"][data-value=""]');
-    expect(placeholder).toBeTruthy();
-    expect(placeholder).toHaveAttribute('aria-disabled', 'true');
+    const field = screen.getByLabelText('Campaign');
+    expect(field).toHaveTextContent('Select a campaign');
+    await userEvent.click(field);
+    expect(screen.getByRole('textbox', { name: 'Name of the new campaign' })).toBeInTheDocument();
   });
 
   it('moves focus to the campaign select when the no-campaign guard fires', async () => {

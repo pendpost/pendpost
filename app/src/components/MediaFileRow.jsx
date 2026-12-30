@@ -91,7 +91,7 @@ function defaultTip(mode, fate, t) {
 
 const GLYPH_BTN = cn(
   'grid h-[26px] w-[30px] place-items-center rounded-[7px] transition',
-  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:cursor-wait',
+  'disabled:cursor-wait',
   TAP_TARGET_Y,
 );
 const GLYPH_IDLE = 'text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-700/70 dark:hover:text-zinc-50';
@@ -230,7 +230,7 @@ function Outcome({ short, sentence, gone }) {
           type="button"
           aria-describedby={descId}
           className={cn(
-            'inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1 text-xs text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-300',
+            'inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1 text-xs text-zinc-600 dark:text-zinc-300',
             TAP_TARGET_Y,
           )}
         >

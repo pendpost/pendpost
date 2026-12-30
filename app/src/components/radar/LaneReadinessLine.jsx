@@ -3,68 +3,26 @@ import { engageProbe, engageConfirmHandle, resumeLane, errReason } from '../../l
 import { fmtTime, replyLaneState } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
 import useRecheck from '../../lib/useRecheck.js';
-import { Copy, Check, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { BTN_QUIET, TAP_TARGET } from '../ui/recipes.js';
 import InfoTip from '../ui/InfoTip.jsx';
+import LaneSignIn from './LaneSignIn.jsx';
+import { ConnectModal } from '../ConnectPanel.jsx';
 
 // The lane's Setup card for the "Not connected · Connect" state line. API lanes with a real
 // Setup ceremony live here; browser-login / env-only lanes (bluesky, hackernews, quora)
 // deliberately do NOT - a Connect deep-link to a card that does not exist is a dead end, so
-// those route to their own honest line instead (env hint tooltip for bluesky, "Check again" for the
-// Chrome-login lanes).
+// Bluesky connects in a window right here, and the Chrome-login lanes get a "Sign in" button.
 export const SETUP_LANE = { x: 'x', youtube: 'youtube', linkedin: 'linkedin', instagram: 'meta', mastodon: 'mastodon', nostr: 'nostr', reddit: 'reddit' };
 
-// Bluesky is the one reply lane with no Setup card: its credential is the handle plus an app
-// password in the local .env (scripts/bluesky-social.mjs reads both). The not-connected line
-// names the variables behind its "?", never a dead Connect. BLUESKY_ENV_VARS is the one list
-// the Radar notice's detail and the copied .env lines read too.
-export const BLUESKY_ENV_VAR = 'BLUESKY_APP_PASSWORD';
-export const BLUESKY_ENV_VARS = ['BLUESKY_IDENTIFIER', BLUESKY_ENV_VAR];
-const BLUESKY_ENV_LINES = BLUESKY_ENV_VARS.map((name) => `${name}=`).join('\n');
-
-// The ONE way out for a not-connected Bluesky lane, wherever it shows (the Radar notice and
-// this line, so the Settings ledger row too): copy the two ready-to-fill .env lines. Its own
-// state is idle | copied | failed - a clipboard refusal never reads as success. The caller
-// passes the recipe that fits its row (the notice's inline link, the ledger's quiet button).
-export function CopyEnvLinesButton({ className }) {
-  const t = useT();
-  const [state, setState] = useState('idle');
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(BLUESKY_ENV_LINES);
-      setState('copied');
-    } catch {
-      setState('failed');
-    }
-    setTimeout(() => setState('idle'), 1800);
-  };
-  return (
-    <button type="button" onClick={copy} className={className} aria-live="polite">
-      {state === 'copied'
-        ? <><Check size={11} className="inline" aria-hidden="true" /> {t('radar.source.bluesky.copied')}</>
-        : state === 'failed'
-          ? t('radar.source.bluesky.copyFailed')
-          : <><Copy size={11} className="inline" aria-hidden="true" /> {t('radar.source.bluesky.copy')}</>}
-    </button>
-  );
-}
-
 // ONE presentational unit for "what is this reply lane's state and the single action that
-// moves it" - extracted from AutonomyLedger's PlatformRow so the Radar automation strip and
-// the ledger tell the SAME truth in the SAME words (the reason -> line + action mapping used
-// to live only in the ledger). It owns its own probe/confirm/resume in-flight state; the
+// moves it" - for the network list in Radar's settings (radar/RespondSettings.jsx) and the notices on the
+// Radar page, so both tell the SAME truth in the SAME words. It owns its own probe/confirm/resume in-flight state; the
 // caller supplies the runtime and an onRefresh to re-pull the reads a verb changes.
-//
-// `copyOnly` (Radar strip only): a connected lane whose capability is copy-draft, never
-// auto-reply (X without Enterprise, LinkedIn, Instagram). It says so plainly and offers no
-// arm action - the capability truth the owner needs before "Turn on auto-reply".
-//
-// A machine label never sits inline, in the Radar strip or the Settings ledger alike:
-// Bluesky's env-var hint (the variable names) sits behind the InfoTip "?" after its plain
-// "Not connected", so both surfaces show the same words at the same disclosure level.
-export default function LaneReadinessLine({ lane, label, runtime = {}, copyOnly = false, clientName = '', onNavigate, onRefresh }) {
+export default function LaneReadinessLine({ lane, label, runtime = {}, clientName = '', onNavigate, onRefresh }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
   // TRUE only while a probe request is genuinely in flight. "Checking…" is never the resting
   // state of a lane nobody probed - that state is "Not checked yet" with a control that ends it.
   const [probing, setProbing] = useState(false);
@@ -74,10 +32,6 @@ export default function LaneReadinessLine({ lane, label, runtime = {}, copyOnly 
   // useRecheck holds the spinner for the minimum and dates a repeated identical answer.
   const check = useRecheck();
   const [probed, setProbed] = useState(null); // null | { at, failed }
-
-  if (copyOnly) {
-    return <span className="text-zinc-500 dark:text-zinc-400">{t('radar.engage.auto.lane.copyOnly')}</span>;
-  }
 
   // The word comes from the ONE judge (lib/format.js replyLaneState), the same call the Radar
   // lane list makes, so a lane never reads "Not connected" on one surface and "Not checked yet"
@@ -124,10 +78,9 @@ export default function LaneReadinessLine({ lane, label, runtime = {}, copyOnly 
     </button>
   );
   const checkAgain = probeButton('autonomy.engage.lane.checkAgain');
+  const signInButton = <LaneSignIn lane={lane} label={label} disabled={busy} checked={Boolean(probed)} />;
 
   let line = null;
-  // A line that holds the InfoTip "?" wraps with a 24px row gap (see the return below).
-  let hasInfo = false;
   if (state === 'ready') {
     line = <span>{t('autonomy.engage.lane.ready')}</span>;
   } else if (state === 'cooling_down') {
@@ -143,31 +96,19 @@ export default function LaneReadinessLine({ lane, label, runtime = {}, copyOnly 
       </>
     );
   } else if (state === 'not_logged_in') {
-    line = <><span>{t('autonomy.engage.lane.notLoggedIn', { platform: label })}</span>{checkAgain}</>;
+    line = <><span>{t('autonomy.engage.lane.notLoggedIn')}</span>{signInButton}{checkAgain}</>;
   } else if (state === 'wrong_account') {
-    line = <><span>{t('autonomy.engage.lane.wrongAccount', { other: runtime.handleSeen || '', platform: label, client: clientName })}</span>{checkAgain}</>;
+    line = <><span>{t('autonomy.engage.lane.wrongAccount', { other: runtime.handleSeen || '', client: clientName })}</span>{signInButton}{checkAgain}</>;
   } else if (state === 'no_credential') {
-    // A lane with a Setup ceremony gets a Connect deep-link; bluesky (env-only) names its
-    // variable; any other credential-less lane says so without a control that would fail.
-    if (SETUP_LANE[lane]) {
+    // A lane with a Setup card opens it; Bluesky has none and connects in a window right here;
+    // any other credential-less lane says so without a control that would fail.
+    if (SETUP_LANE[lane] || lane === 'bluesky') {
       line = (
         <>
           <span>{t('autonomy.engage.lane.noCredential')}</span>
-          <button type="button" onClick={() => onNavigate?.('setup', SETUP_LANE[lane])} className={`${BTN_QUIET} ${TAP_TARGET}`}>
+          <button type="button" onClick={() => (SETUP_LANE[lane] ? onNavigate?.('setup', SETUP_LANE[lane]) : setConnectOpen(true))} className={`${BTN_QUIET} ${TAP_TARGET}`}>
             {t('autonomy.engage.lane.connect')}
           </button>
-        </>
-      );
-    } else if (lane === 'bluesky') {
-      // No Setup card: the variable names sit behind the visible "?" (hover, tap, keyboard),
-      // and the row's one move is the Radar notice's own - copy the .env lines to fill in.
-      hasInfo = true;
-      line = (
-        <>
-          <InfoTip label={t('radar.source.bluesky.envHint', { name: BLUESKY_ENV_VARS.join(', ') })}>
-            <span>{t('autonomy.engage.lane.noCredential')}</span>
-          </InfoTip>
-          <CopyEnvLinesButton className={`${BTN_QUIET} ${TAP_TARGET}`} />
         </>
       );
     } else {
@@ -195,11 +136,10 @@ export default function LaneReadinessLine({ lane, label, runtime = {}, copyOnly 
 
   return (
     <>
-      {/* Row gap only exists once the line wraps (a narrow Settings column at 375px). The "?"
-          glyph's 44px box reaches 22px below its centre, and the action that wraps under it
-          reaches 8px above its own 28px face: a 24px gap lets the two boxes meet instead of the
-          action covering the lower half of the "?" (measured 44x26 before). */}
-      <span className={`flex flex-wrap items-center gap-x-2 ${hasInfo ? 'gap-y-6' : 'gap-y-1'}`}>{line}</span>
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">{line}</span>
+      {connectOpen ? (
+        <ConnectModal lane={lane} onClose={() => setConnectOpen(false)} onConnected={() => { setConnectOpen(false); probe(); }} />
+      ) : null}
       {/* One plain sentence; the server's raw line rides the shared "?" only, never inline. A
           repeated identical probe failure carries the dated "checked again" line. */}
       {err ? (

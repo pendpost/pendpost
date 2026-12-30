@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
+import pdfjsAssets from './pdfjs-assets.mjs';
 
 // Dev server proxies API + media to the pendpost server on 8090 (the live daemon) by
 // default; the production build is served by the pendpost server itself. `npm run dev:live`
@@ -10,7 +11,7 @@ const API_TARGET = process.env.VITE_API_TARGET || 'http://127.0.0.1:8090';
 const resolve = (p) => fileURLToPath(new URL(p, import.meta.url));
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), pdfjsAssets()],
   server: {
     port: 5179,
     proxy: {

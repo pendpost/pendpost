@@ -147,6 +147,10 @@ try {
   ok(tick.ran === true && tick.mode === 'dry_run', 'the tick ran in dry-run mode');
   ok(tick.executed === 1, 'it executed the one due row');
   ok(tick.done === 0, 'and nothing was marked done - a dry run posts nothing');
+  const { engageOverview } = await import('../lib/engage.mjs');
+  const dry = engageOverview().dry;
+  ok(dry.length === 1 && dry[0].id === 'dry-1' && dry[0].text && dry[0].lane && 'to' in dry[0], 'the owner can read what would have gone out today');
+  ok(Object.keys(dry[0]).sort().join() === 'at,id,lane,text,to', 'and nothing else of the row is handed out');
   const after = listActions({});
   const row = after.find((r) => r.id === 'dry-1');
   ok(row.status === 'dry_run', 'the row landed status "dry_run"');

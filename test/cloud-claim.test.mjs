@@ -34,7 +34,7 @@ fs.writeFileSync(path.join(WS, 'data', 'plans', 'active-plans.json'), JSON.strin
 fs.writeFileSync(path.join(WS, 'data', 'media', 'clip.mp4'), Buffer.from([0, 0, 0, 0x1c, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]));
 fs.writeFileSync(path.join(WS, '.env'), 'PENDPOST_CLOUD_API_KEY=ppc_test_secret_abcdef0123456789\n');
 
-const { createCampaign, createPost, approvePost } = await import('../lib/writes.mjs');
+const { createCampaign, createPost, approvePost, reschedulePost } = await import('../lib/writes.mjs');
 const { loadPlanStore } = await import('../lib/plans.mjs');
 const { activeClientId } = await import('../lib/multi-client.mjs');
 const { setBrandAlwaysOn } = await import('../lib/cloud-config.mjs');
@@ -72,6 +72,8 @@ function installFetch() {
       claimCalls.push(body);
       if (body.action === 'acquire') {
         if (mode === 'denied') return json({ granted: false, consumed: false, externalId: null, holder: 'cloud' });
+        // What the cloud answers for a fire that was cut off (pendpost-cloud publish-claims.ts).
+        if (mode === 'interrupted' && !body.confirmedAt) return json({ granted: false, consumed: false, externalId: null, holder: 'cloud', interrupted: true });
         if (mode === 'consumed') return json({ granted: false, consumed: true, externalId: 'IG_FROM_CLOUD_CLAIM', holder: 'cloud' });
         return json({ granted: true, consumed: false, externalId: null, holder: 'local' });
       }
@@ -167,6 +169,48 @@ try {
   ok(t4.ran.some((r) => r.postId === 'p-granted' && r.lane === 'meta'), 'the granted fire went through the normal local dispatch');
   const consume = claimCalls.find((cl) => cl.action === 'consume' && cl.claimKey === `${CLIENT}:${CAMP}:p-granted:meta`);
   ok(Boolean(consume), 'a successful backstop fire CONSUMES the claim (the cloud then records done-idempotent)');
+
+  // --- (4b) the cloud was cut off while it published: held for the owner, never sent blind ---
+  await addApprovedReel('p-cut');
+  claimModes.set('p-cut', 'interrupted');
+  for (let i = 0; i < 2; i += 1) {
+    const t = await runDueExclusive('scheduler');
+    ok(!t.ran.some((r) => r.postId === 'p-cut' && r.ok), `cut-off tick ${i + 1}: nothing is sent from here`);
+  }
+  ok(readPost('p-cut').publishHold?.code === 'publish_unconfirmed' && /may be live/.test(readPost('p-cut').publishHold.message), 'the post says that it may be live and waits for the owner');
+  ok(getActivity(80).filter((e) => e.postId === 'p-cut' && e.errorCode === 'publish_unconfirmed').length === 1, 'one activity row, not one per tick');
+  const retry = (over) => reschedulePost({ campaign: CAMP, postId: 'p-cut', scheduledAt: readPost('p-cut').scheduledAt, actor: 'owner', ...over });
+  await retry({ actor: 'agent:a', confirm: true });
+  ok(readPost('p-cut').publishHold, 'an agent cannot release it');
+  const asks = await retry({});
+  ok(asks.code === 'needs_confirm' && !/Facebook|the Page/.test(asks.message), `the owner is asked first, without naming Facebook (${asks.message})`);
+  ok((await retry({ confirm: true })).ok, 'the owner looked and sends it again');
+  seedOldAck('p-cut'); // the retry hands the job to the cloud again, so its 20 minutes start anew
+  await runDueExclusive('scheduler');
+  ok(readPost('p-cut').status === 'posted', 'it goes out once the owner has looked');
+  ok(claimCalls.some((cl) => cl.action === 'acquire' && cl.claimKey.includes(':p-cut:') && Date.parse(cl.confirmedAt) > 0), 'and the cloud is told when');
+
+  // --- (4c) always-on is switched off after the cut-off: still no blind second send ---
+  await addApprovedReel('p-off');
+  claimModes.set('p-off', 'interrupted');
+  setBrandAlwaysOn(activeClientId(), false);
+  await runDueExclusive('scheduler');
+  ok(readPost('p-off').status !== 'posted' && readPost('p-off').publishHold?.code === 'publish_unconfirmed', 'always-on off: a post the cloud was cut off on waits for the owner too');
+  setBrandAlwaysOn(activeClientId(), true);
+
+  // --- (4d) the owner's answer about one network does not open another ---
+  await addApprovedReel('p-two');
+  claimModes.set('p-two', 'interrupted');
+  const planFile = path.join(WS, 'data', 'plans', CAMP, 'post-plan.json');
+  const doc = JSON.parse(fs.readFileSync(planFile, 'utf8'));
+  doc.posts.find((p) => p.id === 'p-two').publishHold = { at: new Date().toISOString(), lane: 'x', code: 'publish_unconfirmed', message: 'x' };
+  fs.writeFileSync(planFile, JSON.stringify(doc));
+  const two = (extra) => reschedulePost({ campaign: CAMP, postId: 'p-two', scheduledAt: readPost('p-two').scheduledAt, actor: 'owner', ...extra });
+  ok(/on X went live/.test((await two({})).message), 'the question names the network it is about');
+  await two({ confirm: true });
+  seedOldAck('p-two');
+  await runDueExclusive('scheduler');
+  ok(readPost('p-two').status !== 'posted' && readPost('p-two').publishHold?.lane === 'instagram', 'a yes about X leaves Instagram waiting, with a question of its own');
 
   // --- (5) incident replay: a held claim outlasts the grace across many ticks --------
   // 2026-10-22: the Mac logged 'held live by cloud' every minute while the cloud ran its

@@ -1,6 +1,6 @@
 # Dependabot configuration for pendpost.
 # The root package has zero runtime dependencies and no lockfile, so it has no
-# npm entry here. Only the app/ and web/ sub-packages and the GitHub Actions
+# npm entry here. Only the app/, web/ and desktop sub-packages and the GitHub Actions
 # workflows are tracked. All pull requests target the develop integration trunk.
 version: 2
 updates:
@@ -58,6 +58,16 @@ updates:
       # astro toolchain supports 7.
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
+
+  # The Linux and Windows desktop shell (Electron): security updates matter here.
+  - package-ecosystem: npm
+    directory: "/packaging/desktop/electron"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    labels:
+      - dependencies
+    target-branch: develop
 
   - package-ecosystem: github-actions
     directory: "/"

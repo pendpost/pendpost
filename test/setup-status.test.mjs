@@ -74,7 +74,7 @@ try {
   ok(metaSecret && /setup-system-user/.test(metaSecret.action), 'meta lists its missing secret with the exact CLI connectAction (never a config write)');
   // PENDPOST_MODE=mock with NO creds -> EVERY validation.state is 'unproven', never 'failed'.
   ok(s.platforms.every((p) => p.validation && p.validation.state === 'unproven'), 'mock + no creds: every validation.state is unproven (no/partial/forced-mock is NEVER failed)');
-  ok(meta0.validation.fix && /setup-system-user/.test(meta0.validation.fix), 'an unproven lane with no credential points its fix at the connectAction');
+  ok(/open Setup/i.test(meta0.validation.fix) && /setup-system-user/.test(meta0.validation.command), 'an unproven lane with no credential points its fix at Setup, the command rides beside it');
   // BETA honesty: reddit/pinterest/tiktok/gbp are built but not live-proven (beta:true);
   // a live-verified lane (telegram) is beta:false. The wave-2 static lanes
   // (mastodon/wordpress/ghost/nostr) flip to beta:false with their sandbox proof.
@@ -105,7 +105,7 @@ try {
   const liFail = byPlatform(s).linkedin;
   ok(liFail.validation.state === 'failed', 'creds present + {ok:false} probe is failed (only reachable WITH creds)');
   ok(s.ready === false, 'a failed lane is not ready');
-  ok(/re-run/.test(liFail.validation.fix) && /linkedin-social\.mjs auth/.test(liFail.validation.fix), 'a failed lane fix names a re-run of the connectAction');
+  ok(/connect it again/.test(liFail.validation.fix) && /linkedin-social\.mjs auth/.test(liFail.validation.command), 'a failed lane fix says to connect again in Setup');
   ok(liFail.validation.detail === 'Token inactive', 'validation.detail mirrors the probe detail by reference');
 
   // ===== (5) explicit skip via config_set -> skipped, not incomplete; validation.state skipped =====
@@ -175,15 +175,15 @@ try {
   setEnv(['LINKEDIN_ACCESS_TOKEN=ey_fake_li_token', 'LINKEDIN_ORG_URN=urn:li:organization:1', 'META_PAGE_TOKEN=fake_page_token', 'META_PAGE_ID=12345']);
   let n = setupStatus().notify.telegram;
   ok(n.status === 'incomplete' && n.laneConnected === false, 'with no Telegram lane the push hint is incomplete');
-  ok(/telegram-social\.mjs auth/.test(n.fix), 'and the fix names connecting the lane first, not the owner-chat ceremony');
+  ok(/choose Telegram/.test(n.fix) && /telegram-social\.mjs auth/.test(n.command), 'and the fix names connecting the lane first, not the owner-chat ceremony');
 
   setEnv(['LINKEDIN_ACCESS_TOKEN=ey_fake_li_token', 'LINKEDIN_ORG_URN=urn:li:organization:1', 'META_PAGE_TOKEN=fake_page_token', 'META_PAGE_ID=12345', 'TELEGRAM_BOT_TOKEN=123:AA-fake', 'TELEGRAM_CHANNEL_ID=@brand']);
   n = setupStatus().notify.telegram;
   ok(n.laneConnected === true && n.chatConfigured === false && n.status === 'incomplete', 'a connected lane with no owner chat is still incomplete');
-  ok(/owner-chat --client/.test(n.fix), 'and NOW the fix is the owner-chat ceremony, named with its client flag');
+  ok(/bell/.test(n.fix) && /owner-chat --client/.test(n.command), 'and NOW the fix is the bell, the command named with its client flag');
   ok(setupStatus().ready === readyBefore, 'a missing push never changes ready (it is a hint, not a lane)');
 
-  const wrote = setConfig({ ifRev: getConfig().rev, actor: 'owner', set: { posting: { notify: { telegramChatId: '987654321' } } } });
+  const wrote = setConfig({ ifRev: getConfig().rev, actor: 'owner', [(await import('../lib/config.mjs')).CONFIG_OWNER_ACTION]: true, set: { posting: { notify: { telegramChatId: '987654321' } } } });
   assert.ok(wrote.ok, `setConfig notify: ${JSON.stringify(wrote)}`);
   n = setupStatus().notify.telegram;
   ok(n.status === 'connected' && n.connected === true && n.fix === null, 'both halves present = connected, with nothing left to fix');

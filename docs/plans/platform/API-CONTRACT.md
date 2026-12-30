@@ -46,6 +46,14 @@ request, response or log - the dashboard sends only `{ fromClient, provider }`, 
 one deliberate crossing of per-client credential isolation, owner-initiated and
 agent-unreachable.
 
+`POST /api/agent/login` (with its status twin `GET /api/agent/login`) is the same ceremony
+without a terminal: after the owner's click pendpost runs the one fixed command
+`claude setup-token` (`lib/agent-login.mjs`) and stores what it prints. The answer is only
+`{ state, code, authUrl, at }`, never the token and never a line the program printed. On
+macOS and Linux only; `setup.agent.login` on `pendpost_health` says whether it can run here.
+`POST /api/engage/login` opens a platform's sign-in page in pendpost's own Chrome profile for
+the owner to sign in by hand. Both are OPERATOR-ONLY: they act on the owner's screen.
+
 `POST /api/radar/draft-comparison` (`radar_draft_comparison`) is the SPAWNED CHILD's tool, not an
 operator surface (spec 42 S7). The operator presses "Draft it" on a Radar backlog row, which calls
 `POST /api/radar/comparison-draft` (`radar_agent_comparison`, GUI-reachable); that spawns their agent,
@@ -109,6 +117,13 @@ it): a `scheduledAt` that is a different instant (use `reschedule`), and `execut
 (use `unschedule`). The stored values sent back unchanged pass.
 `POST .../approve` (`approve_post`) never moves such a post either: when its slot has passed, anything
 but `late: "now"` answers `late_choice` with `nextSlot: null` and `choices: ["now"]`.
+`approve` also takes an optional `ifRev` (the revision the approver has on screen): if the plan is at another one, it
+answers `stale_write` and approves nothing.
+
+Many posts at once (both off until the owner switches them on, `posting.beta.bulkImport`, `posting.beta.bulkEdit`):
+`POST /api/import` and `POST /api/bulk-edit` take `check: true` (writes nothing) and an id made by the caller, `importId`
+or `changeId`. The same id sent again gets the first answer (`repeated: true`) and writes nothing twice, so a caller whose
+answer was lost may send again. The `/undo` routes take the same id.
 
 `POST /api/plans/<campaign>/posts` (`plan_create_post`) and
 `PATCH /api/plans/<campaign>/posts/<postId>` (`plan_update_post`) take the post field `language`
@@ -131,6 +146,47 @@ any dot directory, uploaded as a caption track after the video) and `captionLang
 that track, `en` when unset; independent of `language`). Until 2026-12-11 create validated both and
 then dropped them (they were missing from the create whitelist), so only a PATCH stored them. Create
 stores them now, and the read DTO returns both (`null` when unset).
+
+The calendar (2026-12-28, `lib/slots.mjs` holds the rules, `docs/ux/calendar-frame.md` the paths).
+All of it is client bound (`clientId`):
+
+- `GET /api/slots` (`plan_next_slot`): query `campaign`, `postId`, `platforms` (comma list), `after`,
+  `date` with `days` (1 to 42), `strict=1`. Answer `{ ok, at: ISO|null, source: campaign|project|first,
+  timeZone, reason?, clash?, slots?: [{ at, taken: null | { campaign, postId, title, platforms } }] }`.
+  `clash` answers `after`: who holds that minute already.
+- `POST /api/slots/moves` (also `plan_next_slot`, with `posts`): `{ posts: [{ campaign, postId }], mode: next|days|date,
+  days?, date?, forward? }`. Says where the posts WOULD go and writes nothing:
+  `{ ok, moves: [{ campaign, postId, from, scheduledAt, spread? }], skipped, spread }`.
+- `POST /api/slots/keep` (`plan_keep_both`): `{ campaign, postId, other: { campaign, postId }, actor }`.
+  The pair is quiet until one of the two times changes.
+- `GET /api/slots/times` (`posting_times`): query `networks` (comma list). `{ ok, project, on: { slots, bestTime }, timeZone,
+  firstTime, agentMayChange, campaignsMayKeepTheirs, networks: [{ network, source: fixed|project|first, guess?, times:
+  { "HH:MM": ["mon", ...] }, perWeek, best? }] }`. `best` is `{ time, ratio, posts }` or `{ silent: true, why }`, with
+  `measured`, `need` and `byTime`. `disabled` (409) while both betas are off.
+- `POST /api/slots/times` (`posting_times_set`): `{ network, set | days | rows, actor }` or `{ changes: [...], actor }`. `set` changes only
+  the times it names (`[]` takes one away), `days` only the days it
+  names (`{ "17:30": { add: ["tue"], remove: ["thu"] } }`, what the Studio sends and `undo` is made of), `rows` all of the network, `rows: null` goes by its posts again. Answers the new
+  `networks`, `undo` (send it as it is) and `left`: planned posts at a time that is gone (`networks`, `time` and `day` on the
+  project's clock). It never moves one. `disabled` (409), `owner_only` (403) for an agent without the owner's setting.
+- With the betas on, `GET /api/slots` also answers `networks` (whose time it is), `full`, `noTimes` and `suggestion`.
+- `GET /api/saved-texts` (`saved_texts_list`): query `kind=block|template`, `q`. `{ ok, blocks: [{ id, name, text, by, at,
+  usedAt }], templates: [{ id, name, post, by, at, usedAt }] }`, last used first. Kept in `data/saved-texts.json`.
+- `POST /api/saved-texts` (`saved_text_save`): new `{ kind, name, text | post, actor }`, change `{ id, ... }`, `{ id, used: true }`,
+  `{ id, restore: true }`. `name_taken` (409) unless `replace: true`. An agent changes only what it saved itself.
+- `POST /api/saved-texts/delete` (`saved_text_delete`): `{ id, actor }`. Posts keep their copy.
+- `GET /api/calendar` (`plan_calendar`): `{ ok, project, address: URL|null, reason?, posts, drafts, file? }`.
+  `GET /api/calendar.ics` is the file. The address exists only while pendpost is bound to this computer.
+- Create and reschedule take `scheduledAt: "next"`. Create, update and reschedule answer `clashes:
+  [{ postId, clash: [...] }]` when a post now shares its minute on a network. That is a warning:
+  the write went through.
+- `POST /api/campaigns` takes `name` (pendpost picks the id); a taken name answers `409
+  campaign_exists` with `campaign: { id, active }`. `POST /api/campaigns/<id>/active` takes `check: true`
+  with `active: false` (nothing is written, answers `pausing` and `stillScheduled`) and
+  `stopScheduled: true` (takes the posts off the platforms first; if one refuses, the campaign stays
+  active). Bringing a campaign back moves every post whose time passed to the next free slot and names
+  it in `moved`.
+- Settings: `posting.planner` `{ firstTime, postingTimes: repeated|all, warnClash, calendarDrafts,
+  calendarEntry: short|full }`.
 
 `DELETE /api/plans/<campaign>/posts/<postId>` (`plan_delete_post`) keeps the removed post in the
 campaign's trash for 30 days (planner bulk contract 2026-11-01): a file beside the plan,
@@ -161,6 +217,8 @@ treats a request as the owner only when it carries that token in the
   level (exactly what the MCP twin gets).
 - **Owner-only routes.** `POST /api/dashboard-update` refuses a request without the token:
   403 `owner_token_required`.
+- **Beta switches.** A change under `posting.beta` (`POST /api/config`) needs the token too, else 403
+  `owner_token_required`; the actor string "owner" is not enough. A feature that is switched off answers `disabled`.
 - **Wrong token.** A header that does not match this process is refused on every route:
   403 `studio_token_invalid`. The token changes on every restart; refetch it.
 - **The Studio** reads the token from `GET /api/session` (answers only same-origin fetch metadata
@@ -205,13 +263,30 @@ former operator-only carve-outs toward 100% agent-operability without weakening
 the "posted to the wrong client" anti-goal. `POST /api/clients/active`,
 `POST /api/clients`, `PATCH /api/clients/<id>`, and `POST /api/clients/<id>/archive`
 map to `client_set_active`, `client_create`, `client_update`, and `client_archive`.
-Each MCP tool requires `actor: "owner"` (the same approval authority as the
+Since keys per agent connection (below) these tools answer an agent only with a refusal: the
+owner manages projects in pendpost. They check for the owner (the same approval authority as the
 no-self-approval rule) AND `confirm: true` (fail-closed `needs_confirm`), carries an
 optional `clientId` for schema parity, and never reads or writes a credential VALUE
 (the registry holds only non-secret profile data). (`client_list` stays a plain
 read twin; reads are safe.)
 
 `POST /api/install-ping` is owner-only and dashboard-only: it turns the opt-in anonymous weekly install ping on or off (`lib/install-ping.mjs`; off deletes the stored random id). Sending anything off the machine is consent only the owner can give, so there is deliberately no MCP twin and the route refuses a request without the Studio token. The read is `GET /api/install-ping` (on or off, and when the last ping went out; never the id). Its one face is the switch in Settings.
+
+`/api/messages*`, `/api/backup*` and `/api/export*` are owner-only and dashboard-only, reads included (`lib/messages.mjs`, `lib/backup.mjs`, `lib/export.mjs`). They decide whether the owner hears of a failure and in which chat, where copies of all projects lie, and they bring a project back or delete one that came back. An agent that could do that could silence its owner or read every project at once, so there is no MCP twin. Agents read the causes that were told, with their times, and the time of the last copy in `pendpost_health` (`messages`, `backup`).
+
+`POST /api/insights/table` saves the numbers of a period as a file into the owner's Downloads folder and shows it there (`lib/numbers-table.mjs`), so it is owner-only like `/api/export*`. An agent gets the same rows from `read_insights`.
+
+**Who calls** (`lib/caller.mjs`) is decided at the door of `/mcp` and `/api`, never by the typed `actor`. The Studio token makes a request on `/api` the owner. Everything else is an agent: with a key (`x-pendpost-agent-key`, or `PENDPOST_AGENT_KEY` for `--stdio`) it goes by the name of the key; without one the typed name is only a label, and all such calls count as one connection. A typed `owner` is replaced, and an owner-only action answers with a refusal. An agent approves only a post that no connection it could be itself has written.
+
+`/api/agent-keys*` makes, lists and removes these keys (`lib/agent-keys.mjs`). Owner-only and dashboard-only, reads included: an agent that could make itself a second key could approve its own posts with it. The key is in the answer once; stored is only its fingerprint.
+
+**What an agent may do** (`lib/agent-permission.mjs`): seven kinds per project, `w` write posts, `c` answer comments, `a` approve (this one is `posting.autoApprove`), `t` answer strangers, `p` rules, projects and people, `d` connections and data, `m` money, and full permission on top, for a time and for one or every project. `w` and `c` are on, the rest is off, until the owner says otherwise. Only an agent with a key gets more than that. `POST /api/agent-permission` changes it and `POST /api/agent-permission/answer` answers a refused call: both owner-only and without a tool, because only the owner widens what an agent may do. `GET /api/agent-permission` (tool `agent_permission`) reads it. A refused call answers `askedOwner: true`: the owner sees it in the Studio and can let exactly this call through once, or switch the kind on. An approval that rests on a permission has `approvalBy: "policy:agent-permission"` (or `policy:allowed-once`) and names the agent in `approvalAgent`.
+
+`GET /api/followers` (tool `read_followers`, beta `posting.beta.followers`) gives how many follow each account in a period, from one reading a day kept in the project's `followers.json` (`lib/followers.mjs`). Off answers `disabled`. A day that was not read has `count: null` and a reason, never 0.
+
+`GET /api/report` (tool `read_report`) and `POST /api/report/pdf` (tool `make_report`), beta `posting.beta.reports`, give the report for a client: what it says and the PDF in Downloads (`lib/report.mjs`, `lib/report-page.mjs`, `lib/report-file.mjs`). Off answers `disabled`. A PDF asked for without the Studio token needs an `actor` and is written into the activity. `GET /api/report/page` is the paper itself, for the preview and for printing without Chrome. `POST /api/report/stop` and `POST /api/report/reveal` are owner-only: they stop the PDF being made and show a file in the owner's file manager.
+
+`POST /api/view-settings` is dashboard-only: which sections of a page a user sees (`lib/view-settings.mjs`), a display preference with no effect on posts or on what is read.
 
 `POST /api/whats-new/seen` is dashboard-only too: it remembers which release notes the owner already saw (`data/.whats-new.json`), a Studio display preference with no effect on posts, so an agent has nothing to do with it. The read is `GET /api/whats-new` (docs/specs/whats-new.md).
 
@@ -378,9 +453,36 @@ one, not added.
     "/api/dashboard-update",
     "/api/whats-new/seen",
     "/api/install-ping",
+    "/api/messages",
+    "/api/messages/test",
+    "/api/messages/resend",
+    "/api/messages/mute",
+    "/api/messages/telegram/find",
+    "/api/messages/telegram/confirm",
+    "/api/backup",
+    "/api/backup/run",
+    "/api/backup/copies",
+    "/api/backup/restore",
+    "/api/backup/restore/start",
+    "/api/backup/restore/delete",
+    "/api/export",
+    "/api/export/cancel",
+    "/api/export/reveal",
+    "/api/insights/table",
+    "/api/report/page",
+    "/api/report/stop",
+    "/api/report/reveal",
+    "/api/insights/table/reveal",
+    "/api/view-settings",
+    "/api/agent-keys",
+    "/api/agent-keys/remove",
+    "/api/agent-permission",
+    "/api/agent-permission/answer",
     "/api/connect",
     "/api/agent/connect",
     "/api/agent/adopt",
+    "/api/agent/login",
+    "/api/engage/login",
     "/api/disconnect",
     "/api/cloud/connect",
     "/api/cloud/heal",

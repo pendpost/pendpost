@@ -53,7 +53,7 @@ async function call(route, body, headers) {
 }
 
 const OWNER_ONLY = [
-  '/api/connect', '/api/agent/connect', '/api/agent/adopt', '/api/disconnect',
+  '/api/connect', '/api/agent/connect', '/api/agent/adopt', '/api/agent/login', '/api/engage/login', '/api/disconnect',
   '/api/cloud/connect', '/api/cloud/enabled', '/api/cloud/clients/always-on', '/api/cloud/checkout',
   '/api/cloud/spend-cap', '/api/cloud/billing-portal', '/api/cloud/eject', '/api/cloud/sign-out',
   '/api/cloud/hand-tokens', '/api/cloud/migrate', '/api/cloud/enable/start',

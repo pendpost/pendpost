@@ -40,20 +40,23 @@
 import { useCallback, useState } from 'react';
 import { useIsPhone } from '../lib/useIsPhone.js';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, Bot, ChevronDown, ChevronUp, CloudAlert, Cloud as CloudIcon, FileWarning, Loader2, PauseCircle, Play, RotateCw, ShieldAlert, Trash2, TriangleAlert } from 'lucide-react';
+import { AlertCircle, Bot, ChevronDown, ChevronUp, CloudAlert, Cloud as CloudIcon, FileWarning, HardDrive, Loader2, PauseCircle, Play, RotateCw, ShieldAlert, Trash2, TriangleAlert } from 'lucide-react';
 import { Tip } from './ui/Tooltip.jsx';
 import { setSchedulerRunning, deletePost } from '../lib/api.js';
-import { useT } from '../lib/i18n.js';
+import { tCount, useT } from '../lib/i18n.js';
 import { laneLabel, humanizeAction } from '../lib/failureCopy.js';
 import { postDisplayTitle, NEEDS_YOU_MARK, getTrayCollapsed, setTrayCollapsed } from '../lib/format.js';
-import { needsYouCount, splitByProject, systemLines } from '../lib/needsYou.js';
+import { needsYouCount, splitByProject, systemLines, withoutTwice } from '../lib/needsYou.js';
 import { problemCodeText } from '../lib/blockerText.js';
 import { useFixesToApprove } from '../lib/useFixesToApprove.js';
 import IssueFixButton from './IssueFixButton.jsx';
 import NeedsYouLine, { TrayGear, TrayLine, RunButton } from './NeedsYouLine.jsx';
 import { releasePosts } from '../lib/retryPost.js';
 import { useAgentDiagnoses, diagnosisFor, diagnosisState } from '../lib/agentDiagnose.js';
-import { lineFailure, lineReason, groupFailure, groupReason } from '../lib/needsYouLine.js';
+import { lineFailure, lineLane, lineReason, groupFailure, groupReason } from '../lib/needsYouLine.js';
+import { causeOfFailure } from '../lib/ownerCauses.js';
+import { useMessages, useSay } from '../lib/ownerData.js';
+import ToldLine from './ToldLine.jsx';
 import { FixButton, reasonGone } from './CloudIssues.jsx';
 import { PLATFORM_META } from './ui.jsx';
 import { Button } from './ui/Button.jsx';
@@ -136,7 +139,7 @@ function DiscardAction({ post }) {
         type="button"
         aria-label={label}
         onClick={() => setAsking(true)}
-        className={`${TAP_TARGET} grid h-7 w-7 place-items-center rounded-xl text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-white`}
+        className={`${TAP_TARGET} grid h-7 w-7 place-items-center rounded-xl text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-white`}
       >
         <Trash2 size={14} aria-hidden="true" />
       </button>
@@ -189,7 +192,7 @@ export function NeedsYouToggle({ groups = [], system = [], posts = [], allClient
         aria-expanded={false}
         aria-controls="planner-tray"
         onClick={onOpen}
-        className={`${NEEDS_YOU_MARK} ${TAP_TARGET} h-8 justify-center rounded-xl px-2 transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:brightness-110`}
+        className={`${NEEDS_YOU_MARK} ${TAP_TARGET} h-8 justify-center rounded-xl px-2 transition hover:brightness-95 dark:hover:brightness-110`}
       >
         <TriangleAlert size={14} aria-hidden="true" />
         {count ? <span className="text-xs font-bold tabular-nums">{count}</span> : null}
@@ -201,9 +204,10 @@ export function NeedsYouToggle({ groups = [], system = [], posts = [], allClient
 
 export default function NeedsYouTray({
   groups = [], system = [], posts = [], setupReady, allClients = false, activeClientId = null,
-  onNavigate, onOpenPost, onEdit, onReview, onCollapse,
+  otherCauses = [], onNavigate, onOpenPost, onEdit, onReview, onCollapse,
 }) {
   const t = useT();
+  const say = useSay();
   const queryClient = useQueryClient();
   const [starting, setStarting] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -219,9 +223,21 @@ export default function NeedsYouTray({
   const hasFailureLines = failureRows.length > 0 || failingGroups;
   const { data: diagnoseData } = useAgentDiagnoses({ all: allClients, enabled: hasFailureLines });
   const { data: hostHealth } = useQuery({ queryKey: ['health'], enabled: false });
-  const { own, others } = splitByProject(groups, { activeClientId, allClients });
+  // When the owner was told about a line's cause (ToldLine). Each cause says it once, and while
+  // messages are off only the first line does.
+  const { data: messages } = useMessages();
+  const saidOf = new Set();
+  const told = (cause) => {
+    const id = messages?.settings?.failures ? cause?.key : cause && 'off';
+    if (!id || saidOf.has(id)) return null;
+    saidOf.add(id);
+    return <ToldLine cause={cause} messages={messages} />;
+  };
+  const toldOf = (failure, lane, project) => told(causeOfFailure(messages?.causes, { project: project ?? activeClientId, lane, failure }));
+  const { own: ownGroups, others } = splitByProject(groups, { activeClientId, allClients });
+  const own = withoutTwice(ownGroups, system);
   const count = needsYouCount(own, system, fixed.length);
-  if (!groups.length && !system.length && !fixed.length) return null;
+  if (!groups.length && !system.length && !fixed.length && !otherCauses.length) return null;
 
   const startScheduler = async () => {
     if (starting) return;
@@ -263,6 +279,43 @@ export default function NeedsYouTray({
   // What a cause's line opens: its post, or all of them one after the other.
   const openGroup = ({ posts: list }) => (list.length > 1 ? onOpenPost?.(list[0], list) : onOpenPost?.(list[0]));
   const openGroupLabel = ({ posts: list }) => (list.length > 1 ? t('tray.reviewAria', { count: list.length }) : t('tray.system.open'));
+
+  // A cause no post shows: a login that ends, one that could not be renewed, the backup.
+  const causeLine = (cause, named = false) => {
+    const lane = cause.lane ? laneLabel(cause.lane) : null;
+    let head;
+    let more = null;
+    if (cause.kind === 'login') {
+      head = t(Date.parse(cause.ends) <= Date.now() ? 'msgs.cause.login.over' : 'msgs.cause.login.ends', { lane, day: say.longDay(cause.ends) });
+      more = [
+        cause.count ? tCount(t, 'msgs.cause.login.posts', cause.count) : '',
+        cause.also?.length ? tCount(t, 'msgs.cause.login.also', cause.also.length, { names: cause.also.join(', ') }) : '',
+      ].filter(Boolean).join(' ');
+    } else if (cause.cause === 'renew') head = t('msgs.cause.renew', { lane });
+    else head = t(`msgs.cause.${cause.cause}`);
+    const goTo = cause.lane
+      ? () => onNavigate?.('setup', cause.lane, null, cause.project && cause.project !== activeClientId ? cause.project : null)
+      : () => onNavigate?.('clients', 'backup');
+    return (
+      <TrayLine
+        key={`cause:${cause.key}`}
+        data-tray-cause={cause.cause}
+        glyph={cause.lane ? <LaneGlyph lane={cause.lane} /> : <HardDrive size={15} className={SYSTEM_GLYPH} aria-hidden="true" />}
+        onOpen={goTo}
+        openLabel={t(cause.lane ? 'tray.system.openSetup' : 'msgs.cause.backup.open')}
+        action={(
+          <Button size="sm" variant="subtle" className={TAP_TARGET} onClick={goTo}>
+            {t(cause.lane ? 'issue.fix.reconnect' : 'msgs.cause.backup.open')}
+          </Button>
+        )}
+        under={told(cause)}
+      >
+        <span className="font-semibold">{head}</span>
+        {more ? <span className="text-zinc-500 dark:text-zinc-400"> · {more}</span> : null}
+        {(named || allClients) && cause.projectName ? <span className={`${PROJECT_CHIP} ml-2 max-w-[10rem] align-middle`}><span className="truncate">{cause.projectName}</span></span> : null}
+      </TrayLine>
+    );
+  };
 
   const systemRow = (row) => {
     switch (row.type) {
@@ -374,10 +427,11 @@ export default function NeedsYouTray({
             row={row}
             diagnosis={diagnosis}
             phone={phone}
-            glyph={<LaneGlyph lane={row.lane || row.post?.platforms?.[0]} fallback={ShieldAlert} />}
+            glyph={<LaneGlyph lane={lineLane(row, failure)} fallback={ShieldAlert} />}
             onOpenPost={onOpenPost}
             onEdit={onEdit}
             onNavigate={onNavigate}
+            told={toldOf(failure, lineLane(row, failure), row.post?.clientId)}
           />
         );
       }
@@ -410,11 +464,14 @@ export default function NeedsYouTray({
             openLabel={t('tray.reviewAria', { count: heldPosts.length })}
             defaultAction={<RunButton label={t('tray.action.tryAllAgain')} busyLabel={t('tray.retry.busy')} icon={RotateCw} onRun={releaseAll} />}
             onOpen={() => onOpenPost?.(heldPosts[0], heldPosts)}
+            told={toldOf(lineFailure(lead), lineLane(lead), lead.post?.clientId)}
             onEdit={onEdit}
             onNavigate={onNavigate}
           />
         );
       }
+      case 'cause':
+        return causeLine(row.cause);
       default:
         return null;
     }
@@ -452,6 +509,7 @@ export default function NeedsYouTray({
           indent={nested}
           onOpen={() => openGroup(group)}
           openLabel={openGroupLabel(group)}
+          told={toldOf(gf.failure, gf.failure.lane || group.lane, group.clientId)}
           onEdit={onEdit}
           onNavigate={group.clientId ? (p, platform, opts) => onNavigate?.(p, platform, opts, group.clientId) : onNavigate}
         />
@@ -547,7 +605,7 @@ export default function NeedsYouTray({
               aria-controls="planner-tray"
               data-tray-hide=""
               onClick={() => onCollapse(trayKeys(groups, system, fixed))}
-              className={`${TAP_TARGET} ${hasFailureLines ? '' : 'ml-auto'} grid h-7 w-7 shrink-0 place-items-center rounded-xl text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-white`}
+              className={`${TAP_TARGET} ${hasFailureLines ? '' : 'ml-auto'} grid h-7 w-7 shrink-0 place-items-center rounded-xl text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-white`}
             >
               <ChevronUp size={15} aria-hidden="true" />
             </button>
@@ -563,7 +621,7 @@ export default function NeedsYouTray({
               aria-expanded={expanded}
               aria-controls="planner-tray-list"
               onClick={() => setExpanded((v) => !v)}
-              className={`${TAP_TARGET} flex items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-semibold text-zinc-600 transition hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-300 dark:hover:text-white`}
+              className={`${TAP_TARGET} flex items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-semibold text-zinc-600 transition hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white`}
             >
               {expanded ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
               {expanded ? t('tray.less') : t('tray.more', { count: lines.length - TRAY_CAP })}
@@ -571,6 +629,7 @@ export default function NeedsYouTray({
           </li>
         ) : null}
         {others.flatMap(projectLines)}
+        {otherCauses.map((r) => causeLine(r.cause, true))}
       </ul>
     </section>
   );

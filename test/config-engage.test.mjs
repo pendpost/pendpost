@@ -28,7 +28,7 @@ process.env.PENDPOST_ROOT = WS;
 process.env.PENDPOST_MODE = 'mock';
 
 try {
-  const { getConfig, setConfig, RADAR_OWNER_ONLY_KEYS, migrateAutoReplyToEngage } = await import('../lib/config.mjs');
+  const { getConfig, getPosting, setConfig, CONFIG_OWNER_ACTION, RADAR_OWNER_ONLY_KEYS, migrateAutoReplyToEngage } = await import('../lib/config.mjs');
   const { ENGAGE_KINDS } = await import('../lib/radar.mjs');
   const eng = () => getConfig().posting.radar.engage;
   const write = (v, actor = 'owner') => setConfig({ ifRev: getConfig().rev, actor, set: { posting: { radar: { engage: v } } } });
@@ -122,11 +122,14 @@ try {
   ok(refused({ lanes: { reddit: { bogus: 1 } } }), 'an unknown lane key is refused');
   ok(write({ lanes: { x: { enabled: true, handle: '@pendpost', warmupStartedAt: null } } }).ok !== false, 'a full lane entry is accepted');
 
-  // 6. posting.notify: a delivery ADDRESS, not autonomy - so NOT owner-gated.
-  const notify = () => getConfig().posting.notify;
+  // 6. posting.notify and posting.digest decide whether messages reach the owner: Studio only.
+  const notify = () => getPosting().notify;
   ok(notify().telegramChatId === '', 'notify.telegramChatId defaults to empty (not set up)');
-  const nWrite = (v, actor = 'agent:claude') => setConfig({ ifRev: getConfig().rev, actor, set: { posting: { notify: v } } });
-  ok(nWrite({ telegramChatId: '-1001234567890' }).ok !== false, 'an agent may store the owner chat id (a preference, not autonomy)');
+  const nWrite = (v, extra = { [CONFIG_OWNER_ACTION]: true }) => setConfig({ ifRev: getConfig().rev, actor: 'owner', ...extra, set: { posting: { notify: v } } });
+  ok(nWrite({ telegramChatId: '-1001234567890' }).ok !== false, 'the Studio stores the owner chat id');
+  ok(nWrite({ telegramChatId: '5' }, {}).code === 'invalid_input', 'a caller that only types actor "owner" cannot move it');
+  ok(nWrite({ telegramChatId: '-1001234567890' }, {}).ok !== false, 'sending the stored value back is no change');
+  ok(setConfig({ ifRev: getConfig().rev, actor: 'owner', set: { posting: { digest: { notify: false } } } }).code === 'invalid_input', 'nor silence the daily summary');
   ok(notify().telegramChatId === '-1001234567890', 'and it persists');
   ok(nWrite({ bogus: 1 }).code === 'invalid_input', 'an unknown notify key is refused');
   ok(nWrite({ telegramChatId: 42 }).code === 'invalid_input', 'a non-string chat id is refused');

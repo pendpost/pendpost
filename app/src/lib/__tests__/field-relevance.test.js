@@ -178,7 +178,15 @@ describe('fieldRelevance', () => {
 
   // Specs 21+39: cross-lane image alt-text. Spec 39 closed the Instagram coverage
   // gate (the feed IMAGE container takes alt_text), so instagram joined the set.
-  it('altText is relevant for x / wordpress / pinterest / instagram, not a linkedin-only post', () => {
+  it('altText shows on every lane whose network takes an image description', () => {
+    for (const [lane, type] of [['facebook', 'image'], ['facebook', 'carousel'], ['linkedin', 'carousel'], ['instagram', 'carousel'], ['mastodon', 'image'], ['mastodon', 'video'], ['mastodon', 'carousel'], ['discord', 'image'], ['discord', 'carousel']]) {
+      expect(fieldRelevance([lane], type).altText, `${lane} ${type}`).toBe(true);
+    }
+    for (const [lane, type] of [['mastodon', 'text'], ['mastodon', 'poll'], ['discord', 'text'], ['instagram', 'reel'], ['telegram', 'image'], ['reddit', 'image'], ['tiktok', 'video'], ['youtube', 'video']]) {
+      expect(fieldRelevance([lane], type).altText, `${lane} ${type}`).toBe(false);
+    }
+  });
+  it('altText is relevant for x / wordpress / pinterest / instagram, not a linkedin video', () => {
     expect(fieldRelevance(['x'], 'video').altText).toBe(true);
     expect(fieldRelevance(['wordpress'], 'text').altText).toBe(true);
     expect(fieldRelevance(['pinterest'], 'video').altText).toBe(true);

@@ -27,7 +27,7 @@ function LaneLink({ p, href, t, menu = false }) {
       aria-label={menu ? undefined : label}
       className={menu
         ? 'flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-zinc-700 transition hover:bg-zinc-900/5 dark:text-zinc-200 dark:hover:bg-white/5'
-        : 'rounded-lg p-1.5 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60'}
+        : 'rounded-lg p-1.5 transition hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60'}
     >
       <Icon size={14} className={meta.color} aria-hidden="true" />
       {menu ? label : null}
@@ -51,7 +51,7 @@ export default function LiveLaneLinks({ post }) {
             <button
               type="button"
               aria-label={t(rest.length === 1 ? 'published.moreLinks.one' : 'published.moreLinks', { n: rest.length })}
-              className="rounded-lg px-1.5 py-1 text-[11px] font-bold text-zinc-500 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60"
+              className="rounded-lg px-1.5 py-1 text-[11px] font-bold text-zinc-500 transition hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:bg-zinc-700/60"
             >
               +{rest.length}
             </button>

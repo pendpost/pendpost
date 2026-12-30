@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi } from 'vitest';
 import { axeClean } from '../../test-utils/axe.js';
@@ -72,17 +72,20 @@ describe('Composer — first-comment field (spec 11: extended to LinkedIn)', () 
 
   it('shows for a LinkedIn text/article post too (any share type carries a comment)', () => {
     renderEditComposer(basePost(['linkedin'], { type: 'text', title: 'T' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ First comment' }));
     expect(screen.getByLabelText(LABEL)).toBeInTheDocument();
   });
 
   it('still shows for the pre-existing Instagram-feed lane', () => {
     renderEditComposer(basePost(['instagram']));
+    fireEvent.click(screen.getByRole('button', { name: '+ First comment' }));
     expect(screen.getByLabelText('First comment (Instagram)')).toBeInTheDocument();
   });
 
   it('still hides for an Instagram STORY (no comment surface)', () => {
     renderEditComposer(basePost(['instagram'], { type: 'story' }));
     expect(screen.queryByLabelText(LABEL)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '+ First comment' })).not.toBeInTheDocument();
   });
 
   it('has no axe violations with the LinkedIn first-comment field rendered', async () => {
