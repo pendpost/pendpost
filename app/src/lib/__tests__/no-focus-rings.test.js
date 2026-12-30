@@ -1,9 +1,9 @@
 // Owner, 29.12.2026: "We'd never want a focus ring anywhere." The one mark for the keyboard is the
-// soft fill in index.css. If this fails after a merge: node ops/no-focus-rings.mjs
+// soft fill in index.css. The list of what counts: app/focus-rings.mjs
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
-import { APP_SRC, FOCUS_RING, sources } from '../../../../ops/no-focus-rings.mjs';
+import { APP_SRC, FOCUS_RING, sources } from '../../../focus-rings.mjs';
 
 describe('no focus ring anywhere in the Studio', () => {
   it('no component draws one', () => {

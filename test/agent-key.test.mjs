@@ -119,7 +119,13 @@ try {
   // the cover goes out too, so changing it counts as writing
   await rest('POST', '/api/plans/c/posts', { post: { ...post('cover'), type: 'image' }, actor: 'owner' });
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-  ok(!(await mcp('set_cover', { campaign: 'c', postId: 'cover', base64: png, actor: 'x' }, key(b.key))).error && (await approve('cover', 'x', key(b.key))).error, 'an agent cannot approve the owner\'s post after it changed the cover');
+  const cover = await mcp('set_cover', { campaign: 'c', postId: 'cover', base64: png, actor: 'x' }, key(b.key));
+  // Making the cover needs ffmpeg, which GitHub's machines do not have. Then nothing was changed.
+  if (cover.error && /ffmpeg/.test(cover.message || '')) console.log('  skip - no ffmpeg here, so no cover was changed');
+  else {
+    ok(!cover.error, 'an agent changes the cover');
+    ok((await approve('cover', 'x', key(b.key))).error, 'and cannot approve the owner\'s post after that');
+  }
 
   // --stdio
   ok((await stdio(['plan_create_post', { campaign: 'c', post: post('viaStdio'), actor: 'owner' }], { PENDPOST_AGENT_KEY: b.key })).createdBy !== 'owner' && (await row('viaStdio')).createdBy === 'agent:codex', '--stdio attached to a running pendpost passes the key on');
