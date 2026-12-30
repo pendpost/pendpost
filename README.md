@@ -59,9 +59,15 @@ No account, no signup: pendpost runs on your own computer. You can draft, approv
 With Node 22 or newer:
 
 ```bash
-npx -y pendpost
+PENDPOST_ROOT=~/pendpost npx -y pendpost
 # then open http://127.0.0.1:8090
 ```
+
+`PENDPOST_ROOT` is the folder for your plans, logins and pictures, and it is created for you. In PowerShell: `$env:PENDPOST_ROOT="$HOME\pendpost"; npx -y pendpost`.
+
+> **You used pendpost before without choosing a folder?** Then your data lies inside npm's own folder, and an update to 2.18.0 or older deletes it. Go straight to 2.18.1 or newer with exactly the command you used before: `npx -y pendpost`, `npx -y pendpost@latest` or `npm i -g pendpost@latest`. That takes the data along; with another spelling, or with a new `PENDPOST_ROOT`, pendpost opens empty and your data stays in the old folder.
+>
+> To be safe, quit pendpost and first copy the `data` folder (and `.env`, if there is one) from there: `npm root -g` shows the place for a global install, `~/.npm/_npx` holds it for `npx` (Windows: `%LocalAppData%\npm-cache\_npx`). With npm 12 use `npm i -g --allow-scripts=pendpost pendpost@latest`. With `npx` on npm 12, or with `--ignore-scripts`, nothing comes along: put your copy back into the new folder after the update.
 
 From git, or with Docker:
 
@@ -154,9 +160,11 @@ When you are ready to publish, open **Setup** in the dashboard and connect each 
 
 ### Going live from the command line (for developers)
 
-Everything Setup does also works without the dashboard. Copy `.env.example` to `.env` and fill in only the platforms you use, or run a platform's own setup, which writes to `.env`. `npx -y pendpost connect <platform>` runs it from any folder, with no clone needed:
+Everything Setup does also works without the dashboard. Copy `.env.example` to `.env` and fill in only the platforms you use, or run a platform's own setup, which writes to `.env`. `npx -y pendpost connect <platform>` runs it from any folder, with no clone needed. Set the folder once in this terminal, so the login lands where your pendpost runs:
 
 ```bash
+export PENDPOST_ROOT=~/pendpost   # or add --root ~/pendpost to each command
+
 # Meta (Facebook + Instagram). A System User token is preferred for automation.
 npx -y pendpost connect meta \
   --system-user-token <T> --page-id <ID> --app-id <ID> --app-secret <S>

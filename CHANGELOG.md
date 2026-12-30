@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.18.1] - 2026-12-30
+
+### Fixed
+
+- **An update through npm deleted your data if you had never chosen a folder.** Started with `npx -y pendpost` or `npm i -g pendpost` and without `PENDPOST_ROOT`, pendpost kept plans, logins and pictures inside npm's own folder, and npm replaces that folder with every new version, 2.18.0 included. 2.18.1 takes the data along, also when you come from an older version. If it cannot copy the data, it stops the update and the old version stays. The Mac app, the Linux app, Docker and a git checkout were not affected, nor the `.mcpb` bundle if you chose a workspace folder in it.
+- This works through npm's install scripts. With npm 12, which blocks them, update with `npm i -g --allow-scripts=pendpost pendpost@latest`. With `--ignore-scripts`, or with `npx` on npm 12, copy your `data` folder before the update and put it back after it.
+- The README's first command names a folder for your data now.
+
 ## [2.18.0] - 2026-12-30
 
 The largest update so far. A post no longer goes out twice when a network's answer gets lost, a No now reaches posts a network already holds, and a post for several networks reaches every one of them. The calendar, the writing form, the replies, the numbers and the settings are new. Nothing you have planned or approved changes with this update.
