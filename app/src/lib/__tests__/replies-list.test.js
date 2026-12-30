@@ -181,6 +181,13 @@ describe('canAnswer / canReact: the write truth per kind (no Reply or heart wher
 });
 
 describe('mergeInboxAll: the all-projects twin', () => {
+  it('leaves out a project whose checking is off, as the project itself does', () => {
+    const merged = mergeInboxAll([
+      { client: { id: 'acme' }, data: { enabled: true, unanswered: 1, posts: [group()] } },
+      { client: { id: 'globex' }, data: { enabled: false, unanswered: 4, posts: [group({ postId: 'old' })], elsewhere: [elsewhere()] } },
+    ]);
+    expect([merged.posts.length, merged.elsewhere.length, merged.unanswered, merged.enabled]).toEqual([1, 0, 1, true]);
+  });
   it('stamps both lists with their project and sums the counts', () => {
     const merged = mergeInboxAll([
       { client: { id: 'acme', displayName: 'Acme', accent: '#0f766e' }, data: { unanswered: 2, posts: [group()], elsewhere: [elsewhere()] } },

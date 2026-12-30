@@ -72,9 +72,11 @@ import { fileURLToPath } from 'node:url';
 import { resolveMode, isMockableCommand } from '../lib/mode.mjs';
 import { enforceCeremonyClient } from '../lib/cli-client.mjs';
 import { resolveCredential } from '../lib/cli-prompt.mjs';
-import { recordAttempt } from '../lib/publish-hold.mjs';
+import { holdStops, recordAttempt } from '../lib/publish-hold.mjs';
+import { sendOnce, refused, sameVersion } from '../lib/lost-answer.mjs';
 import { runMockCommand } from '../lib/drivers/mock-driver.mjs';
 import { envPath } from '../lib/util.mjs';
+import { effectiveLaneText } from '../lib/capabilities.mjs';
 import { avSyncBlocker, avSyncBlockRow } from '../lib/assets.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -323,7 +325,7 @@ function resolveMediaPath(plan, post) {
 
 const isTikTok = (post) => (post.platforms || []).includes('tiktok');
 const isVideo = (localPath) => /\.(mp4|mov|m4v)$/i.test(localPath || '');
-const captionText = (post) => (post.ttCaption || post.caption || '').trim();
+const captionText = (post) => effectiveLaneText(post, 'tiktok');
 
 // Privacy level for a post: SELF_ONLY by default (unaudited-safe). A post may
 // request a wider level via post.ttPrivacy; TikTok enforces the audit requirement
@@ -434,6 +436,34 @@ async function uploadBytes(uploadUrl, mediaPath, size) {
 // publish in-app. So for an inbox upload SEND_TO_USER_INBOX IS terminal success:
 // return immediately instead of burning the whole poll budget (~165s of sleeps)
 // only to record a "PENDING" for what actually succeeded.
+// TikTok spells the field "publicaly_available_post_id"
+// (https://developers.tiktok.com/doc/content-posting-api-reference-get-video-status).
+function videoIdOf(d) {
+  const id = [d.publicaly_available_post_id, d.publicly_available_post_id, d.post_id].flat().find(Boolean);
+  return id ? String(id) : null;
+}
+
+// What became of an upload whose answer was lost: one publish_id is one post, and TikTok says where
+// it stands. The upload address lives for an hour; the same bytes to it are the same post.
+const UPLOAD_URL_MS = 70 * 60_000;
+const lookAtPublish = (token, draftHandoff) => async (mark, post) => {
+  const { publishId } = mark.ref || {};
+  if (!publishId) return null;
+  let d;
+  try { d = (await ttPost(STATUS_URL, { publish_id: publishId }, token))?.data || {}; } catch (err) {
+    if (/invalid_publish_id/.test(err.message)) return null;
+    throw err;
+  }
+  const status = d.status || d.publish_status || '';
+  if (status === 'PUBLISH_COMPLETE' || (draftHandoff && status === 'SEND_TO_USER_INBOX')) return { found: { status, videoId: videoIdOf(d), publishId } };
+  if (status === 'FAILED') return { none: true };
+  if (status === 'PROCESSING_UPLOAD') {
+    if (Date.now() - Date.parse(mark.at) > UPLOAD_URL_MS) return { none: true };
+    if (sameVersion(mark, post)) return { again: mark.ref };
+  }
+  return { wait: `TikTok says ${status || 'nothing'}` };
+};
+
 async function pollStatus(publishId, token, draftHandoff = false) {
   let last = null;
   for (let i = 0; i < POLL_MAX_TRIES; i++) {
@@ -450,10 +480,7 @@ async function pollStatus(publishId, token, draftHandoff = false) {
     last = d;
     if (status === 'PUBLISH_COMPLETE') {
       // publicly_available_post_id is an array on success in some API versions.
-      const videoId = Array.isArray(d.publicly_available_post_id)
-        ? d.publicly_available_post_id[0]
-        : (d.publicly_available_post_id || d.post_id || null);
-      return { status, videoId: videoId ? String(videoId) : null };
+      return { status, videoId: videoIdOf(d) };
     }
     // Inbox handoff: SEND_TO_USER_INBOX is the terminal SUCCESS state (the human
     // finishes + publishes in-app). Terminate immediately - no further polling.
@@ -462,7 +489,7 @@ async function pollStatus(publishId, token, draftHandoff = false) {
     }
     if (status === 'FAILED') {
       const reason = d.fail_reason || d.failure_reason || 'unknown';
-      throw new Error(`TikTok processing FAILED: ${reason}`);
+      throw refused(new Error(`TikTok processing FAILED: ${reason}`));
     }
     // PROCESSING_UPLOAD / PROCESSING_DOWNLOAD -> keep polling (and, on the
     // direct-post path only, SEND_TO_USER_INBOX as a transient upstream state).
@@ -613,10 +640,11 @@ async function cmdPublishDue(args) {
     if (!isTikTok(post)) continue;
     if (post.executionMode !== 'fully-scheduled') continue;
     if (post.status !== 'planned') continue;
+    if (post.tiktokVideoId) continue; // out already; the post is still open for another network
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI runs; the scheduler's lanesOwed already drops a
     // held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'tiktok')) {
       console.log(`[skip] ${post.id}: publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry.`);
       continue;
     }
@@ -661,10 +689,11 @@ async function cmdPublishDue(args) {
       : `[info] ${post.id}: publishing video to TikTok (privacy=${privacyFor(post)})...`);
     try {
       const token = await getAccessToken();
-      let publishId; let uploadUrl; let size;
-      if (draftHandoff) {
+      // The reservation: an upload address and the publish_id its post will have.
+      const reserve = async () => {
+        if (!draftHandoff) return initUpload(post, mediaPath, token);
         try {
-          ({ publishId, uploadUrl, size } = await initInboxUpload(post, mediaPath, token));
+          return await initInboxUpload(post, mediaPath, token);
         } catch (initErr) {
           // P9: the sealed token may hold video.publish but not the (weaker)
           // video.upload scope the inbox endpoint requires - degrade to a
@@ -682,26 +711,24 @@ async function cmdPublishDue(args) {
           const isScopeError = /scope_not_authorized/i.test(msg)
             || (/\b403\b/.test(msg) && !/access_token|token[_ ]?invalid|invalid[_ ]?token/i.test(msg));
           if (isScopeError) {
-            appendAttempt(post, { ts: new Date().toISOString(), platform: 'tiktok', action: 'publish', ok: false, errorCode: 'needs_scope', errorMessage: msg.slice(0, 300), actor: ACTOR });
-            await savePlan(abs, plan, [post.id]);
-            RUN.results.push({ postId: post.id, platform: 'tiktok', action: 'publish', ok: false, error: 'needs_scope', scope: 'video.upload', errorCode: 'needs_scope', errorMessage: msg.slice(0, 300) });
-            console.log(`[warn] ${post.id}: TikTok inbox init needs the video.upload scope - ${msg}`);
-            continue;
+            initErr.needsScope = msg;
           }
           throw initErr;
         }
-      } else {
-        ({ publishId, uploadUrl, size } = await initUpload(post, mediaPath, token));
-      }
-      // Store the publish_id immediately - if upload/poll fails we still know the
-      // reservation that was made (recovery + dedupe), per the assignment.
-      post.tiktokVideoId = String(publishId);
-      await savePlan(abs, plan, [post.id]);
+      };
+      // The publish_id is in the mark before the bytes leave: if the upload or its answer is lost,
+      // the next try asks TikTok about it instead of making a second post.
+      const { status, videoId, publishId } = await sendOnce({
+        abs, post, lane: 'tiktok', idField: 'tiktokVideoId', idOf: (r) => r?.videoId || r?.publishId, look: lookAtPublish(token, draftHandoff),
+        send: async (arm, again) => {
+          const { publishId: id, uploadUrl, size } = again || await reserve();
+          await arm({ publishId: id, uploadUrl, size });
+          await uploadBytes(uploadUrl, mediaPath, size);
+          return { ...(await pollStatus(id, token, draftHandoff)), publishId: id };
+        },
+      });
 
-      await uploadBytes(uploadUrl, mediaPath, size);
-      const { status, videoId } = await pollStatus(publishId, token, draftHandoff);
-
-      if (videoId) post.tiktokVideoId = String(videoId);
+      post.tiktokVideoId = String(videoId || publishId);
       post.status = 'posted';
       post.postedAt = new Date(now).toISOString();
       appendAttempt(post, { ts: new Date().toISOString(), platform: 'tiktok', action: 'publish', ok: true, errorCode: null, errorMessage: null, actor: ACTOR });
@@ -710,9 +737,16 @@ async function cmdPublishDue(args) {
       console.log(`[ok] ${post.id}: ${draftHandoff ? 'sent to TikTok inbox' : 'published on TikTok'} (publish_id ${publishId}${videoId ? `, video ${videoId}` : ''}) - ${status}.`);
       published += 1;
     } catch (err) {
-      appendAttempt(post, { ts: new Date().toISOString(), platform: 'tiktok', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
+      if (err.needsScope) {
+        appendAttempt(post, { ts: new Date().toISOString(), platform: 'tiktok', action: 'publish', ok: false, errorCode: 'needs_scope', errorMessage: err.needsScope.slice(0, 300), actor: ACTOR });
+        await savePlan(abs, plan, [post.id]);
+        RUN.results.push({ postId: post.id, platform: 'tiktok', action: 'publish', ok: false, error: 'needs_scope', scope: 'video.upload', errorCode: 'needs_scope', errorMessage: err.needsScope.slice(0, 300) });
+        console.log(`[warn] ${post.id}: TikTok inbox init needs the video.upload scope - ${err.needsScope}`);
+        continue;
+      }
+      appendAttempt(post, { ts: new Date().toISOString(), platform: 'tiktok', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
-      RUN.results.push({ postId: post.id, platform: 'tiktok', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300) });
+      RUN.results.push({ postId: post.id, platform: 'tiktok', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300) });
       console.error(`[err] ${post.id}: TikTok publish failed - ${err.message}`);
       continue;
     }

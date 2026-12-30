@@ -1,43 +1,19 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { axeClean } from '../../test-utils/axe.js';
-import Insights from '../Insights.jsx';
+import { Folds } from '../insights/Folds.jsx';
+import { useWords } from '../insights/words.js';
 import { TooltipProvider } from '../ui/Tooltip.jsx';
-import { ConfirmProvider } from '../ui/confirm.jsx';
 import { I18nProvider } from '../../lib/i18n.js';
 
-// Spec 07 - the structured audience demographics render inside the SAME "Audience
-// & local" collapsible spec 04 introduces (Insights.account.test.jsx already
-// proves the generic container gate/loop). This file proves the demographics
-// SUB-RENDER: age/gender/geo/seniority/... buckets per lane, the empty affordance,
-// and that it composes alongside gbp's performance block in the SAME panel.
+// The structured audience (age, gender, places, seniority) inside "Audience and Google searches".
+// The page itself, with its answer and its switches, is in numbers-page.test.jsx.
 let insightsData;
-vi.mock('../../lib/api.js', () => ({
-  useInsights: () => ({ data: insightsData, isLoading: false, isError: false, error: null }),
-  useDigest: () => ({ data: null }),
-  fetchInsights: vi.fn(),
-  useConfig: () => ({ data: null }),
-  usePendpostHealth: () => ({ data: null }),
-  usePlans: () => ({ data: { campaigns: [] } }),
-  saveConfig: vi.fn(),
-}));
-
-function renderInsights() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={qc}>
-      <I18nProvider locale="en">
-        <TooltipProvider>
-          <ConfirmProvider>
-            <Insights active platformFilter={[]} campaignFilter="all" />
-          </ConfirmProvider>
-        </TooltipProvider>
-      </I18nProvider>
-    </QueryClientProvider>,
-  );
+function Part() {
+  return <Folds w={useWords({})} on={{ audience: true, digest: false }} onHide={() => {}} account={insightsData.account || {}} labels={insightsData.metricLabels} />;
 }
+const renderInsights = () => render(<I18nProvider locale="en"><TooltipProvider><Part /></TooltipProvider></I18nProvider>);
 
 const META_DEMOGRAPHICS = {
   meta: {
@@ -65,9 +41,9 @@ const LINKEDIN_DEMOGRAPHICS = {
   },
 };
 
-const toggle = () => screen.getByRole('button', { name: /audience & local/i });
+const toggle = () => screen.getByRole('button', { name: /^Audience and Google searches/ });
 
-describe('Insights "Audience & local" demographics sub-render (spec 07)', () => {
+describe('Insights "Audience and Google searches" demographics sub-render (spec 07)', () => {
   it('renders age/gender/geo buckets for a meta demographics block once expanded', async () => {
     insightsData = { lastFetch: new Date().toISOString(), items: [], metricLabels: {}, account: META_DEMOGRAPHICS };
     renderInsights();

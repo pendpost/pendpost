@@ -478,20 +478,27 @@ try {
         campaign: 'ev-savefail', timezone: 'UTC',
         posts: [{ id: 'e-savefail', platforms: ['discord'], type: 'text', status: 'posted', approval: 'approved', scheduledAt: PAST, caption: 'save will fail', dcEvent: { name: 'Fragile event', startTime: '2027-01-01T18:00:00Z', endTime: '2027-01-01T20:00:00Z', location: 'Nowhere' } }],
       }, null, 2));
-      // Strip write permission on the plan's OWN directory so every savePlan
-      // attempt (both the first try and the one retry) throws deterministically
-      // on fs.writeFileSync(tmp) - no lock-retry delay, no flakiness.
-      fs.chmodSync(saveFailWS, 0o500);
+      // Every write into the plan's own directory fails, so each savePlan attempt (the
+      // first try and the one retry) throws deterministically on fs.writeFileSync(tmp). Not
+      // by chmod: root ignores a read-only folder, and a cloud container runs as root.
+      const realWrite = fs.writeFileSync;
+      let refusedWrites = 0;
+      fs.writeFileSync = (file, ...rest) => {
+        if (!String(file).startsWith(saveFailWS)) return realWrite(file, ...rest);
+        refusedWrites += 1;
+        throw Object.assign(new Error(`EACCES: permission denied, open '${file}'`), { code: 'EACCES' });
+      };
       try {
         const callsBeforeSaveFail = calls.filter((c) => c.init?.method === 'POST' && c.url.includes('/scheduled-events')).length;
         const beforeLenSaveFail = dcRUN.results.length;
         await cmdScheduleEvent({ plan: saveFailPlanPath, only: 'e-savefail', actor: 'owner' });
         const rowSaveFail = dcRUN.results.slice(beforeLenSaveFail).find((r) => r.postId === 'e-savefail' && r.action === 'schedule-event');
         ok(rowSaveFail && rowSaveFail.ok === true && typeof rowSaveFail.id === 'string' && rowSaveFail.warning === 'event_created_id_not_persisted', `a save failure after a successful create degrades to ok:true + a warning (never ok:false) with the eventId still present (got ${JSON.stringify(rowSaveFail)})`);
+        ok(refusedWrites === 2 && !JSON.parse(fs.readFileSync(saveFailPlanPath, 'utf8')).posts[0].dcEventId, `the save was tried twice and nothing was written (got ${refusedWrites})`);
         const callsAfterSaveFail = calls.filter((c) => c.init?.method === 'POST' && c.url.includes('/scheduled-events')).length;
         ok(callsAfterSaveFail === callsBeforeSaveFail + 1, 'exactly ONE create POST fires even though the save failed twice (no duplicate event)');
       } finally {
-        fs.chmodSync(saveFailWS, 0o700);
+        fs.writeFileSync = realWrite;
         fs.rmSync(saveFailWS, { recursive: true, force: true });
       }
 

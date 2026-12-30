@@ -37,6 +37,11 @@ describe.each([
     expect(fmtRowWhen(at(2027, 0, 4))).toBe(`${want.nextYear} · ${fmtTime(at(2027, 0, 4))}`);
   });
 
+  it('near: a narrow field leaves the year out for the next half year only', () => {
+    expect(fmtRowWhen(at(2027, 0, 4), { near: true })).toBe(`${want.nextYear.replace(/,? 2027$/, '')} · ${fmtTime(at(2027, 0, 4))}`);
+    expect(fmtRowWhen(at(2027, 10, 4), { near: true })).toMatch(/2027/);
+  });
+
   it('two days out is a date, not a word', () => {
     expect(fmtRowWhen(at(2026, 10, 7))).not.toMatch(new RegExp(`^(${want.today}|${want.tomorrow}|${want.yesterday})`));
   });

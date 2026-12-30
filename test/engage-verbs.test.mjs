@@ -35,24 +35,27 @@ const { loadState, saveState } = await import('../lib/state.mjs');
 const { engageState } = await import('../lib/writes.mjs');
 const { getConfig, setConfig } = await import('../lib/config.mjs');
 const { handleRpc, TOOLS } = await import('../lib/mcp.mjs');
+const { studioToken, STUDIO_TOKEN_HEADER } = await import('../lib/studio-token.mjs');
 const { handleApi } = await import('../lib/api.mjs');
 const { setLaneRuntime, ENGAGE_LANE_NAMES } = await import('../lib/engage.mjs');
 const { ENGAGE_CAPABILITIES } = await import('../lib/radar.mjs');
 
-async function mcp(name, args) {
-  const reply = await handleRpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+const { OWNER_CALLER } = await import('../lib/caller.mjs');
+const asOwner = { caller: OWNER_CALLER }; // not reachable over /mcp: test/agent-key.test.mjs
+async function mcp(name, args, caller = args.actor === 'owner' ? asOwner : {}) {
+  const reply = await handleRpc({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, caller);
   const r = reply.result;
   const body = r.structuredContent ?? JSON.parse(r.content[0].text);
   return { isError: r.isError === true, body };
 }
 
-async function rest(method, pathAndQuery, body) {
+async function rest(method, pathAndQuery, body, headers = {}) {
   const url = new URL(pathAndQuery, 'http://127.0.0.1');
   const hasBody = body !== undefined;
   const payload = hasBody ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0);
   const req = Readable.from([payload]);
   req.method = method;
-  req.headers = hasBody ? { 'content-type': 'application/json' } : {};
+  req.headers = { ...(hasBody ? { 'content-type': 'application/json' } : {}), ...headers };
   let status = 0;
   let text = '';
   const res = { writeHead(s) { status = s; return res; }, end(b) { text = b || ''; } };
@@ -133,8 +136,8 @@ try {
     const overview = await rest('GET', '/api/engage');
     ok(overview.status === 200 && overview.json.ok === true, 'GET /api/engage answers 200');
     const body = overview.json;
-    assert.deepStrictEqual(Object.keys(body).sort(), ['lanes', 'mode', 'ok', 'paused', 'today', 'waitingForChrome']);
-    ok(true, 'with exactly { ok, mode, paused, lanes, today, waitingForChrome }');
+    assert.deepStrictEqual(Object.keys(body).sort(), ['dry', 'lanes', 'mode', 'ok', 'paused', 'today', 'waitingForChrome']);
+    ok(true, 'with exactly { ok, mode, paused, lanes, today, dry, waitingForChrome }');
     ok(body.mode === 'dry_run' && body.paused === false, 'mode and the pause flag come straight from the policy');
     assert.deepStrictEqual(Object.keys(body.lanes).sort(), Object.keys(ENGAGE_CAPABILITIES).sort());
     ok(true, 'one lane row for EVERY lane in ENGAGE_CAPABILITIES - a platform is never silently missing');
@@ -198,21 +201,23 @@ try {
     const cancelled = await mcp('engage_cancel', { actionId: 'q-1', actor: 'owner' });
     ok(cancelled.body.ok === true && cancelled.body.action.status === 'cancelled', 'the owner cancels a queued row');
     seedRow('q-3', { id: 'q-3', status: 'posting_soon', graceUntil: new Date().toISOString() });
-    const restCancel = await rest('POST', '/api/engage/cancel', { actionId: 'q-3', actor: 'owner' });
+    const restCancel = await rest('POST', '/api/engage/cancel', { actionId: 'q-3', actor: 'owner' }, { [STUDIO_TOKEN_HEADER]: studioToken() });
     ok(restCancel.status === 200 && restCancel.json.action.status === 'cancelled',
       'and the REST twin cancels a row inside its grace window (row 5\'s Cancel in the row overflow)');
 
     // ---- 5. engage_pause: a resumable hold, not Off (row 12) -------------------------
     seedRow('p-1', { id: 'p-1' });
-    const agentPause = await mcp('engage_pause', { paused: true, actor: 'agent:claude' });
-    ok(agentPause.isError === true, 'an agent cannot pause or resume the policy');
-    const paused = await mcp('engage_pause', { paused: true, actor: 'owner' });
-    ok(paused.body.ok === true && paused.body.paused === true, 'the owner pauses everything in one call');
+    const paused = await mcp('engage_pause', { paused: true, actor: 'agent:claude' });
+    ok(paused.body.ok === true && paused.body.paused === true, 'an agent may stop everything in one call: stopping is always fine');
     ok(paused.body.mode === 'dry_run', 'and the MODE is untouched - pause is not Off (D18)');
     ok(getConfig().posting.radar.engage.paused === true, 'the flag persists in config, so a restart does not silently resume');
     const heldRow = engageState().engage.queue.find((r) => r.id === 'p-1');
     ok(heldRow.waitingOn === 'paused', 'every held row says, in one word, that it is paused');
-    const resumed = await rest('POST', '/api/engage/pause', { paused: false, actor: 'owner' });
+    ok((await mcp('engage_pause', { paused: false, actor: 'owner' }, {})).isError === true
+      && (await rest('POST', '/api/engage/pause', { paused: false, actor: 'owner' })).status === 400
+      && (await mcp('config_set', { ifRev: getConfig().rev, actor: 'owner', set: { posting: { radar: { engage: { paused: false } } } } }, {})).isError === true
+      && getConfig().posting.radar.engage.paused === true, 'an agent that calls itself the owner cannot resume it, by no way');
+    const resumed = await rest('POST', '/api/engage/pause', { paused: false, actor: 'owner' }, { [STUDIO_TOKEN_HEADER]: studioToken() });
     ok(resumed.status === 200 && resumed.json.paused === false, 'and Resume clears it from the REST face');
     ok(engageState().engage.queue.find((r) => r.id === 'p-1').waitingOn === null, 'the row is re-paced from where it stood');
     const badPause = await mcp('engage_pause', { paused: 'yes', actor: 'owner' });
@@ -248,7 +253,7 @@ try {
     const yes = await mcp('engage_confirm_handle', { lane: 'linkedin', ok: true, actor: 'owner' });
     ok(yes.body.ok === true && yes.body.handle === 'pendpost' && yes.body.usable === true, 'Yes stores the SEEN handle and the platform becomes usable');
     ok(getConfig().posting.radar.engage.lanes.linkedin.handle === 'pendpost', 'the handle lands in owner-only config');
-    const no = await rest('POST', '/api/engage/confirm-handle', { lane: 'linkedin', ok: false, actor: 'owner' });
+    const no = await rest('POST', '/api/engage/confirm-handle', { lane: 'linkedin', ok: false, actor: 'owner' }, { [STUDIO_TOKEN_HEADER]: studioToken() });
     ok(no.status === 200 && no.json.reason === 'wrong_account', 'No marks it wrong_account, and it stays unusable until the account is switched');
     const afterNo = await rest('GET', '/api/engage');
     ok(afterNo.json.lanes.linkedin.usable === false, 'the ledger reflects that immediately');

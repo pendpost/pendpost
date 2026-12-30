@@ -115,7 +115,9 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { resolveMode, isMockableCommand } from '../lib/mode.mjs';
 import { enforceCeremonyClient } from '../lib/cli-client.mjs';
-import { recordAttempt } from '../lib/publish-hold.mjs';
+import { readCounts } from '../lib/follower-count.mjs';
+import { holdStops, recordAttempt } from '../lib/publish-hold.mjs';
+import { sendViaDraft, lookAtDraft, lookOnly } from '../lib/lost-answer.mjs';
 import { runMockCommand } from '../lib/drivers/mock-driver.mjs';
 import { envPath, parseCsvRows, describeFetchFailure } from '../lib/util.mjs';
 import { mdToHtml } from '../lib/markdown.mjs';
@@ -461,6 +463,47 @@ async function cmdValidate(args) {
   console.log('\n================ VALIDATION COMPLETE ================');
 }
 
+// ---------- one post, once (lib/lost-answer.mjs) ----------
+
+const GHOST_STATE = { published: 'live', sent: 'live', scheduled: 'held' };
+async function readBack(id) {
+  try {
+    const p = (await ghost('GET', `/posts/${encodeURIComponent(id)}/`)).posts?.[0];
+    return p ? { ...p, state: GHOST_STATE[p.status] || 'draft' } : { id, state: 'gone' };
+  } catch (err) {
+    if (err.status === 404) return { id, state: 'gone' };
+    throw err;
+  }
+}
+
+// `when` = { status: 'published' } | { status: 'scheduled', published_at } | null for a draft
+// hand-off, which stops after step 1. Step 1 is the DRAFT: publishing directly would skip the
+// draft->published transition Ghost hangs the newsletter email on. Step 2 is that transition, and
+// ?newsletter=<slug>&email_segment=<nql> on it is what makes Ghost email subscribers (and to
+// whom). Without a newsletter it is web-only.
+async function putOut(abs, plan, post, { title, html, when, newsletterSlug = null, emailSegment = null }) {
+  const first = async (method, apiPath, body) => (await ghost(method, apiPath, { body: { posts: [body] } })).posts?.[0];
+  return sendViaDraft({
+    abs, post, lane: 'ghost', idField: 'ghostPostId', immediate: when?.status !== 'scheduled', draftOnly: !when, read: readBack,
+    create: async () => first('POST', '/posts/?source=html', await buildDraftPayload(plan, post, { title, html })),
+    flip: async (draft) => first(
+      'PUT',
+      `/posts/${draft.id}/?source=html${newsletterSlug ? `&newsletter=${encodeURIComponent(newsletterSlug)}` : ''}${newsletterSlug && emailSegment ? `&email_segment=${encodeURIComponent(emailSegment)}` : ''}`,
+      { ...(draft.stale ? await buildDraftPayload(plan, post, { title, html }) : {}), ...when, updated_at: draft.updated_at },
+    ),
+  });
+}
+
+// `look`: what became of a hand-over whose answer was lost, without sending anything.
+async function cmdLook(args) {
+  const { abs, plan } = loadPlan(args.plan);
+  for (const post of plan.posts || []) {
+    if (args.only && post.id !== args.only) continue;
+    const seen = await lookOnly({ abs, post, lane: 'ghost', idField: 'ghostPostId', look: lookAtDraft(readBack), idOf: (r) => r.id, held: true });
+    RUN.results.push({ postId: post.id, platform: 'ghost', action: 'look', ok: true, ...seen });
+  }
+}
+
 async function cmdPublishDue(args) {
   const { abs, plan } = loadPlan(args.plan);
   if (!siteUrl()) throw new Error('GHOST_SITE_URL is not set - cannot publish.');
@@ -476,7 +519,7 @@ async function cmdPublishDue(args) {
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI runs; the scheduler's lanesOwed already drops a
     // held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'ghost')) {
       console.log(`[skip] ${post.id}: publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry.`);
       continue;
     }
@@ -517,21 +560,7 @@ async function cmdPublishDue(args) {
       // A draft handoff never emails, so it skips the resolution outright.
       const { slug: newsletterSlug, segment: emailSegment } = wantsEmail && !draftHandoff ? await newsletterParamsFor(post) : { slug: null, segment: null };
 
-      // Step 1: create the DRAFT. Publishing directly would skip the
-      // draft->published transition Ghost hangs the newsletter email on.
-      const payload = await buildDraftPayload(plan, post, { title, html });
-      const draft = (await ghost('POST', '/posts/?source=html', { body: { posts: [payload] } })).posts?.[0];
-      if (!draft?.id) throw new Error('draft create returned no post id');
-
-      // Step 2: flip draft -> published; ?newsletter=<slug>&email_segment=<nql> on
-      // THIS transition is what makes Ghost email subscribers (and to whom). No
-      // active newsletter -> web-only. A draft handoff STOPS after step 1: the
-      // recorded id is the draft's, and the operator publishes from Ghost admin.
-      let liv = null;
-      if (!draftHandoff) {
-        const publishPath = `/posts/${draft.id}/?source=html${newsletterSlug ? `&newsletter=${encodeURIComponent(newsletterSlug)}` : ''}${newsletterSlug && emailSegment ? `&email_segment=${encodeURIComponent(emailSegment)}` : ''}`;
-        liv = (await ghost('PUT', publishPath, { body: { posts: [{ status: 'published', updated_at: draft.updated_at }] } })).posts?.[0];
-      }
+      const draft = await putOut(abs, plan, post, { title, html, when: draftHandoff ? null : { status: 'published' }, newsletterSlug, emailSegment });
 
       post.ghostPostId = String(draft.id);
       post.status = 'posted';
@@ -541,7 +570,7 @@ async function cmdPublishDue(args) {
       RUN.results.push({ postId: post.id, platform: 'ghost', action: 'publish', ok: true, id: String(draft.id), ...(draftHandoff ? { draft: true } : {}) });
       console.log(draftHandoff
         ? `[ok] ${post.id}: handed off as a Ghost draft (post ${draft.id}) - publish it from Ghost admin (no email sent).`
-        : `[ok] ${post.id}: published on Ghost - ${liv?.url || '(no url returned)'}${newsletterSlug ? ` (newsletter "${newsletterSlug}" emailed)` : ' (web-only, no email)'}`);
+        : `[ok] ${post.id}: published on Ghost - ${draft.url || '(no url returned)'}${newsletterSlug ? ` (newsletter "${newsletterSlug}" emailed)` : ' (web-only, no email)'}`);
       published += 1;
     } catch (err) {
       const errorCode = err.code || 'engine_failure';
@@ -574,11 +603,12 @@ async function cmdSchedule(args) {
     if (args.only && post.id !== args.only) continue;
     if (!isGhost(post)) continue;
     if (post.executionMode !== 'fully-scheduled') continue;
-    if (post.status !== 'planned') continue;
+    // 'scheduled' without an own id: another network holds the post already, this one is still owed.
+    if (post.status !== 'planned' && !(post.status === 'scheduled' && !post.ghostPostId)) continue;
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI runs; the scheduler's lanesOwed already drops a
     // held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'ghost')) {
       console.log(`[skip] ${post.id}: publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry.`);
       continue;
     }
@@ -630,22 +660,8 @@ async function cmdSchedule(args) {
       // A draft handoff never emails, so it skips the resolution outright.
       const { slug: newsletterSlug, segment: emailSegment } = wantsEmail && !draftHandoff ? await newsletterParamsFor(post) : { slug: null, segment: null };
 
-      // Step 1: the DRAFT (the transition Ghost hangs the email on needs one).
-      const payload = await buildDraftPayload(plan, post, { title, html });
-      const draft = (await ghost('POST', '/posts/?source=html', { body: { posts: [payload] } })).posts?.[0];
-      if (!draft?.id) throw new Error('draft create returned no post id');
-
-      // Step 2: draft -> published (past due) or draft -> scheduled + published_at.
-      // ?newsletter=<slug>&email_segment=<nql> on THIS transition binds the email
-      // either way. A draft handoff STOPS after step 1 - no flip, no email.
-      let liv = null;
-      if (!draftHandoff) {
-        const targetStatus = pastDue ? 'published' : 'scheduled';
-        const body = { status: targetStatus, updated_at: draft.updated_at };
-        if (!pastDue) body.published_at = new Date(dueMs).toISOString();
-        const flipPath = `/posts/${draft.id}/?source=html${newsletterSlug ? `&newsletter=${encodeURIComponent(newsletterSlug)}` : ''}${newsletterSlug && emailSegment ? `&email_segment=${encodeURIComponent(emailSegment)}` : ''}`;
-        liv = (await ghost('PUT', flipPath, { body: { posts: [body] } })).posts?.[0];
-      }
+      const when = pastDue ? { status: 'published' } : { status: 'scheduled', published_at: new Date(dueMs).toISOString() };
+      const draft = await putOut(abs, plan, post, { title, html, when: draftHandoff ? null : when, newsletterSlug, emailSegment });
 
       post.ghostPostId = String(draft.id);
       if (immediate) {
@@ -656,14 +672,14 @@ async function cmdSchedule(args) {
         RUN.results.push({ postId: post.id, platform: 'ghost', action: 'publish', ok: true, id: String(draft.id), ...(draftHandoff ? { draft: true } : {}) });
         console.log(draftHandoff
           ? `[ok] ${post.id}: handed off as a Ghost draft (post ${draft.id}) - publish it from Ghost admin (no email sent).`
-          : `[ok] ${post.id}: published on Ghost - ${liv?.url || '(no url returned)'}${newsletterSlug ? ` (newsletter "${newsletterSlug}" emailed)` : ' (web-only, no email)'}`);
+          : `[ok] ${post.id}: published on Ghost - ${draft.url || '(no url returned)'}${newsletterSlug ? ` (newsletter "${newsletterSlug}" emailed)` : ' (web-only, no email)'}`);
         published += 1;
       } else {
         post.status = 'scheduled';
         appendAttempt(post, { ts: new Date().toISOString(), platform: 'ghost', action: 'schedule-native', ok: true, errorCode: null, errorMessage: null, actor: ACTOR });
         await savePlan(abs, plan, [post.id]);
         RUN.results.push({ postId: post.id, platform: 'ghost', action: 'schedule-native', ok: true, id: String(draft.id) });
-        console.log(`[ok] ${post.id}: natively scheduled (post ${draft.id}, publishes ${liv?.published_at || new Date(dueMs).toISOString()}${newsletterSlug ? `, newsletter "${newsletterSlug}" emails at publish` : ', web-only'}).`);
+        console.log(`[ok] ${post.id}: natively scheduled (post ${draft.id}, publishes ${draft.published_at || new Date(dueMs).toISOString()}${newsletterSlug ? `, newsletter "${newsletterSlug}" emails at publish` : ', web-only'}).`);
         scheduled += 1;
       }
     } catch (err) {
@@ -1124,17 +1140,26 @@ function parseArgs(argv) {
   return args;
 }
 
+// How many follow this account now (lib/follower-count.mjs). Takes no --plan.
+// Everybody who gets the letters of this site.
+async function cmdFollowers() {
+  const site = readEnv('GHOST_ADMIN_API_KEY') && siteUrl();
+  await readCounts(RUN, [{ platform: 'ghost', id: site, count: async () => (await ghost('GET', '/members/?limit=1')).meta?.pagination?.total }]);
+}
+
 const COMMANDS = {
   auth: cmdAuth,
   connect: cmdAuth,
   refresh: cmdRefresh,
   validate: cmdValidate,
   schedule: cmdSchedule,
+  look: cmdLook,
   release: cmdRelease,
   'publish-due': cmdPublishDue,
   status: cmdStatus,
   verify: cmdVerify,
   insights: cmdInsights,
+  followers: cmdFollowers,
   delete: cmdDelete,
   probe: cmdProbe,
   // Spec 30 (members + newsletters, Pattern P3): account-scoped, no --plan - NOT
@@ -1183,7 +1208,7 @@ async function main() {
     console.error(`Usage: node scripts/ghost-social.mjs <${Object.keys(COMMANDS).join('|')}> [options]`);
     process.exit(2);
   }
-  if (['validate', 'schedule', 'release', 'publish-due', 'status', 'verify', 'insights'].includes(commandName) && !args.plan) {
+  if (['validate', 'schedule', 'look', 'release', 'publish-due', 'status', 'verify', 'insights'].includes(commandName) && !args.plan) {
     console.error(`[err] ${commandName} requires --plan <post-plan.json>`);
     process.exit(2);
   }

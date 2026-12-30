@@ -28,7 +28,7 @@ export function Button({ variant = 'subtle', size = 'md', className, type = 'but
     <button
       type={type}
       className={cn(
-        'inline-flex items-center justify-center gap-1.5 rounded-xl font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand',
+        'inline-flex items-center justify-center gap-1.5 rounded-xl font-bold transition',
         VARIANTS[variant] || VARIANTS.subtle,
         SIZES[size] || SIZES.md,
         className,

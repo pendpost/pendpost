@@ -214,7 +214,7 @@ describe('ReadinessChecklist - halted lane row', () => {
       nextDue: [],
     };
     renderChecklist();
-    expect(screen.getByText(/Publishing to X is halted after a terminal refusal/i)).toBeInTheDocument();
+    expect(screen.getByText(/Publishing to X is halted: the platform refused for good/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /resume publishing/i })).toBeInTheDocument();
   });
 });

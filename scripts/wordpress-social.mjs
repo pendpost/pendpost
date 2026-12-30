@@ -110,7 +110,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveMode, isMockableCommand } from '../lib/mode.mjs';
 import { enforceCeremonyClient } from '../lib/cli-client.mjs';
-import { recordAttempt } from '../lib/publish-hold.mjs';
+import { holdStops, recordAttempt } from '../lib/publish-hold.mjs';
+import { sendViaDraft, lookAtDraft, lookOnly } from '../lib/lost-answer.mjs';
 import { runMockCommand } from '../lib/drivers/mock-driver.mjs';
 import { envPath } from '../lib/util.mjs';
 import { mdToHtml } from '../lib/markdown.mjs';
@@ -488,6 +489,40 @@ async function cmdValidate(args) {
   console.log('\n================ VALIDATION COMPLETE ================');
 }
 
+// ---------- one post, once (lib/lost-answer.mjs) ----------
+
+const WP_STATE = { publish: 'live', private: 'live', future: 'held', trash: 'gone' };
+async function readBack(id) {
+  try {
+    const p = await wp('GET', `/posts/${encodeURIComponent(id)}?context=edit&_fields=id,status,link,date_gmt`);
+    return { ...p, state: WP_STATE[p.status] || 'draft' };
+  } catch (err) {
+    if (err.status === 404 || err.status === 410) return { id, state: 'gone' };
+    throw err;
+  }
+}
+
+// `when` = { status, date_gmt? }. The draft carries the whole post, the second call only makes it
+// public or gives it its time.
+async function putOut(abs, post, content, when) {
+  const draftOnly = when.status === 'draft';
+  return sendViaDraft({
+    abs, post, lane: 'wordpress', idField: 'wordpressPostId', immediate: when.status !== 'future', draftOnly, read: readBack,
+    create: async () => wp('POST', '/posts', { body: { ...(await buildPayload(post, content)), status: 'draft' } }),
+    flip: async (draft) => wp('POST', `/posts/${draft.id}`, { body: { ...(draft.stale ? await buildPayload(post, content) : {}), ...when } }),
+  });
+}
+
+// `look`: what became of a hand-over whose answer was lost, without sending anything.
+async function cmdLook(args) {
+  const { abs, plan } = loadPlan(args.plan);
+  for (const post of plan.posts || []) {
+    if (args.only && post.id !== args.only) continue;
+    const seen = await lookOnly({ abs, post, lane: 'wordpress', idField: 'wordpressPostId', look: lookAtDraft(readBack), idOf: (r) => r.id, held: true });
+    RUN.results.push({ postId: post.id, platform: 'wordpress', action: 'look', ok: true, ...seen });
+  }
+}
+
 async function cmdPublishDue(args) {
   const { abs, plan } = loadPlan(args.plan);
   if (!siteUrl()) throw new Error('WORDPRESS_SITE_URL is not set - cannot publish.');
@@ -502,7 +537,7 @@ async function cmdPublishDue(args) {
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI runs; the scheduler's lanesOwed already drops a
     // held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'wordpress')) {
       console.log(`[skip] ${post.id}: publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry.`);
       continue;
     }
@@ -528,9 +563,7 @@ async function cmdPublishDue(args) {
     const draftHandoff = post.publishAsDraft === true;
     console.log(`[info] ${post.id}: ${draftHandoff ? 'creating a draft of' : 'publishing'} "${title}" on ${siteHost()}...`);
     try {
-      const payload = await buildPayload(post, content);
-      payload.status = draftHandoff ? 'draft' : 'publish';
-      const resp = await wp('POST', '/posts', { body: payload });
+      const resp = await putOut(abs, post, content, { status: draftHandoff ? 'draft' : 'publish' });
       if (!resp?.id) throw new Error(`create returned no id: ${JSON.stringify(resp).slice(0, 200)}`);
 
       post.wordpressPostId = String(resp.id);
@@ -542,9 +575,9 @@ async function cmdPublishDue(args) {
       console.log(`[ok] ${post.id}: ${draftHandoff ? 'created as a draft' : 'published'} on WordPress (post ${resp.id})${resp.link ? ` - ${resp.link}` : ''}.`);
       published += 1;
     } catch (err) {
-      appendAttempt(post, { ts: new Date().toISOString(), platform: 'wordpress', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
+      appendAttempt(post, { ts: new Date().toISOString(), platform: 'wordpress', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
-      RUN.results.push({ postId: post.id, platform: 'wordpress', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300) });
+      RUN.results.push({ postId: post.id, platform: 'wordpress', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300) });
       console.error(`[err] ${post.id}: WordPress publish failed - ${err.message}`);
       continue;
     }
@@ -569,11 +602,12 @@ async function cmdSchedule(args) {
     if (args.only && post.id !== args.only) continue;
     if (!isWordpress(post)) continue;
     if (post.executionMode !== 'fully-scheduled') continue;
-    if (post.status !== 'planned') continue;
+    // 'scheduled' without an own id: another network holds the post already, this one is still owed.
+    if (post.status !== 'planned' && !(post.status === 'scheduled' && !post.wordpressPostId)) continue;
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI runs; the scheduler's lanesOwed already drops a
     // held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'wordpress')) {
       console.log(`[skip] ${post.id}: publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry.`);
       continue;
     }
@@ -607,16 +641,10 @@ async function cmdSchedule(args) {
       ? `[info] ${post.id}: ${draftHandoff ? 'creating a draft of' : 'past due - publishing'} "${title}" on ${siteHost()}...`
       : `[info] ${post.id}: natively scheduling "${title}" on ${siteHost()} for ${new Date(dueMs).toISOString()}...`);
     try {
-      const payload = await buildPayload(post, content);
-      if (immediate) {
-        payload.status = draftHandoff ? 'draft' : 'publish';
-      } else {
-        payload.status = 'future';
-        // date_gmt (not date): unambiguous UTC, independent of the site timezone.
-        // WP's REST date format takes no milliseconds/zone suffix.
-        payload.date_gmt = new Date(dueMs).toISOString().slice(0, 19);
-      }
-      const resp = await wp('POST', '/posts', { body: payload });
+      // date_gmt (not date): unambiguous UTC, independent of the site timezone.
+      // WP's REST date format takes no milliseconds/zone suffix.
+      const when = immediate ? { status: draftHandoff ? 'draft' : 'publish' } : { status: 'future', date_gmt: new Date(dueMs).toISOString().slice(0, 19) };
+      const resp = await putOut(abs, post, content, when);
       if (!resp?.id) throw new Error(`create returned no id: ${JSON.stringify(resp).slice(0, 200)}`);
 
       post.wordpressPostId = String(resp.id);
@@ -633,14 +661,14 @@ async function cmdSchedule(args) {
         appendAttempt(post, { ts: new Date().toISOString(), platform: 'wordpress', action: 'schedule-native', ok: true, errorCode: null, errorMessage: null, actor: ACTOR });
         await savePlan(abs, plan, [post.id]);
         RUN.results.push({ postId: post.id, platform: 'wordpress', action: 'schedule-native', ok: true, id: String(resp.id) });
-        console.log(`[ok] ${post.id}: natively scheduled (post ${resp.id}, status=${resp.status}, publishes ${resp.date_gmt || payload.date_gmt} UTC).`);
+        console.log(`[ok] ${post.id}: natively scheduled (post ${resp.id}, status=${resp.status}, publishes ${resp.date_gmt || when.date_gmt} UTC).`);
         scheduled += 1;
       }
     } catch (err) {
       const action = immediate ? 'publish' : 'schedule-native';
-      appendAttempt(post, { ts: new Date().toISOString(), platform: 'wordpress', action, ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
+      appendAttempt(post, { ts: new Date().toISOString(), platform: 'wordpress', action, ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
-      RUN.results.push({ postId: post.id, platform: 'wordpress', action, ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300) });
+      RUN.results.push({ postId: post.id, platform: 'wordpress', action, ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300) });
       console.error(`[err] ${post.id}: WordPress ${immediate ? (draftHandoff ? 'draft-create' : 'publish') : 'schedule'} failed - ${err.message}`);
     }
   }
@@ -837,6 +865,7 @@ const COMMANDS = {
   refresh: cmdRefresh,
   validate: cmdValidate,
   schedule: cmdSchedule,
+  look: cmdLook,
   release: cmdRelease,
   'publish-due': cmdPublishDue,
   status: cmdStatus,
@@ -871,7 +900,7 @@ async function main() {
     console.error(`Usage: node scripts/wordpress-social.mjs <${Object.keys(COMMANDS).join('|')}> [options]`);
     process.exit(2);
   }
-  if (['validate', 'schedule', 'release', 'publish-due', 'status', 'verify', 'insights'].includes(commandName) && !args.plan) {
+  if (['validate', 'schedule', 'look', 'release', 'publish-due', 'status', 'verify', 'insights'].includes(commandName) && !args.plan) {
     console.error(`[err] ${commandName} requires --plan <post-plan.json>`);
     process.exit(2);
   }

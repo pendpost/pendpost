@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect } from 'vitest';
 import { DateTimePicker } from '../ui/DateTimePicker.jsx';
+import { TooltipProvider } from '../ui/Tooltip.jsx';
 import { I18nProvider } from '../../lib/i18n.js';
 
 // US-I18N-01 / US-DS-01: the date popover weekday headers must come from the SAME
@@ -11,7 +12,7 @@ import { I18nProvider } from '../../lib/i18n.js';
 function renderPicker(locale) {
   return render(
     <I18nProvider locale={locale}>
-      <DateTimePicker value={null} onChange={() => {}} />
+      <TooltipProvider><DateTimePicker value={null} onChange={() => {}} /></TooltipProvider>
     </I18nProvider>,
   );
 }

@@ -3,12 +3,19 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Plus, Check, Pencil, Archive, ArchiveRestore, Loader2, X, Ban, CircleCheck, Clock, AlertTriangle, PauseCircle, Cloud as CloudIcon, Monitor } from 'lucide-react';
 import { useClients, useClientsOverview, usePlansAll, createClient, updateClient, archiveClient, useSetActiveClient, uploadAssetFile } from '../lib/api.js';
 import { useCloud, useCloudClients, setClientAlwaysOn } from '../lib/cloud.js';
-import { useT } from '../lib/i18n.js';
+import { tCount, useT } from '../lib/i18n.js';
+import { useBackup } from '../lib/ownerData.js';
 import { attentionSummary } from '../lib/format.js';
 import { needsYouCount } from '../lib/needsYou.js';
 import { useFixesToApprove } from '../lib/useFixesToApprove.js';
-import { validateAccent, DEFAULT_ACCENT, clientAccent } from '../lib/theme.js';
-import { INNER_SURFACE, EYEBROW, Skeleton } from './ui.jsx';
+import { validateAccent, DEFAULT_ACCENT, clientAccent, logoAt, logoUrl } from '../lib/theme.js';
+import { INNER_SURFACE, EYEBROW, PLATFORM_META, Skeleton } from './ui.jsx';
+import { Button } from './ui/Button.jsx';
+import { CHIP, TAP_TARGET } from './ui/recipes.js';
+import BackupCard from './projects/BackupCard.jsx';
+import DownloadProject from './projects/DownloadProject.jsx';
+import ProjectPosts from './projects/ProjectPosts.jsx';
+import RestoredCard from './projects/RestoredCard.jsx';
 import { ClientAvatar } from './ClientSwitcher.jsx';
 import { Tip } from './ui/Tooltip.jsx';
 import { useConfirm } from './ui/confirm.jsx';
@@ -33,14 +40,13 @@ function ActionError({ error, box = '', className = 'text-[11px] font-bold text-
 const actionAlert = (err, t, fallbackKey) => humanizeAction(err, t, { fallbackKey });
 const BANNER = { box: 'rounded-xl bg-red-500/10 p-3', className: 'text-xs text-red-600 dark:text-red-300' };
 
-const BTN = 'rounded-xl px-3 py-2 text-sm font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand';
+const BTN = 'rounded-xl px-3 py-2 text-sm font-bold transition';
 const BTN_BRAND = `${BTN} bg-brand text-white dark:bg-brand-light dark:text-zinc-900`;
 const BTN_GHOST = `${BTN} text-zinc-600 hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60`;
 
-// One overview cell: a table cell from md up, a block in the stacked phone row below md.
-const CELL = 'px-3 py-2 max-md:block max-md:py-0.5';
+const CARD_ICON = `${TAP_TARGET} shrink-0 rounded-lg p-1.5 text-zinc-600 transition hover:bg-zinc-200/60 disabled:opacity-60 dark:text-zinc-400 dark:hover:bg-zinc-700/60`;
 const SLUG_RE =/^[a-z0-9][a-z0-9-]*$/;
-// logo is the {path,url} object ClientAvatar renders (logo.url || /media/<path>),
+// logo is the {path,url} object ClientAvatar renders (lib/theme.js logoUrl),
 // or null for a monogram. NOT the old { file } string shape (which never rendered).
 const EMPTY = { id: '', displayName: '', accent: DEFAULT_ACCENT, timezone: '', logo: null };
 // A logo is an image only - never a video. uploadAsset also accepts mp4/mov for
@@ -54,7 +60,7 @@ function suggestSlug(name) {
 
 // The create / edit form. In edit mode the id is locked (it is the on-disk
 // directory name; renaming is an out-of-band operator action, not a UI feature).
-function ClientForm({ mode, initial, existingIds, onCancel, onSaved }) {
+function ClientForm({ mode, initial, existingIds, activeId = null, onCancel, onSaved }) {
   const t = useT();
   const queryClient = useQueryClient();
   const [form, setForm] = useState(initial || EMPTY);
@@ -71,6 +77,9 @@ function ClientForm({ mode, initial, existingIds, onCancel, onSaved }) {
 
   const editing = mode === 'edit';
   const accentCheck = validateAccent(form.accent);
+  // The logo goes into the project's own folder. A new project has none yet: until it is created the
+  // file waits in the open one, and the engine brings it over (lib/client-logo.mjs).
+  const home = editing ? initial.id : activeId;
 
   const setField = (k, v) => setForm((p) => ({ ...p, [k]: v }));
 
@@ -87,9 +96,9 @@ function ClientForm({ mode, initial, existingIds, onCancel, onSaved }) {
     }
     setLogoUploading(true);
     try {
-      const res = await uploadAssetFile(file);
+      const res = await uploadAssetFile(file, home);
       const rel = res.file;
-      setField('logo', { path: rel, url: `/media/${rel}` });
+      setField('logo', { path: rel, url: logoAt(rel, home) });
     } catch (err) {
       setLogoError(actionAlert(err, t, 'clientForm.error.logoUploadFailed'));
     } finally {
@@ -151,7 +160,7 @@ function ClientForm({ mode, initial, existingIds, onCancel, onSaved }) {
     <form onSubmit={submit} className={`space-y-3 rounded-2xl p-4 ${INNER_SURFACE}`} aria-label={editing ? t('clientForm.ariaEdit') : t('clientForm.ariaNew')}>
       <div className="flex items-center justify-between">
         <h3 className="font-display text-sm font-bold">{editing ? t('clientForm.titleEdit', { name: initial.displayName }) : t('clientForm.titleNew')}</h3>
-        <button type="button" onClick={onCancel} aria-label={t('clientForm.cancel')} className="rounded-full p-1.5 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60">
+        <button type="button" onClick={onCancel} aria-label={t('clientForm.cancel')} className="rounded-full p-1.5 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60">
           <X size={16} aria-hidden="true" />
         </button>
       </div>
@@ -174,7 +183,7 @@ function ClientForm({ mode, initial, existingIds, onCancel, onSaved }) {
               <button
                 type="button"
                 onClick={() => { setSlugEditing(true); setSlugTouched(true); }}
-                className="rounded font-bold text-brand underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light"
+                className="rounded font-bold text-brand underline-offset-2 hover:underline dark:text-brand-light"
               >
                 {t('clientForm.slugChange')}
               </button>
@@ -234,7 +243,7 @@ function ClientForm({ mode, initial, existingIds, onCancel, onSaved }) {
           <label htmlFor="logo-file" className={EYEBROW}>{t('clientForm.field.logo')}</label>
           <div className="flex items-center gap-2">
             {form.logo ? (
-              <img src={form.logo.url || `/media/${form.logo.path}`} alt="" className="h-9 w-9 shrink-0 rounded-lg object-cover" />
+              <img src={logoUrl({ id: editing ? initial.id : null, logo: form.logo })} alt="" className="h-9 max-w-[10rem] shrink-0 rounded-lg object-contain" />
             ) : null}
             <input
               id="logo-file"
@@ -251,7 +260,7 @@ function ClientForm({ mode, initial, existingIds, onCancel, onSaved }) {
                 type="button"
                 onClick={() => { setField('logo', null); setLogoError(null); }}
                 aria-label={t('clientForm.field.logoClear')}
-                className="shrink-0 rounded-full p-1 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60"
+                className="shrink-0 rounded-full p-1 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60"
               >
                 <X size={14} aria-hidden="true" />
               </button>
@@ -278,7 +287,7 @@ function ClientForm({ mode, initial, existingIds, onCancel, onSaved }) {
   );
 }
 
-// The per-client health cell rendered INSIDE the admin table. The standalone
+// The per-client health cell on a project's card. The standalone
 // cross-client Overview was merged in here so each client appears exactly once
 // (identity + status + health + actions in one row). Pending/overdue work, the
 // per-client scheduler state, and the Meta-368 breaker - all via NON-COLOR signals
@@ -338,7 +347,7 @@ function ClientHealthCell({ row, blocked, attention, t }) {
 // Not tenant/account management - there is no auth, no billing.
 // `setupFor` and `system` are App's own (the setup each post is judged against, the active
 // project's system rows): with them a row counts exactly the lines its "Needs you" tray draws.
-export default function Clients({ createIntent = false, onCreateIntentConsumed, setupFor = null, system = [] }) {
+export default function Clients({ createIntent = false, onCreateIntentConsumed, setupFor = null, system = [], place = null, onNavigate }) {
   const t = useT();
   const queryClient = useQueryClient();
   const { data, isLoading, isError, error } = useClients();
@@ -358,23 +367,24 @@ export default function Clients({ createIntent = false, onCreateIntentConsumed, 
   const clients = useMemo(() => data?.clients || [], [data?.clients]);
   // Archived projects sink to the bottom (stable within each group) and read
   // muted, so the active roster stays front-and-centre while a one-click restore
-  // stays fully legible. Only the table order changes - counts/forms keep `clients`.
+  // stays fully legible. Only the order here changes - counts/forms keep `clients`.
   const sortedClients = [...clients].sort((a, b) => (a.status === 'archived' ? 1 : 0) - (b.status === 'archived' ? 1 : 0));
-  const firstArchivedId = sortedClients.find((c) => c.status === 'archived')?.id;
   const activeId = data?.activeClientId || null;
   const activeClient = clients.find((c) => c.id === activeId) || null;
   // Per-brand cloud delivery, joined from the cloud view (read only when connected so an
   // unconfigured install makes no cloud call). Drives the per-row delivery icon and the
   // "turn cloud off before archiving" safeguard.
   const { data: cloud } = useCloud();
+  // Projects that came back from a copy and wait to be started (lib/restored.mjs).
+  const { data: backup } = useBackup();
+  const restoredById = Object.fromEntries((backup?.restored || []).map((r) => [r.id, r]));
   const cloudConnected = Boolean(cloud?.workspaceId && cloud?.apiKey?.present);
   const { data: cloudClientsData } = useCloudClients(cloudConnected);
   const alwaysOnById = useMemo(
     () => Object.fromEntries(((cloudClientsData?.clients) || []).map((c) => [c.clientId, c.alwaysOn])),
     [cloudClientsData],
   );
-  // The cross-client health roll-up, joined into the table by id (the standalone
-  // overview was merged into the table so each client renders as a single row).
+  // The cross-client health roll-up, joined into its card by id.
   const { data: overviewData } = useClientsOverview();
   const overviewById = useMemo(
     () => Object.fromEntries((overviewData?.clients || []).map((c) => [c.id, c])),
@@ -498,6 +508,7 @@ export default function Clients({ createIntent = false, onCreateIntentConsumed, 
           mode={form.mode}
           initial={form.mode === 'edit' ? { id: form.client.id, displayName: form.client.displayName, accent: clientAccent(form.client) || DEFAULT_ACCENT, timezone: form.client.timezone || '', logo: form.client.logo || null, rev: form.client.rev } : null}
           existingIds={clients.map((c) => c.id)}
+          activeId={activeId}
           onCancel={() => setForm(null)}
           onSaved={() => setForm(null)}
         />
@@ -529,101 +540,78 @@ export default function Clients({ createIntent = false, onCreateIntentConsumed, 
           </button>
         </div>
       ) : (
-        // Below md each project is a stacked row (the same table and cells, re-laid by CSS, so
-        // there is no second markup to drift): name + actions on top, status under it, health
-        // last. At 375px the columns needed 601px of a 309px box and the table scrolled
-        // sideways. The headers stay for assistive tech; md+ is the plain table. D13: no
-        // Timezone column; the timezone lives in the edit form only.
-        <div className={`overflow-hidden rounded-2xl ${INNER_SURFACE}`}>
-          <div className="md:overflow-x-auto">
-          <table className="w-full text-left text-sm max-md:block">
-            <caption className="sr-only">{t('clients.tableCaption')}</caption>
-            <thead className="max-md:sr-only">
-              <tr className="border-b border-zinc-200/70 text-[11px] tracking-tight text-zinc-600 dark:border-zinc-700/70 dark:text-zinc-400">
-                <th scope="col" className="px-3 py-2 font-bold">{t('clients.col.client')}</th>
-                <th scope="col" className="px-3 py-2 font-bold">{t('clients.col.status')}</th>
-                <th scope="col" className="px-3 py-2 font-bold">{t('clients.col.health')}</th>
-                <th scope="col" className="px-3 py-2 text-right font-bold">{t('clients.col.actions')}</th>
-              </tr>
-            </thead>
-            <tbody className="max-md:block">
-              {sortedClients.map((c) => {
-                const isActive = c.id === activeId;
-                const archived = c.status === 'archived';
-                const busy = busyId === c.id;
-                // Mute the archived row's content cells (not the actions cell, so
-                // Restore stays fully legible); a hairline separates the groups.
-                const muted = archived ? 'opacity-60' : '';
-                const sep = c.id === firstArchivedId ? 'border-t-2 border-zinc-200 dark:border-zinc-700' : '';
-                return (
-                  <tr key={c.id} aria-current={isActive ? 'true' : undefined} className={`border-b border-zinc-200/50 last:border-0 dark:border-zinc-700/50 max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-2 max-md:py-1.5 ${sep}`}>
-                    <td className={`${CELL} max-md:col-start-1 max-md:row-start-1 ${muted}`}>
-                      <span className="flex items-center gap-2">
-                        <ClientAvatar client={c} size={24} />
-                        <span className="min-w-0">
-                          <span className="flex flex-wrap items-center gap-x-1.5">
-                            {/* The name is the identity; the raw id is a hover away for the
-                                operator who needs it, never a monospace line of its own. */}
-                            <span className="font-bold" title={c.id}>{c.displayName}</span>
-                            {isActive ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-brand/15 px-2 py-0.5 text-[10px] font-bold text-brand dark:text-brand-light">
-                                <Check size={11} aria-hidden="true" /> {t('clients.selected')}
-                              </span>
-                            ) : null}
+        <ul className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-2">
+          {sortedClients.map((c, i) => {
+            const isActive = c.id === activeId;
+            const archived = c.status === 'archived';
+            const busy = busyId === c.id;
+            const restored = archived ? null : restoredById[c.id];
+            if (restored) return <li key={c.id}><RestoredCard project={c} restored={restored} setup={setupFor?.({ clientId: c.id }) || null} onNavigate={onNavigate} /></li>;
+            const posts = postsById[c.id];
+            const networks = [...new Set((posts || []).flatMap((post) => post.platforms || []))].filter((p) => PLATFORM_META[p]).sort();
+            return (
+              <li key={c.id}>
+                <article aria-label={c.displayName} aria-current={isActive ? 'true' : undefined} className={`h-full space-y-3 rounded-2xl p-4 ${INNER_SURFACE}`}>
+                  <div className="flex items-center gap-2.5">
+                    <span className={archived ? 'opacity-60' : ''}><ClientAvatar client={c} size={28} /></span>
+                    {/* The name is the identity; the raw id is a hover away for the operator who needs it. */}
+                    <h3 className={`min-w-0 flex-1 truncate text-sm font-bold ${archived ? 'text-zinc-600 dark:text-zinc-400' : ''}`} title={c.id}>{c.displayName}</h3>
+                    {isActive ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-brand/15 px-2 py-0.5 text-[10px] font-bold text-brand dark:text-brand-light">
+                        <Check size={11} aria-hidden="true" /> {t('clients.selected')}
+                      </span>
+                    ) : null}
+                    {archived ? <span className={`shrink-0 ${CHIP}`}>{t('clients.status.archived')}</span> : null}
+                    {!isActive && !archived ? (
+                      <Button size="sm" className={`shrink-0 ${TAP_TARGET}`} onClick={() => makeActive(c)} disabled={busy} aria-label={t('clients.action.makeActive', { name: c.displayName })}>
+                        {busy ? <Loader2 size={13} className="inline animate-spin" aria-hidden="true" /> : t('clients.makeActive')}
+                      </Button>
+                    ) : null}
+                    <Tip label={t('clients.action.edit', { name: c.displayName })}>
+                      <button type="button" onClick={() => setForm({ mode: 'edit', client: c })} aria-label={t('clients.action.edit', { name: c.displayName })} className={CARD_ICON}>
+                        <Pencil size={14} aria-hidden="true" />
+                      </button>
+                    </Tip>
+                    <Tip label={archived ? t('clients.action.restore', { name: c.displayName }) : t('clients.action.archive', { name: c.displayName })}>
+                      <button type="button" onClick={() => toggleArchive(c)} disabled={busy} aria-label={archived ? t('clients.action.restore', { name: c.displayName }) : t('clients.action.archive', { name: c.displayName })} className={CARD_ICON}>
+                        {archived ? <ArchiveRestore size={14} aria-hidden="true" /> : <Archive size={14} aria-hidden="true" />}
+                      </button>
+                    </Tip>
+                  </div>
+                  {archived ? null : (
+                    <>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                        {posts ? (
+                          <span className="inline-flex items-center gap-1.5 text-zinc-600 dark:text-zinc-300">
+                            {tCount(t, 'projects.posts', posts.length)}
+                            {networks.map((p) => { const { Icon, color = '', label } = PLATFORM_META[p] || {}; return Icon ? <Icon key={p} size={13} role="img" aria-label={label} className={color} /> : null; })}
                           </span>
-                        </span>
-                      </span>
-                    </td>
-                    <td className={`${CELL} text-xs max-md:col-start-1 ${muted}`}>
-                      <span className="flex items-center gap-2">
-                        <span>{archived ? t('clients.status.archived') : t('clients.status.active')}</span>
-                        {cloudConnected && !archived ? (
-                          alwaysOnById[c.id] ? (
-                            <Tip label={t('clients.delivery.cloud')}>
-                              <span className="inline-flex text-brand dark:text-brand-light" role="img" aria-label={t('clients.delivery.cloud')}>
-                                <CloudIcon size={14} aria-hidden="true" />
-                              </span>
-                            </Tip>
-                          ) : (
-                            <Tip label={t('clients.delivery.local')}>
-                              <span className="inline-flex text-zinc-600 dark:text-zinc-400" role="img" aria-label={t('clients.delivery.local')}>
-                                <Monitor size={14} aria-hidden="true" />
-                              </span>
-                            </Tip>
-                          )
                         ) : null}
-                      </span>
-                    </td>
-                    <td className={`${CELL} text-xs max-md:col-span-2 ${archived ? 'max-md:hidden' : ''} ${muted}`}>
-                      {archived ? null : <ClientHealthCell row={overviewById[c.id]} blocked={c.actionBlocked} attention={attentionById[c.id]} t={t} />}
-                    </td>
-                    <td className={`${CELL} max-md:col-start-2 max-md:row-start-1`}>
-                      <span className="flex items-center justify-end gap-1">
-                        {!isActive && !archived ? (
-                          <button type="button" onClick={() => makeActive(c)} disabled={busy} aria-label={t('clients.action.makeActive', { name: c.displayName })} className="rounded-lg px-2 py-1 text-xs font-bold text-brand transition hover:bg-brand/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-60 dark:text-brand-light">
-                            {busy ? <Loader2 size={13} className="inline animate-spin" aria-hidden="true" /> : t('clients.makeActive')}
-                          </button>
+                        {cloudConnected ? (
+                          <Tip label={t(alwaysOnById[c.id] ? 'clients.delivery.cloud' : 'clients.delivery.local')}>
+                            <span className="inline-flex text-zinc-600 dark:text-zinc-400" role="img" aria-label={t(alwaysOnById[c.id] ? 'clients.delivery.cloud' : 'clients.delivery.local')}>
+                              {alwaysOnById[c.id] ? <CloudIcon size={14} aria-hidden="true" /> : <Monitor size={14} aria-hidden="true" />}
+                            </span>
+                          </Tip>
                         ) : null}
-                        <Tip label={t('clients.action.edit', { name: c.displayName })}>
-                          <button type="button" onClick={() => setForm({ mode: 'edit', client: c })} aria-label={t('clients.action.edit', { name: c.displayName })} className="rounded-lg p-1.5 text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60">
-                            <Pencil size={14} aria-hidden="true" />
-                          </button>
-                        </Tip>
-                        <Tip label={archived ? t('clients.action.restore', { name: c.displayName }) : t('clients.action.archive', { name: c.displayName })}>
-                          <button type="button" onClick={() => toggleArchive(c)} disabled={busy} aria-label={archived ? t('clients.action.restore', { name: c.displayName }) : t('clients.action.archive', { name: c.displayName })} className="rounded-lg p-1.5 text-zinc-600 dark:text-zinc-400 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-60 dark:hover:bg-zinc-700/60">
-                            {archived ? <ArchiveRestore size={14} aria-hidden="true" /> : <Archive size={14} aria-hidden="true" />}
-                          </button>
-                        </Tip>
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          </div>
-        </div>
+                        <ClientHealthCell row={overviewById[c.id]} blocked={c.actionBlocked} attention={attentionById[c.id]} t={t} />
+                      </div>
+                      <ProjectPosts project={c} focus={place === 'posts' && (isActive || (!activeId && i === 0))} />
+                      <div className="space-y-2 border-t border-zinc-900/10 pt-3 dark:border-white/10">
+                        <h4 className="text-sm font-bold">{t('projects.download')}</h4>
+                        <DownloadProject project={c} />
+                      </div>
+                    </>
+                  )}
+                </article>
+              </li>
+            );
+          })}
+        </ul>
       )}
+
+      {/* For all projects, and on an empty pendpost too: a new Mac gets its plans back from here. */}
+      <BackupCard focus={place === 'backup'} />
 
       {/* Client review link (spec 48 R10, V4): reviewer administration + the two
           review toggles + the optional contact, for the ACTIVE project. It rides

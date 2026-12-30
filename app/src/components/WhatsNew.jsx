@@ -7,7 +7,7 @@ import { useLocale, useT } from '../lib/i18n.js';
 import { itemsFor, formatNoteDate } from '../lib/whatsNew.js';
 import { SPOTS, jumpToSpot } from '../lib/spotJump.js';
 
-const QUIET_LINK = 'inline-flex items-center gap-1 rounded text-xs text-zinc-600 underline-offset-2 transition hover:text-zinc-900 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-100';
+const QUIET_LINK = 'inline-flex items-center gap-1 rounded text-xs text-zinc-600 underline-offset-2 transition hover:text-zinc-900 hover:underline dark:text-zinc-400 dark:hover:text-zinc-100';
 
 function AllReleases({ href }) {
   const t = useT();
@@ -40,7 +40,7 @@ function ItemRow({ item, onGo }) {
             type="button"
             onClick={() => onGo(item.go)}
             aria-label={`${t('whatsNew.show')}: ${item.title}`}
-            className={`grid h-10 w-10 place-items-center rounded-full text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-50 ${TAP_TARGET}`}
+            className={`grid h-10 w-10 place-items-center rounded-full text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-50 ${TAP_TARGET}`}
           >
             <ArrowRight size={18} aria-hidden="true" />
           </button>

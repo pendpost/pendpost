@@ -2,13 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Loader2, Plus, Trash2, ChevronUp, ChevronDown, CornerUpLeft, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { useAssets, useActiveClient, createPost } from '../lib/api.js';
+import KeptLines from './KeptLines.jsx';
+import { useKeptText } from '../lib/useKeptText.js';
 import { useT } from '../lib/i18n.js';
-import { prettyCampaign, fmtFull } from '../lib/format.js';
+import { openCampaigns, fmtFull } from '../lib/format.js';
 import { INNER_SURFACE, EYEBROW, PLATFORM_META, DISABLED_PRIMARY, FIELD, FIELD_MULTILINE } from './ui.jsx';
-import { Select } from './ui/Select.jsx';
+import { showToast } from './AppToast.jsx';
 import { CharCounter, useLint, LintPanel, VideoPicker } from './Composer.jsx';
 import ClientBand from './ClientBand.jsx';
-import { DateTimePicker } from './ui/DateTimePicker.jsx';
+import CampaignField from './CampaignField.jsx';
+import { SlotField, SlotLines, savedToast, useSlotSchedule } from './SlotSchedule.jsx';
 import { Tip } from './ui/Tooltip.jsx';
 import { useConfirm } from './ui/confirm.jsx';
 import InfoTip from './ui/InfoTip.jsx';
@@ -16,6 +19,7 @@ import { humanizeAction } from '../lib/failureCopy.js';
 
 // X's default post limit; the account's own (accounts.x.postLimit) comes in as a prop.
 const X_LIMIT = 280;
+const X_ONLY = ['x'];
 const DEFAULT_GAP_MIN = 2; // "2 scheduler ticks of headroom" so the fail-closed reply chain can thread.
 
 let keySeq = 0;
@@ -75,17 +79,17 @@ function TweetRow({
         </p>
         <div className="flex items-center gap-1">
           <Tip label={t('threadComposer.moveUp')}>
-            <button type="button" onClick={onMoveUp} disabled={disabled || !canMoveUp} aria-label={t('threadComposer.moveUp')} className="rounded-lg p-1.5 text-zinc-600 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-700/60">
+            <button type="button" onClick={onMoveUp} disabled={disabled || !canMoveUp} aria-label={t('threadComposer.moveUp')} className="rounded-lg p-1.5 text-zinc-600 transition hover:bg-zinc-200/60 disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-700/60">
               <ChevronUp size={15} aria-hidden="true" />
             </button>
           </Tip>
           <Tip label={t('threadComposer.moveDown')}>
-            <button type="button" onClick={onMoveDown} disabled={disabled || !canMoveDown} aria-label={t('threadComposer.moveDown')} className="rounded-lg p-1.5 text-zinc-600 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-700/60">
+            <button type="button" onClick={onMoveDown} disabled={disabled || !canMoveDown} aria-label={t('threadComposer.moveDown')} className="rounded-lg p-1.5 text-zinc-600 transition hover:bg-zinc-200/60 disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-700/60">
               <ChevronDown size={15} aria-hidden="true" />
             </button>
           </Tip>
           <Tip label={t('threadComposer.removeTweet')}>
-            <button type="button" onClick={onRemove} disabled={disabled || isOpener} aria-label={t('threadComposer.removeTweet')} className="rounded-lg p-1.5 text-zinc-600 transition hover:bg-red-500/10 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-30 dark:text-zinc-400">
+            <button type="button" onClick={onRemove} disabled={disabled || isOpener} aria-label={t('threadComposer.removeTweet')} className="rounded-lg p-1.5 text-zinc-600 transition hover:bg-red-500/10 hover:text-red-600 disabled:opacity-30 dark:text-zinc-400">
               <Trash2 size={15} aria-hidden="true" />
             </button>
           </Tip>
@@ -129,7 +133,7 @@ function TweetRow({
 // Compose a whole X thread (opener + ordered replies) as one artifact, then save it
 // as N draft posts chained by xReplyTo. Single-column, X-only; a thread is NOT a new
 // entity - just existing posts linked by the existing xReplyTo field.
-export default function ThreadComposer({ campaigns = [], seed, onClose, onSaved, onDirtyChange, accounts = null }) {
+export default function ThreadComposer({ campaigns = [], seed, onClose, onSaved, onDirtyChange, accounts = null, resume }) {
   const t = useT();
   // The account's X post limit (25,000 with long posts, else 280); loading or never probed = 280.
   const xMax = accounts?.x?.postLimit ?? X_LIMIT;
@@ -140,8 +144,10 @@ export default function ThreadComposer({ campaigns = [], seed, onClose, onSaved,
   const assets = useMemo(() => assetsData?.assets || [], [assetsData]);
   const assetsDir = assetsData?.dir || '';
 
-  const [campaign, setCampaign] = useState(campaigns.find((c) => c.active)?.id || campaigns[0]?.id || '');
-  const [openerAt, setOpenerAt] = useState(null);
+  const offered = openCampaigns(campaigns);
+  const [campaign, setCampaign] = useState(offered[0]?.id || '');
+  // The opener's time: the next free slot until he picks one. The replies follow it by their gaps.
+  const slot = useSlotSchedule({ campaign, platforms: X_ONLY });
   const [tweets, setTweets] = useState(() => [newTweet(seed?.text || '')]);
   const [error, setError] = useState(null);
   const [lintErrors, setLintErrors] = useState({});
@@ -152,7 +158,7 @@ export default function ThreadComposer({ campaigns = [], seed, onClose, onSaved,
   const [busy, setBusy] = useState(false);
 
   const campaignPosts = useMemo(() => campaigns.find((c) => c.id === campaign)?.posts || [], [campaigns, campaign]);
-  const times = useMemo(() => tweetTimes(openerAt, tweets), [openerAt, tweets]);
+  const times = useMemo(() => tweetTimes(slot.shown, tweets), [slot.shown, tweets]);
   const anyLintError = Object.values(lintErrors).some(Boolean);
   const xMeta = PLATFORM_META.x;
 
@@ -171,27 +177,42 @@ export default function ThreadComposer({ campaigns = [], seed, onClose, onSaved,
   const removeAt = (i) => setTweets((prev) => (prev.length <= 1 ? prev : prev.filter((_, idx) => idx !== i)));
   const addTweet = () => setTweets((prev) => [...prev, newTweet('')]);
 
-  const isDirty = tweets.length > 1 || tweets.some((tw) => tw.text.trim() || tw.mediaPath) || Boolean(openerAt);
+  const isDirty = tweets.length > 1 || tweets.some((tw) => tw.text.trim() || tw.mediaPath) || Boolean(slot.picked);
 
-  // Report dirtiness upward so App's client-switch guard (lib/clientSwitchGuard.js)
-  // can refuse a silent re-scope while this thread is unsaved. Mirrors
-  // requestClose's own condition: a frozen run (runState) is already saved, so it
-  // no longer counts as dirty. Cleared on unmount.
+  // Keep the thread while it is unsaved, the way the post form does (lib/useKeptText.js).
+  const start = () => { setTweets([newTweet('')]); slot.set(null); };
+  const kept = useKeptText({
+    kind: 'thread',
+    client: activeClient?.id,
+    form: { campaign, scheduledIso: slot.picked, tweets: tweets.map(({ text, mediaPath, gapMin }) => ({ text, mediaPath, gapMin })) },
+    typed: tweets.length > 1 || tweets.some((tw) => tw.text.trim() || tw.mediaPath),
+    fresh: Boolean(seed?.text),
+    resume,
+    apply: ({ values: v }) => {
+      if (offered.some((c) => c.id === v.campaign)) setCampaign(v.campaign);
+      setTweets(v.tweets.map((tw) => ({ ...newTweet(''), ...tw })));
+      slot.set(v.scheduledIso && Date.parse(v.scheduledIso) > Date.now() ? v.scheduledIso : null);
+    },
+    clear: start,
+  });
+
+  // Report to App's project-switch guard (lib/clientSwitchGuard.js): 'kept' = no question, true =
+  // this browser does not keep texts. A frozen run (runState) is already saved.
+  const dirtyState = isDirty && !runState ? (kept.failed ? true : 'kept') : false;
   useEffect(() => {
     if (!onDirtyChange) return undefined;
-    onDirtyChange(isDirty && !runState);
+    onDirtyChange(dirtyState);
     return () => onDirtyChange(false);
-  }, [isDirty, runState, onDirtyChange]);
+  }, [dirtyState, onDirtyChange]);
 
   const requestClose = async () => {
     if (busy) return;
-    if (isDirty && !runState) {
+    if (dirtyState === true) {
       const ok = await confirm({
         title: t('threadComposer.leaveTitle'),
         body: t('threadComposer.leaveConfirm'),
         confirmLabel: t('threadComposer.leaveDiscard'),
         danger: true,
-        rememberKey: 'threadComposer.discard',
       });
       if (!ok) return;
     }
@@ -221,7 +242,7 @@ export default function ThreadComposer({ campaigns = [], seed, onClose, onSaved,
       const invalid = validate();
       if (invalid) { setError(invalid); return; }
       const ids = allocateThreadIds(campaignPosts, tweets.length);
-      const schedule = tweetTimes(openerAt, tweets);
+      if (!slot.toSend) { setError(t('composer.error.noSchedule')); return; }
       const items = tweets.map((tw, i) => {
         const hasMedia = Boolean(tw.mediaPath);
         return {
@@ -230,14 +251,14 @@ export default function ThreadComposer({ campaigns = [], seed, onClose, onSaved,
             id: ids[i],
             type: hasMedia ? 'video' : 'text',
             platforms: ['x'],
-            scheduledAt: schedule[i],
+            scheduledAt: slot.toSend,
             caption: tw.text,
             path: hasMedia ? tw.mediaPath : undefined,
             xReplyTo: i > 0 ? ids[i - 1] : undefined,
           },
         };
       });
-      runRef.current = { items, saved: new Set() };
+      runRef.current = { items, tweets, openerAt: slot.picked, saved: new Set() };
     }
 
     const run = runRef.current;
@@ -247,8 +268,12 @@ export default function ThreadComposer({ campaigns = [], seed, onClose, onSaved,
       for (const item of run.items) {
         if (run.saved.has(item.id)) continue;
         try {
+          const i = run.items.indexOf(item);
+          // The opener's slot is known once it is saved; each reply stands its gap after that.
+          const post = i === 0 ? item.post : { ...item.post, scheduledAt: tweetTimes(run.openerAt, run.tweets)[i] };
           // eslint-disable-next-line no-await-in-loop
-          await createPost(campaign, item.post);
+          const res = await createPost(campaign, post);
+          if (i === 0) run.openerAt = res?.post?.scheduledAt || run.openerAt;
           run.saved.add(item.id);
           setRunState({ total: run.items.length, saved: [...run.saved], failed: null });
         } catch (err) {
@@ -261,7 +286,11 @@ export default function ThreadComposer({ campaigns = [], seed, onClose, onSaved,
       }
       // Full success.
       const openerId = run.items[0].id;
+      await slot.saveKept(run.openerAt, { campaign, id: openerId });
+      const toast = savedToast(slot, run.openerAt, t);
+      if (toast) showToast(toast);
       runRef.current = null;
+      kept.saved();
       onSaved?.(campaign, openerId);
       onClose();
     } finally {
@@ -280,7 +309,7 @@ export default function ThreadComposer({ campaigns = [], seed, onClose, onSaved,
     <div className="mx-auto w-full max-w-3xl">
       <header className="mb-4 flex items-center gap-3">
         <Tip label={t('threadComposer.back')}>
-          <button type="button" onClick={requestClose} aria-label={t('threadComposer.back')} className="rounded-xl bg-zinc-200/60 p-2 transition hover:bg-zinc-300/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-zinc-800/60 dark:hover:bg-zinc-700/60">
+          <button type="button" onClick={requestClose} aria-label={t('threadComposer.back')} className="rounded-xl bg-zinc-200/60 p-2 transition hover:bg-zinc-300/60 dark:bg-zinc-800/60 dark:hover:bg-zinc-700/60">
             <ArrowLeft size={16} aria-hidden="true" />
           </button>
         </Tip>
@@ -292,20 +321,15 @@ export default function ThreadComposer({ campaigns = [], seed, onClose, onSaved,
       </header>
 
       <div className="space-y-4">
+        <KeptLines kept={kept} textOf={(row) => row.values.tweets[0]?.text} />
         {/* Thread-level controls: campaign, opener schedule, and the locked X lane. */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="space-y-1.5">
             <label className={EYEBROW} htmlFor="thread-campaign">{t('composer.field.campaign')}</label>
-            <Select id="thread-campaign" value={campaign} onChange={(e) => setCampaign(e.target.value)} disabled={Boolean(runState)} className={`${FIELD} w-full`}>
-              <option value="" disabled>{t('composer.campaignPlaceholder')}</option>
-              {campaigns.map((c) => (
-                <option key={c.id} value={c.id}>{prettyCampaign(c.id)}{c.active ? '' : t('composer.campaignArchivedSuffix')}</option>
-              ))}
-            </Select>
+            <CampaignField id="thread-campaign" value={campaign} onChange={setCampaign} campaigns={offered} disabled={Boolean(runState)} className={`${FIELD} w-full`} />
           </div>
           <div className="space-y-1.5">
-            <label className={EYEBROW}>{t('threadComposer.openerSchedule')}</label>
-            <DateTimePicker value={openerAt} onChange={setOpenerAt} disablePast placeholder={t('threadComposer.schedulePlaceholder')} triggerClassName={`${FIELD} w-full`} />
+            <SlotField slot={slot} campaign={campaign} platforms={X_ONLY} label={t('threadComposer.openerSchedule')} triggerClassName={`${FIELD} w-full`} />
           </div>
           <div className="space-y-1.5">
             <span className={EYEBROW}>{t('threadComposer.lane')}</span>
@@ -315,6 +339,8 @@ export default function ThreadComposer({ campaigns = [], seed, onClose, onSaved,
             </div>
           </div>
         </div>
+
+        <SlotLines slot={slot} campaign={campaign} />
 
         {/* The thread: stacked tweet cards with X-style connectors. */}
         <div className="space-y-0">
@@ -345,7 +371,7 @@ export default function ThreadComposer({ campaigns = [], seed, onClose, onSaved,
         </div>
 
         {!runState ? (
-          <button type="button" onClick={addTweet} className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-zinc-300 py-2.5 text-sm font-bold text-zinc-500 transition hover:border-brand hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:border-zinc-700 dark:text-zinc-400">
+          <button type="button" onClick={addTweet} className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-zinc-300 py-2.5 text-sm font-bold text-zinc-500 transition hover:border-brand hover:text-brand dark:border-zinc-700 dark:text-zinc-400">
             <Plus size={16} aria-hidden="true" /> {t('threadComposer.addTweet')}
           </button>
         ) : null}
@@ -380,15 +406,15 @@ export default function ThreadComposer({ campaigns = [], seed, onClose, onSaved,
 
         <div className="flex items-center justify-end gap-2 pt-1">
           {runState && failed ? (
-            <button type="button" onClick={abandonRun} className="rounded-xl px-3.5 py-2 text-sm font-bold text-zinc-500 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60">
+            <button type="button" onClick={abandonRun} className="rounded-xl px-3.5 py-2 text-sm font-bold text-zinc-500 transition hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:bg-zinc-700/60">
               {t('threadComposer.editAgain')}
             </button>
           ) : (
-            <button type="button" onClick={requestClose} className="rounded-xl px-3.5 py-2 text-sm font-bold text-zinc-500 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60">
+            <button type="button" onClick={requestClose} className="rounded-xl px-3.5 py-2 text-sm font-bold text-zinc-500 transition hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:bg-zinc-700/60">
               {t('composer.cancel')}
             </button>
           )}
-          <button type="button" onClick={save} disabled={busy} className={`flex items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-sm font-bold text-white shadow-lg shadow-brand/20 transition hover:bg-brand/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-brand-light dark:text-zinc-900 ${DISABLED_PRIMARY}`}>
+          <button type="button" onClick={save} disabled={busy} className={`flex items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-sm font-bold text-white shadow-lg shadow-brand/20 transition hover:bg-brand/90 dark:bg-brand-light dark:text-zinc-900 ${DISABLED_PRIMARY}`}>
             {busy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : null}
             {busy && runState
               ? t('threadComposer.creatingProgress', { done: runState.saved.length, total: runState.total })

@@ -76,6 +76,11 @@ function renderDetail(post, locale = 'en') {
 }
 
 describe('PostDetail YouTube category + synthetic-content rows (#39)', () => {
+  it('shows made for kids only when it is set', () => {
+    renderDetail({ ...ytPost, madeForKids: true });
+    expect(screen.getByText('Made for kids')).toBeTruthy();
+  });
+
   it('names the category and shows the disclosure when both are set', () => {
     renderDetail({ ...ytPost, youtubeCategoryId: '27', containsSyntheticMedia: true });
     expect(screen.getByText('YouTube category')).toBeInTheDocument();

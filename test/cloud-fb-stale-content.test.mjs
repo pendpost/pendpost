@@ -59,7 +59,7 @@ try {
   const soon = new Date(Date.now() + 3600_000).toISOString();
   for (const id of ['marked', 'half', 'clean']) {
     await createPost({ campaign: CAMP, post: { id, type: 'reel', platforms: ['instagram', 'facebook'], scheduledAt: id === 'clean' ? '2020-01-01T00:00:00Z' : soon, path: 'data/media/clip.mp4', caption: 'Neue Geige' }, actor: 'agent:a' });
-    await approvePost({ campaign: CAMP, postId: id, actor: 'owner' });
+    await approvePost({ campaign: CAMP, postId: id, actor: 'owner', late: 'now' }); // 'clean' lies in the past
   }
   const planAbs = path.resolve(WS, loadPlanStore().campaigns.find((c) => c.id === CAMP).path);
   const raw = JSON.parse(fs.readFileSync(planAbs, 'utf8'));
@@ -79,7 +79,7 @@ try {
   const held = (postId) => ({ jobId: `${CLIENT}:${CAMP}:${postId}:meta`, campaign: CAMP, postId, lane: 'meta' });
   // the two future posts are made due so only the marker/id rule can stop them
   const raw2 = JSON.parse(fs.readFileSync(planAbs, 'utf8'));
-  for (const p of raw2.posts) p.scheduledAt = '2020-01-01T00:00:00Z';
+  for (const p of raw2.posts) p.scheduledAt = new Date(Date.now() - 20 * 60_000).toISOString();
   fs.writeFileSync(planAbs, JSON.stringify(raw2, null, 2));
   retriggered.length = 0;
   await cloud.retriggerHeldJobs([held('marked'), held('half'), held('clean')]);

@@ -51,7 +51,7 @@ export default function HumanizerReceipt({ fixes, onDismiss }) {
         type="button"
         onClick={onDismiss}
         aria-label={t('composer.receipt.dismiss')}
-        className="shrink-0 rounded-lg p-1 text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200"
+        className="shrink-0 rounded-lg p-1 text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200"
       >
         <X size={13} aria-hidden="true" />
       </button>

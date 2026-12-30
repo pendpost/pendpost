@@ -41,7 +41,7 @@ export const Checkbox = forwardRef(function Checkbox(
         checked={checked}
         onChange={onChange}
         disabled={disabled}
-        className={`h-4 w-4 cursor-pointer appearance-none rounded border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 ${box} ${className}`}
+        className={`h-4 w-4 cursor-pointer appearance-none rounded border transition disabled:cursor-not-allowed disabled:opacity-50 ${box} ${className}`}
         {...rest}
       />
       {indeterminate ? (

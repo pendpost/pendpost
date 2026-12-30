@@ -30,6 +30,7 @@ const deleteAssetMock = vi.fn(() => Promise.resolve({ ok: true }));
 const renameAssetMock = vi.fn(() => Promise.resolve({ ok: true }));
 
 vi.mock('../../lib/api.js', () => ({
+  useConfig: () => ({ data: { rev: 'c1', posting: {} } }),
   useAssets: () => ({ data: assetsData, isLoading: false, isError: false }),
   uploadAssetFile: vi.fn(() => Promise.resolve({ ok: true })),
   deleteAsset: (...a) => deleteAssetMock(...a),

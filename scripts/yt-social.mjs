@@ -23,7 +23,7 @@
  *   publish   --file <path> [--title --description --tags --unlisted] immediate upload, PUBLIC (or unlisted)
  *   schedule  --plan <post-plan.json> [--only <id>] [--dry-run]     natively schedule (private + publishAt)
  *   release   --plan <post-plan.json> [--only <id>]                 make a private-overdue scheduled video public now (no re-upload)
- *   reschedule --plan <post-plan.json> --only <id> --publish-at <iso>  move a scheduled video to a new time (same video, no re-upload)
+ *   reschedule --plan <post-plan.json> --only <id> --publish-at <iso|none>  move a scheduled video to a new time, or take its time off (same video, no re-upload)
  *   status    --plan <post-plan.json>                               per-entry live state
  *   demographics --plan <post-plan.json>                            account-scoped viewer age/gender breakdown (needs yt-analytics.readonly)
  *   delete    --id <videoId>                                        delete a video (cleanup / unschedule)
@@ -40,11 +40,14 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolveMode, isMockableCommand } from '../lib/mode.mjs';
 import { enforceCeremonyClient } from '../lib/cli-client.mjs';
+import { readCounts } from '../lib/follower-count.mjs';
 import { resolveCredential } from '../lib/cli-prompt.mjs';
-import { recordAttempt } from '../lib/publish-hold.mjs';
+import { holdStops, recordAttempt } from '../lib/publish-hold.mjs';
+import { sendOnce, sendBlind, lookOnly, sameVersion, sameSlot } from '../lib/lost-answer.mjs';
 import { runMockCommand } from '../lib/drivers/mock-driver.mjs';
 import { envPath, describeFetchFailure } from '../lib/util.mjs';
 import { captionBlocker, captionBlockRow } from '../lib/caption.mjs';
+import { postTitle } from '../lib/post-title.mjs';
 import { avSyncBlocker, avSyncBlockRow, findCoverSibling } from '../lib/assets.mjs';
 import { YT_CATEGORY_IDS, YT_DEFAULT_CATEGORY_ID, ytCategoryLabel, ytLanguageTag, ytLanguageFor, isLanguageTag } from '../lib/capabilities.mjs';
 
@@ -180,10 +183,13 @@ async function api(method, pathname, { query, body, token } = {}) {
 
 // ---------- resumable upload (whole file in one PUT, straight from local disk) ----------
 
-async function insertVideo(meta, filePath, token) {
+// `arm` is called with the session right before the bytes leave (lib/lost-answer.mjs), `resume` is
+// such a session: it makes one video at most, whatever happens to an answer.
+async function insertVideo(meta, filePath, token, { arm = async () => {}, resume = null } = {}) {
   const buf = fs.readFileSync(filePath);
   // 1) start a resumable session - the body is the metadata JSON; the Location header is the
   //    session URI to which we PUT the bytes.
+  if (resume) return putBytes(resume.uri, buf, resume.from || 0);
   const start = await fetch(`${UPLOAD}?uploadType=resumable&part=snippet,status`, {
     method: 'POST',
     headers: {
@@ -202,10 +208,15 @@ async function insertVideo(meta, filePath, token) {
   if (!sessionUri) throw new Error('videos.insert (start session): no Location header for the resumable session.');
 
   // 2) upload all bytes in a single PUT (files are ~6 MB; no chunking needed).
+  await arm({ uri: sessionUri, size: buf.length, mtime: fs.statSync(filePath).mtimeMs });
+  return putBytes(sessionUri, buf);
+}
+
+async function putBytes(sessionUri, buf, from = 0) {
   const put = await fetch(sessionUri, {
     method: 'PUT',
-    headers: { 'Content-Type': 'video/*' },
-    body: buf,
+    headers: { 'Content-Type': 'video/*', ...(from ? { 'Content-Range': `bytes ${from}-${buf.length - 1}/${buf.length}` } : {}) },
+    body: from ? buf.subarray(from) : buf,
   });
   const text = await put.text();
   let data;
@@ -215,6 +226,43 @@ async function insertVideo(meta, filePath, token) {
     throw new Error(`videos.insert (upload): HTTP ${put.status} ${e.message || text || ''}`);
   }
   return data; // { id, snippet, status, ... }
+}
+
+// What became of an upload whose answer was lost. Asked for its status, a finished session repeats
+// its answer (the video), 308 means the bytes never arrived whole, 404 that the session is over:
+// https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol
+const SESSION_QUIET_MS = 15 * 60_000;
+const lookAtSession = (filePath, token) => async (mark, post, { taking = false } = {}) => {
+  const { uri, size, mtime } = mark.ref || {};
+  if (!uri) return null;
+  const res = await fetch(uri, { method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Range': `bytes */${size}`, 'Content-Length': '0' }, redirect: 'manual' });
+  const said = await res.text();
+  if (res.ok) {
+    let video = null;
+    try { video = JSON.parse(said); } catch { /* an answer nobody can read */ }
+    if (video?.id) return { found: video };
+    return { wait: 'YouTube gave no video id' };
+  }
+  if (res.status === 404 || res.status === 410) return null;
+  if (res.status === 400) return { none: true }; // the upload itself was refused
+  if (res.status !== 308) return { wait: `HTTP ${res.status}` };
+  let same = false;
+  try { const st = fs.statSync(filePath); same = st.size === size && st.mtimeMs === mtime; } catch { /* the file is gone */ }
+  const from = Number((res.headers.get('range') || '').match(/-(\d+)$/)?.[1] ?? -1) + 1;
+  if (!taking && same && sameVersion(mark, post) && sameSlot(mark, post) && from < size) return { again: { uri, from } };
+  // Another video or another text: only once the old upload can no longer finish on its own.
+  return Date.now() - Date.parse(mark.at) > SESSION_QUIET_MS ? { none: true } : { wait: 'the upload is not finished' };
+};
+
+// `look`: what became of a hand-over whose answer was lost, without sending anything.
+async function cmdLook(args) {
+  const { abs, plan } = loadPlan(args.plan);
+  const token = await getAccessToken();
+  for (const post of plan.posts || []) {
+    if (args.only && post.id !== args.only) continue;
+    const seen = await lookOnly({ abs, post, lane: 'youtube', idField: 'ytVideoId', look: lookAtSession(null, token), idOf: (v) => v.id, held: true });
+    RUN.results.push({ postId: post.id, platform: 'youtube', action: 'look', ok: true, ...seen });
+  }
 }
 
 // ---------- plan helpers (same shape as meta-social.mjs / linkedin-social.mjs) ----------
@@ -482,11 +530,11 @@ function ytCategoryFor(post, defaultCategoryId = YT_DEFAULT_CATEGORY_ID) {
 }
 
 // The status fields a NEW video starts with (videos.insert, via buildMeta):
-// selfDeclaredMadeForKids always, and the altered/synthetic disclosure (issue #39) only when
+// selfDeclaredMadeForKids always (the post's madeForKids, else no), and the altered/synthetic disclosure (issue #39) only when
 // the post says true (unset = not sent, as before). An update of a video YouTube already
 // holds sends that video's own settings back instead (writableStatus).
 function ytStatusBase(post) {
-  const status = { selfDeclaredMadeForKids: false };
+  const status = { selfDeclaredMadeForKids: post.madeForKids === true };
   if (post.containsSyntheticMedia === true) status.containsSyntheticMedia = true;
   return status;
 }
@@ -503,7 +551,7 @@ export function buildMeta(post, { withPublishAt = false, privacy = 'private', pu
   const postLanguage = ytLanguageFor(post, language);
   return {
     snippet: {
-      title: post.title || 'pendpost',
+      title: postTitle(post, post.caption || post.description),
       description: post.description || '',
       tags: tagsArray(post.tags),
       categoryId: ytCategoryFor(post, defaultCategoryId),
@@ -736,7 +784,7 @@ async function cmdSchedule(args) {
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI runs; the scheduler's lanesOwed already drops a
     // held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'youtube')) {
       const reason = `publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry`;
       console.log(`[skip] ${post.id}: ${reason}.`);
       RUN.results.push(skipRow(post, reason, 'publish_hold'));
@@ -817,7 +865,10 @@ async function cmdSchedule(args) {
 
     console.log(`[info] ${post.id}: uploading ${path.basename(mediaPath)} (${(fs.statSync(mediaPath).size / 1e6).toFixed(1)} MB), private + publishAt ${meta.status.publishAt}...`);
     try {
-      const video = await insertVideo(meta, mediaPath, token);
+      const video = await sendOnce({
+        abs, post, lane: 'youtube', idField: 'ytVideoId', idOf: (v) => v?.id, held: true, look: lookAtSession(mediaPath, token),
+        send: async (arm, resume) => insertVideo(meta, mediaPath, token, { arm, resume }),
+      });
       post.ytVideoId = video.id;
       post.status = 'scheduled';
       dirty = true;
@@ -874,9 +925,9 @@ async function cmdSchedule(args) {
     } catch (err) {
       dirty = true;
       touched.add(post.id);
-      appendAttempt(post, { ts: new Date().toISOString(), platform: 'youtube', action: 'schedule-native', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300), lateMin: 0, actor: ACTOR });
+      appendAttempt(post, { ts: new Date().toISOString(), platform: 'youtube', action: 'schedule-native', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300), lateMin: 0, actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
-      RUN.results.push({ postId: post.id, platform: 'youtube', action: 'schedule-native', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300) });
+      RUN.results.push({ postId: post.id, platform: 'youtube', action: 'schedule-native', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300) });
       console.error(`[err] ${post.id}: YouTube upload failed - ${err.message}`);
       continue;
     }
@@ -964,7 +1015,8 @@ async function fetchYtWatchTime(token, videoId) {
 }
 
 // Read-only metrics fetch (Phase E): videos.list part=statistics is the one
-// stable, quota-cheap (1 unit) metrics surface. One batched call for all ids.
+// stable, quota-cheap (1 unit) metrics surface. One call takes at most 50 ids (videos.list
+// reference, parameter id), and leaves out the videos it cannot find.
 // Writes NOTHING - pendpost stores the envelope in its own state.json.
 export async function cmdInsights(args) {
   const { plan } = loadPlan(args.plan);
@@ -973,37 +1025,45 @@ export async function cmdInsights(args) {
   // scope not granted): neither changes between videos, so the remaining videos skip the
   // call instead of each failing the same way.
   let watchTimeOff = null;
-  const targets = (plan.posts || []).filter((p) => (!args.only || p.id === args.only) && isYouTube(p) && p.ytVideoId);
+  // Videos an earlier sweep found deleted (postId/youtube, comma-separated) are not asked for again.
+  const skipGone = new Set(typeof args['skip-gone'] === 'string' ? args['skip-gone'].split(',').map((x) => x.trim()) : []);
+  const targets = (plan.posts || []).filter((p) => (!args.only || p.id === args.only) && isYouTube(p) && p.ytVideoId && !skipGone.has(`${p.id}/youtube`));
   if (!targets.length) {
     console.log('[done] insights complete - no posts with a ytVideoId.');
     return;
   }
-  let items = [];
-  try {
-    const data = await api('GET', '/videos', {
-      query: { part: 'statistics,status', id: targets.map((p) => p.ytVideoId).join(',') },
-      token,
-    });
-    items = data.items || [];
-  } catch (err) {
-    for (const post of targets) {
-      RUN.results.push({ postId: post.id, platform: 'youtube', action: 'insights', ok: false, errorCode: 'engine_failure', errorMessage: describeFetchFailure(err).slice(0, 300) });
+  const items = new Map();
+  const unread = new Set();
+  for (let i = 0; i < targets.length; i += 50) {
+    const batch = targets.slice(i, i + 50);
+    try {
+      const data = await api('GET', '/videos', { query: { part: 'statistics,status', id: batch.map((p) => p.ytVideoId).join(',') }, token });
+      for (const v of data.items || []) items.set(v.id, v);
+    } catch (err) {
+      for (const post of batch) {
+        unread.add(post);
+        RUN.results.push({ postId: post.id, platform: 'youtube', action: 'insights', ok: false, errorCode: 'engine_failure', errorMessage: describeFetchFailure(err).slice(0, 300) });
+      }
+      console.error(`[err] videos.list failed - ${err.message}`);
     }
-    console.error(`[err] videos.list failed - ${err.message}`);
-    return;
   }
   for (const post of targets) {
-    const v = items.find((i) => i.id === post.ytVideoId);
+    if (unread.has(post)) continue;
+    const v = items.get(post.ytVideoId);
     if (!v) {
-      RUN.results.push({ postId: post.id, platform: 'youtube', action: 'insights', ok: false, errorCode: 'engine_failure', errorMessage: `video ${post.ytVideoId} not found (deleted?)` });
+      // YouTube answered and left this one out: a fact about the video, not about the network
+      // (lib/insights.mjs keeps it a lane failure when EVERY video of a campaign is missing).
+      RUN.results.push({ postId: post.id, platform: 'youtube', action: 'insights', ok: false, error: 'post_gone', id: post.ytVideoId, errorCode: 'post_gone', errorMessage: `video ${post.ytVideoId} not found (deleted?)` });
       console.log(`[warn] ${post.id}: ${post.ytVideoId} not found.`);
       continue;
     }
     const s = v.statistics || {};
+    // A count YouTube leaves out (comments switched off, likes hidden) is not known, not 0.
+    const count = (n) => (n === undefined || n === null ? null : Number(n));
     const metrics = {
-      views: Number(s.viewCount ?? 0),
-      likes: Number(s.likeCount ?? 0),
-      comments: Number(s.commentCount ?? 0),
+      views: count(s.viewCount),
+      likes: count(s.likeCount),
+      comments: count(s.commentCount),
       privacyStatus: v.status?.privacyStatus || null,
     };
     // Spec 08: watch-time is a SEPARATE, scope-gated call - a missing
@@ -1269,7 +1329,7 @@ async function cmdPublishRadar(args) {
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI runs; the scheduler's lanesOwed already drops a
     // held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'youtube')) {
       console.log(`[skip] ${post.id}: publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry.`);
       continue;
     }
@@ -1285,7 +1345,7 @@ async function cmdPublishRadar(args) {
     }
     try {
       // postComment sets snippet.videoId = rr.externalId (the video the comment lands under).
-      const thread = await postComment(String(rr.externalId), body, token);
+      const thread = await sendBlind({ abs, post, lane: 'youtube', idField: 'ytCommentId', idOf: (t) => t?.id, call: () => postComment(String(rr.externalId), body, token) });
       post.ytCommentId = thread.id;
       post.status = 'posted';
       post.postedAt = new Date(now).toISOString();
@@ -1296,7 +1356,7 @@ async function cmdPublishRadar(args) {
     } catch (err) {
       const status = err && err.status;
       const gone = status === 404; // a deleted video / comments disabled - TERMINAL, never re-fired
-      const code = gone ? 'radar_target_gone' : ((status === 401 || status === 403) ? 'needs_scope' : 'engine_failure');
+      const code = gone ? 'radar_target_gone' : ((status === 401 || status === 403) ? 'needs_scope' : err.publishCode || 'engine_failure');
       if (gone) post.radarReplyState = 'target_gone';
       appendAttempt(post, { ts: new Date().toISOString(), platform: 'youtube', action: 'publish', ok: false, errorCode: code, errorMessage: String(err.message || err).slice(0, 300), lateMin: 0, actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
@@ -1675,6 +1735,7 @@ async function cmdRelease(args) {
 // plus the plan's disclosure. publishAt is left out to clear the passed schedule.
 function releaseStatus(post, current) {
   const { publishAt, ...status } = writableStatus(current);
+  if (typeof post.madeForKids === 'boolean') status.selfDeclaredMadeForKids = post.madeForKids;
   if (post.containsSyntheticMedia === true) status.containsSyntheticMedia = true;
   return status;
 }
@@ -1692,7 +1753,9 @@ export async function cmdReschedule(args) {
   const { plan } = loadPlan(args.plan);
   const post = (plan.posts || []).find((p) => p.id === args.only);
   if (!post || !isYouTube(post) || !post.ytVideoId) throw new Error(`reschedule: no YouTube video on post ${args.only}`);
-  const wanted = Date.parse(args['publish-at']);
+  // "none" takes the publish time away: the video stays, private, and publishes nothing.
+  const off = args['publish-at'] === 'none';
+  const wanted = off ? 0 : Date.parse(args['publish-at']);
   if (Number.isNaN(wanted)) throw new Error(`reschedule: --publish-at must be an ISO datetime (got "${args['publish-at']}")`);
   // A past publishAt gets the same clamp as an overdue upload (cmdSchedule).
   const publishAtMs = wanted <= Date.now() ? Date.now() + 2 * 60_000 : wanted;
@@ -1707,9 +1770,11 @@ export async function cmdReschedule(args) {
   if (current.privacyStatus !== 'private') throw new Error(`video ${id} is already ${current.privacyStatus} on YouTube, so it cannot be scheduled again`);
 
   const status = { ...writableStatus(current), publishAt: new Date(publishAtMs).toISOString() };
-  if (current.selfDeclaredMadeForKids === undefined) delete status.selfDeclaredMadeForKids;
+  if (off) delete status.publishAt;
+  if (typeof post.madeForKids === 'boolean') status.selfDeclaredMadeForKids = post.madeForKids;
+  else if (current.selfDeclaredMadeForKids === undefined) delete status.selfDeclaredMadeForKids;
   if (post.containsSyntheticMedia === true) status.containsSyntheticMedia = true;
-  const landed = (s) => Math.abs(Date.parse(s?.publishAt || '') - publishAtMs) <= PUBLISH_AT_TOLERANCE_MS;
+  const landed = (s) => (off ? s?.privacyStatus === 'private' && !s.publishAt : Math.abs(Date.parse(s?.publishAt || '') - publishAtMs) <= PUBLISH_AT_TOLERANCE_MS);
   let after;
   try {
     after = (await api('PUT', '/videos', { query: { part: 'status' }, body: { id, status }, token })).status;
@@ -1720,9 +1785,9 @@ export async function cmdReschedule(args) {
     after = await readStatus().catch(() => null);
     if (!landed(after)) throw err;
   }
-  if (!landed(after)) throw new Error(`YouTube did not take the new time for video ${id} (it reports ${after?.publishAt || 'no publish time'})`);
-  RUN.results.push({ postId: post.id, platform: 'youtube', action: 'reschedule', ok: true, id, publishAt: after.publishAt });
-  console.log(`[ok] ${post.id}: video ${id} now publishes at ${after.publishAt} (same video, no upload).`);
+  if (!landed(after)) throw new Error(`YouTube did not ${off ? 'take the publish time off' : 'take the new time for'} video ${id} (it reports ${after?.publishAt || 'no publish time'})`);
+  RUN.results.push({ postId: post.id, platform: 'youtube', action: 'reschedule', ok: true, id, publishAt: after.publishAt || null });
+  console.log(off ? `[ok] ${post.id}: video ${id} is private and has no publish time any more.` : `[ok] ${post.id}: video ${id} now publishes at ${after.publishAt} (same video, no upload).`);
 }
 
 // ---------- edit (spec 12, Pattern P3+P9): push a metadata edit to an already-
@@ -1765,8 +1830,10 @@ export async function cmdEdit(args) {
       if (!video) throw new Error(`video ${post.ytVideoId} not found (deleted?)`);
       const snippet = editSnippet(post, video.snippet || {}, metaDefaults);
       await api('PUT', '/videos', { query: { part: 'snippet' }, body: { id: post.ytVideoId, snippet }, token });
-      if (post.containsSyntheticMedia === true && video.status?.containsSyntheticMedia !== true) {
-        await api('PUT', '/videos', { query: { part: 'status' }, body: { id: post.ytVideoId, status: { ...writableStatus(video.status), containsSyntheticMedia: true } }, token });
+      const kids = typeof post.madeForKids === 'boolean' && post.madeForKids !== (video.status?.selfDeclaredMadeForKids === true);
+      const synthetic = post.containsSyntheticMedia === true && video.status?.containsSyntheticMedia !== true;
+      if (kids || synthetic) {
+        await api('PUT', '/videos', { query: { part: 'status' }, body: { id: post.ytVideoId, status: { ...writableStatus(video.status), ...(kids ? { selfDeclaredMadeForKids: post.madeForKids } : {}), ...(synthetic ? { containsSyntheticMedia: true } : {}) } }, token });
         console.log(`[ok] ${post.id}: altered or synthetic content disclosed on video ${post.ytVideoId}.`);
       }
       appendAttempt(post, { ts: new Date().toISOString(), platform: 'youtube', action: 'edit', ok: true, errorCode: null, errorMessage: null, lateMin: 0, actor: ACTOR });
@@ -2018,6 +2085,20 @@ async function cmdModerate(args) {
   Object.assign(RUN, await runLaneModerate('youtube', args));
 }
 
+// How many follow this account now (lib/follower-count.mjs). Takes no --plan.
+// YouTube rounds the number down to three figures from 1000 on, and a channel can hide it.
+async function cmdFollowers() {
+  await readCounts(RUN, [{
+    platform: 'youtube', id: readEnv('YT_REFRESH_TOKEN'), scope: 'youtube.readonly',
+    count: async () => {
+      const c = (await api('GET', '/channels', { query: { part: 'statistics', mine: 'true' }, token: await getAccessToken() })).items?.[0];
+      if (c?.statistics?.hiddenSubscriberCount) return { why: 'hidden' };
+      const n = c?.statistics?.subscriberCount; const count = n === undefined ? null : Number(n);
+      return { count, id: c?.id, rounded: count >= 1000 };
+    },
+  }]);
+}
+
 const COMMANDS = {
   auth: cmdAuth,
   comments: cmdComments,
@@ -2026,6 +2107,7 @@ const COMMANDS = {
   validate: cmdValidate,
   publish: cmdPublish,
   schedule: cmdSchedule,
+  look: cmdLook,
   'publish-radar': cmdPublishRadar,
   release: cmdRelease,
   reschedule: cmdReschedule,
@@ -2038,6 +2120,7 @@ const COMMANDS = {
   comment: cmdComment,
   featured: cmdFeatured,
   insights: cmdInsights,
+  followers: cmdFollowers,
   demographics: cmdDemographics,
   probe: cmdProbe,
   profile: cmdProfile,
@@ -2087,7 +2170,7 @@ async function main() {
     console.error(`Usage: node scripts/yt-social.mjs <${Object.keys(COMMANDS).join('|')}> [options]`);
     process.exit(2);
   }
-  if (['schedule', 'publish-radar', 'release', 'reschedule', 'edit', 'status', 'set-thumbnail', 'caption', 'comment', 'insights', 'verify', 'demographics'].includes(args._[0]) && !args.plan) {
+  if (['schedule', 'look', 'publish-radar', 'release', 'reschedule', 'edit', 'status', 'set-thumbnail', 'caption', 'comment', 'insights', 'verify', 'demographics'].includes(args._[0]) && !args.plan) {
     console.error(`[err] ${args._[0]} requires --plan <post-plan.json>`);
     process.exit(2);
   }

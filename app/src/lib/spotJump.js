@@ -27,7 +27,7 @@ const raf = (fn) => (typeof window.requestAnimationFrame === 'function'
   : setTimeout(fn, 16));
 
 // Open the spot's page, then wait for the element to render (up to ~1.5s), scroll it into
-// view (calm under prefers-reduced-motion, like lib/radarJump.js) and pulse a brand ring.
+// view (calm under prefers-reduced-motion) and pulse a brand ring.
 // Returns false for an unknown key.
 export function jumpToSpot(key) {
   const page = SPOTS[key];

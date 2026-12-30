@@ -23,7 +23,13 @@
 // and has teeth only where the flows actually live: the working tree that owns them.
 // That is weaker than a CI gate, and saying so beats a check that is green because it
 // measured nothing.
+//
+// Since some flows were added to git by force, a clone carries PART of the folder. There the
+// flows on disk are exactly the ones in git, and the others are not unwritten, they are only on
+// the Mac. So a clone counts against its own mark: how many named flows are not in git. It is a
+// ratchet too, and a new spec that names a flow nobody committed turns it red there as well.
 import assert from 'node:assert';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,6 +58,8 @@ const ok = (c, m) => { assert.ok(c, m); console.log(`  ok - ${m}`); pass += 1; }
 // receipt-glyph UI ships in 2.6.0, so this flow CAN be authored; it is backlogged (a follow-up
 // task tracks it) rather than deferred by design. Drop back to 17 and add the flow when written.
 const MISSING_BASELINE = 18;
+// The same for a clone: named flows that are not in git. LOWER it when you commit one (git add -f).
+const NOT_IN_GIT_BASELINE = 30;
 
 const SPEC_DIRS = [
   path.join(REPO, 'docs', 'specs', 'platform-capabilities', 'specs'),
@@ -86,17 +94,26 @@ if (!fs.existsSync(FLOWS_DIR)) {
   process.exit(0);
 }
 
+// Files git does not know are only where the flows were written. Without git nothing is known to be
+// such a file, and the clone's mark applies.
+const inGit = (() => {
+  try { return new Set(execFileSync('git', ['ls-files', '--', FLOWS_DIR], { cwd: REPO, encoding: 'utf8' }).split('\n').filter(Boolean).map((f) => path.basename(f))); } catch { return null; }
+})();
+const isClone = !inGit || !fs.readdirSync(FLOWS_DIR).some((f) => /\.cjs$/.test(f) && !inGit.has(f));
+const baseline = isClone ? NOT_IN_GIT_BASELINE : MISSING_BASELINE;
+const what = isClone ? 'spec-named flows not in git' : 'unwritten spec-named flows';
+
 const missing = [...named].filter((f) => !fs.existsSync(path.join(FLOWS_DIR, f))).sort();
 
 try {
   ok(named.size > 0, `the specs name ${named.size} browser flow file(s) - the scan still finds them`);
-  ok(missing.length <= MISSING_BASELINE,
-    `unwritten spec-named flows: ${missing.length} (baseline ${MISSING_BASELINE}). This may only go DOWN. Missing: ${missing.join(', ') || 'none'}`);
-  if (missing.length < MISSING_BASELINE) {
-    console.log(`  note - the ratchet can be tightened: set MISSING_BASELINE to ${missing.length}.`);
+  ok(missing.length <= baseline,
+    `${what}: ${missing.length} (baseline ${baseline}). This may only go DOWN. Missing: ${missing.join(', ') || 'none'}`);
+  if (missing.length < baseline) {
+    console.log(`  note - the ratchet can be tightened: set ${isClone ? 'NOT_IN_GIT_BASELINE' : 'MISSING_BASELINE'} to ${missing.length}.`);
   }
-  console.log(`\n[spec-flow-ratchet] OK - ${pass} assertions, ${missing.length}/${named.size} named flows unwritten.`);
+  console.log(`\n[spec-flow-ratchet] OK - ${pass} assertions, ${missing.length}/${named.size} ${what}.`);
 } catch (err) {
-  console.error(`\n[spec-flow-ratchet] a spec now names a browser flow that does not exist. Write it, or do not claim it in the spec.\nMissing: ${missing.join(', ')}`);
+  console.error(`\n[spec-flow-ratchet] a spec now names a browser flow that does not exist. Write it (and git add -f it, .claude/ is gitignored), or do not claim it in the spec.\nMissing: ${missing.join(', ')}`);
   throw err;
 }

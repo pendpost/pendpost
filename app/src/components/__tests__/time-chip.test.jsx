@@ -37,8 +37,8 @@ describe('timeChipTone (FR1 precedence)', () => {
     expect(timeChipTone(post({ approval: undefined }), {})).toBe('needs-approval');
   });
 
-  it('maps rejected to halted (red)', () => {
-    expect(timeChipTone(post({ approval: 'rejected' }), {})).toBe('halted');
+  it('maps rejected to its own neutral tone, never the red alarm', () => {
+    expect(timeChipTone(post({ approval: 'rejected' }), {})).toBe('rejected');
   });
 
   it('halts an approved Meta post under a 368 block', () => {
@@ -54,8 +54,8 @@ describe('timeChipTone (FR1 precedence)', () => {
     expect(timeChipTone(post({ approval: 'approved', platforms: ['youtube'] }), { metaPaused: true })).toBe('approved');
   });
 
-  it('halted overrides needs-approval (rejected wins over draft)', () => {
-    expect(timeChipTone(post({ approval: 'rejected' }), {})).toBe('halted');
+  it('a rejected Meta post stays rejected under a block: it never publishes, so nothing halts it', () => {
+    expect(timeChipTone(post({ approval: 'rejected', platforms: ['instagram'] }), { metaBlockedUntil: AT })).toBe('rejected');
   });
 });
 

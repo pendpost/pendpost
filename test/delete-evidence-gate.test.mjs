@@ -53,6 +53,8 @@ fs.writeFileSync(path.join(campDir, 'post-plan.json'), JSON.stringify({
     { id: 'gh-native', type: 'text', platforms: ['ghost'], caption: 'gh queued', status: 'scheduled', approval: 'approved', scheduledAt: '2030-01-01T00:00:00Z', ghostPostId: 'gh-queued' },
     // (c2) same for a mastodon scheduled-queue entry (mastodonScheduledId, no status id yet).
     { id: 'ma-native', type: 'text', platforms: ['mastodon'], caption: 'ma queued', status: 'scheduled', approval: 'approved', scheduledAt: '2030-01-01T00:00:00Z', mastodonScheduledId: 'ma-queued' },
+    { id: 'ma-disabled', type: 'text', platforms: ['mastodon'], caption: 'ma account off', status: 'scheduled', approval: 'approved', scheduledAt: '2030-01-01T00:00:00Z', mastodonScheduledId: 'ma-stuck' },
+    { id: 'mixed', type: 'text', platforms: ['mastodon', 'ghost'], caption: 'two objects', status: 'scheduled', approval: 'approved', scheduledAt: '2030-01-01T00:00:00Z', mastodonScheduledId: 'ma-mix', ghostPostId: 'gh-mix' },
     // (e) a Discord guild scheduled event rides the DELETE-side cascade even
     // though dcEventId is NOT publish evidence (no force needed) and the post is
     // not status 'scheduled' - the row is the only cancel path for the event.
@@ -67,7 +69,7 @@ fs.writeFileSync(path.join(campDir, 'post-plan.json'), JSON.stringify({
   ],
 }, null, 2));
 
-const { deletePost } = await import('../lib/writes.mjs');
+const { deletePost, restorePost } = await import('../lib/writes.mjs');
 const { PLATFORM_ID_FIELDS } = await import('../lib/plans.mjs');
 
 const planNow = () => JSON.parse(fs.readFileSync(path.join(campDir, 'post-plan.json'), 'utf8'));
@@ -116,6 +118,34 @@ try {
   ok(!remaining().includes('gh-native'), 'the row is gone after the cascade delete');
   const c4 = await deletePost({ campaign: 'gate-camp', postId: 'ma-native', force: true, actor: 'owner' });
   ok(c4.ok === true && c4.nativeCancelled === 'mastodon', `a mastodon scheduled-queue entry cancels + deletes the same way (${JSON.stringify(c4)})`);
+
+  // (c3) mastodon disabled the account: no cancel can succeed. Only the explicit
+  // abandonUnreachable flag lets the delete through; force alone (the Studio sends it
+  // routinely), any other failure and a mixed-lane post all keep the row.
+  const disabled = 'mastodon:engine_failure:Mastodon DELETE HTTP 403 - Your login is currently disabled';
+  const del = (postId, extra) => deletePost({ campaign: 'gate-camp', postId, force: true, actor: 'owner', ...extra });
+  const refused = (r, id) => r.ok !== true && r.code === 'engine_failure' && remaining().includes(id);
+  process.env.PENDPOST_MOCK_FAIL = disabled;
+  ok(refused(await del('ma-disabled'), 'ma-disabled'), 'force alone never abandons a queue entry');
+  const noForce = await deletePost({ campaign: 'gate-camp', postId: 'ma-disabled', abandonUnreachable: true, actor: 'owner' });
+  ok(noForce.code === 'invalid_input' && remaining().includes('ma-disabled'), 'abandonUnreachable does not bypass the force gate');
+  ok(refused(await del('mixed', { abandonUnreachable: true }), 'mixed'), 'a post with a second platform object is never abandoned');
+  for (const msg of ['HTTP 403 - This action is not allowed', 'HTTP 503 - Your login is currently disabled']) {
+    process.env.PENDPOST_MOCK_FAIL = `mastodon:engine_failure:Mastodon DELETE ${msg}`;
+    ok(refused(await del('ma-disabled', { abandonUnreachable: true }), 'ma-disabled'), `still refused on: ${msg}`);
+  }
+  process.env.PENDPOST_MOCK_FAIL = disabled;
+  const m3 = await del('ma-disabled', { abandonUnreachable: true });
+  ok(m3.ok === true && m3.notCancelled === 'mastodon' && m3.nativeCancelled === null && m3.trashed === true,
+    `the explicit flag deletes the row and names the lane (${JSON.stringify(m3)})`);
+  ok(!remaining().includes('ma-disabled'), 'the row is gone');
+  delete process.env.PENDPOST_MOCK_FAIL;
+  ok((await restorePost({ campaign: 'gate-camp', postId: 'ma-disabled', actor: 'owner' })).ok === true, 'the abandoned post restores');
+  const back = planNow().posts.find((p) => p.id === 'ma-disabled');
+  ok(back.status === 'scheduled' && back.mastodonScheduledId === 'ma-stuck', 'the restored post keeps its queue id and status');
+  const again = await del('ma-disabled');
+  ok(again.ok === true && again.nativeCancelled === 'mastodon', 'so the queue entry can still be cancelled once the account is back');
+  ok((await del('mixed')).nativeCancelled === 'mastodon+ghost', 'the mixed post cancels both objects once mastodon answers');
 
   // (e) the Discord guild event: dcEventId is NOT publish evidence (no force
   // needed) but the delete cascade cancels the event so it cannot orphan.

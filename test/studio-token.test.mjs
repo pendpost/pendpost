@@ -120,7 +120,7 @@ try {
   const tools = ['mcp__exa__web_search_exa'];
   const setTools = (headers) => call('POST', '/api/config', { headers, body: { ifRev: cfgNow().rev, actor: 'owner', set: { posting: { radar: { agent: { extraTools: tools } } } } } });
   r = await setTools({});
-  ok(r.status !== 200 && /Studio or by editing config\.json/.test(r.body.message || ''), 'no token: the config write is agent-level, so extraTools is refused');
+  ok(r.status !== 200 && /An agent never counts as the owner/.test(r.body.message || ''), 'no token: the config write is agent-level, so extraTools is refused');
   ok((cfgNow().posting.radar.agent.extraTools || []).length === 0, 'no token: nothing was written');
   r = await setTools({ [H]: `${TOKEN}x` });
   ok(r.status === 403 && r.body.code === 'studio_token_invalid', 'a wrong token is refused outright (403 studio_token_invalid)');

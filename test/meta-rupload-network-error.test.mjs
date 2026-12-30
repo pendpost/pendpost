@@ -40,6 +40,19 @@ try {
   ok(err.cause instanceof Error, 'the original error is kept as err.cause');
   ok(isTransientFailure({ ok: false, errorCode: null, errorMessage: err.message }), 'publish-hold still classifies it transient');
 
+  // ---- (1b) fail-reason: an offline computer is named in every Graph call --------------
+  global.fetch = async () => {
+    const e = new TypeError('fetch failed');
+    e.cause = Object.assign(new Error('getaddrinfo ENOTFOUND graph.facebook.com'), { code: 'ENOTFOUND' });
+    throw e;
+  };
+  err = null;
+  try { await meta.graph('POST', '/1/media', { access_token: 'EXAMPLE-token' }); } catch (e) { err = e; }
+  ok(/^fetch failed \(ENOTFOUND/.test(err?.message || ''), `a Graph call says the computer had no network (${err?.message})`);
+  ok(!/EXAMPLE-token/.test(err.message), 'and never carries the token');
+  ok(err instanceof TypeError && err.cause?.code === 'ENOTFOUND' && err.httpStatus === undefined, 'the error object and its cause are unchanged for the callers');
+  ok(isTransientFailure({ ok: false, errorCode: null, errorMessage: err.message }), 'and it is still retried');
+
   // ---- (2) the HTTP error branch is unchanged (message + retriable) -------------------
   global.fetch = async () => ({ ok: false, status: 400, json: async () => ({ debug_info: { retriable: false, message: 'ProcessingFailedError' } }) });
   err = null;

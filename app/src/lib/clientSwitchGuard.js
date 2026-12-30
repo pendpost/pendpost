@@ -6,13 +6,16 @@
 // WRONG client's identically-named campaign - the exact anti-goal of
 // docs/specs/multi-client.md. Contract:
 //   - clean composer (or no composer open): resolve true, no dialog;
+//   - text this browser keeps for its project ('kept', lib/keptText.js): the form closes first,
+//     no dialog; the text is there again when he comes back to that project;
 //   - dirty composer: confirm the discard; cancel resolves false (stay put),
 //     confirm discards the composer state FIRST, then resolves true so the
 //     caller may switch.
 export function makeClientSwitchGuard({ isComposerDirty, confirmDiscard, discardComposer }) {
   return async () => {
-    if (!isComposerDirty()) return true;
-    if (!(await confirmDiscard())) return false;
+    const dirty = isComposerDirty();
+    if (!dirty) return true;
+    if (dirty !== 'kept' && !(await confirmDiscard())) return false;
     discardComposer();
     return true;
   };

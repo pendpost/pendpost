@@ -444,3 +444,18 @@ describe('cause groups as V2 lines', () => {
     expect(line().textContent).toMatch(/Beta/);
   });
 });
+
+describe('the glyph of a post line', () => {
+  it('shows the network the sentence names, not the first network of the post', () => {
+    const glyphOf = (post) => {
+      const { unmount } = renderTray([overdue(post)], [post]);
+      const svg = line().querySelector('svg').outerHTML;
+      unmount();
+      return svg;
+    };
+    const failure = { ...lastFailure, lane: 'linkedin', code: 'late_held', message: 'late' };
+    const both = { ...heldX, platforms: ['x', 'linkedin'], lastFailure: failure, publishHold: { ...heldX.publishHold, lane: 'linkedin' } };
+    expect(glyphOf(both)).toBe(glyphOf({ ...both, platforms: ['linkedin'] }));
+    expect(glyphOf(both)).not.toBe(glyphOf(heldX));
+  });
+});

@@ -117,6 +117,8 @@ try {
   const { getConfig, setConfig } = await import('../lib/config.mjs');
   setConfig({ ifRev: getConfig().rev, actor: 'owner', set: { posting: { commentWatch: { enabled: true } } } });
   clear();
+  // The answer and the hiding above settled these two comments; here they are to be read as new.
+  delete (await import('../lib/state.mjs')).loadState().comments;
   await commentSweep({ force: true });
   c = calls();
   ok(c.some((a) => arg(a, 'id') === '111_901' && arg(a, 'platform') === 'facebook') && c.some((a) => arg(a, 'id') === '17890001' && arg(a, 'platform') === 'instagram'), 'sweep: the mixed post is read on both sides');

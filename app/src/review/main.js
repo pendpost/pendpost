@@ -149,6 +149,18 @@ function metaRow(item) {
   return el('div', { class: 'rv-meta' }, chips);
 }
 
+// What goes out besides text and picture: a PDF on LinkedIn, people on Instagram, a link card on Bluesky.
+function alsoLines(item) {
+  const line = (lane, children) => el('p', { class: 'rv-caption', 'data-also': lane }, [el('strong', { text: `${platformLabel(lane)}: ` }), ...children]);
+  const at = (names) => names.map((n) => `@${n}`).join(', ');
+  const out = [];
+  if (item.pdf) out.push(line('linkedin', [el('a', { href: mediaUrl(item.pdf.ref), download: item.pdf.ref.split('/').pop(), text: item.pdf.title }), ` (${t('review.also.pdf', { n: item.pdf.pages || '?' })})`]));
+  if (item.people?.tagged.length) out.push(line('instagram', [t('review.also.tagged', { names: at(item.people.tagged) })]));
+  if (item.people?.coauthors.length) out.push(line('instagram', [t('review.also.coauthors', { names: at(item.people.coauthors) })]));
+  if (item.card) out.push(line('bluesky', [t('review.also.card', { link: item.card })]));
+  return out;
+}
+
 function buildCard(item) {
   // A plain <article> - NEVER a button/expandable wrapper - so Approve/Decline are not
   // nested inside an interactive control (axe: no nested-interactive).
@@ -163,7 +175,11 @@ function paintCard(card) {
   clear(card);
   const media = mediaEl(item);
   if (media) card.append(media);
-  if (item.caption) card.append(el('p', { class: 'rv-caption', text: item.caption }));
+  const own = item.texts || [];
+  // Every platform has its own text: the shared one goes nowhere, so it is not shown.
+  if (item.caption && !(own.length && own.length === (item.platforms || []).length)) card.append(el('p', { class: 'rv-caption', text: item.caption }));
+  for (const x of own) card.append(el('p', { class: 'rv-caption', 'data-lane-text': x.platform }, [el('strong', { text: `${platformLabel(x.platform)}: ` }), x.text]));
+  for (const line of alsoLines(item)) card.append(line);
   card.append(metaRow(item));
 
   if (item.error) card.append(el('p', { class: 'rv-card-error', role: 'alert', text: item.error }));
@@ -245,9 +261,13 @@ async function refreshStale(item) {
     if (fresh) {
       item.contentHash = fresh.contentHash;
       item.caption = fresh.caption;
+      item.texts = fresh.texts;
       item.platforms = fresh.platforms;
       item.scheduledAt = fresh.scheduledAt;
       item.media = fresh.media;
+      item.pdf = fresh.pdf;
+      item.people = fresh.people;
+      item.card = fresh.card;
     } else {
       item.gone = true; // no longer pending (published or removed): drop it on next render
     }
@@ -406,8 +426,8 @@ async function boot() {
     applyAccent(brand.accent);
     items = (bundle.pending || []).map((p) => ({
       campaign: p.campaign, postId: p.postId, contentHash: p.contentHash,
-      caption: p.caption || '', platforms: p.platforms || [], scheduledAt: p.scheduledAt || null,
-      media: p.media || [], decision: null, note: '', error: null,
+      caption: p.caption || '', texts: p.texts || [], platforms: p.platforms || [], scheduledAt: p.scheduledAt || null,
+      media: p.media || [], pdf: p.pdf, people: p.people, card: p.card, decision: null, note: '', error: null,
     }));
     render();
   } catch (e) {

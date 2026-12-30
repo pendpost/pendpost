@@ -116,7 +116,7 @@ export function CarouselPreview({ items = [], aspect, ratio, mixed, onEdit }) {
             type="button"
             onClick={() => setZoom(true)}
             aria-label={t('ui.player.expand')}
-            className={`group relative block w-full overflow-hidden rounded-xl ring-1 ring-zinc-900/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:ring-white/10 ${aspect}`}
+            className={`group relative block w-full overflow-hidden rounded-xl ring-1 ring-zinc-900/10 dark:ring-white/10 ${aspect}`}
           >
             {/* A fixed-height frame with only the track moving: the layout holds still
                 between slides, so the sticky media column never reflows. */}
@@ -154,7 +154,7 @@ export function CarouselPreview({ items = [], aspect, ratio, mixed, onEdit }) {
                   onClick={() => setIndex(n)}
                   aria-label={t('ui.carousel.goTo', { n: n + 1 })}
                   aria-current={n === i ? 'true' : undefined}
-                  className={`relative grid h-11 w-11 place-items-center overflow-hidden rounded-lg ring-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
+                  className={`relative grid h-11 w-11 place-items-center overflow-hidden rounded-lg ring-1 transition ${
                     n === i ? 'ring-brand' : item?.url ? 'ring-zinc-900/10 dark:ring-white/10' : 'ring-amber-500/50'
                   }`}
                 >

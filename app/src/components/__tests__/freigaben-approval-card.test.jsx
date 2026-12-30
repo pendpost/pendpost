@@ -725,7 +725,6 @@ describe('Freigaben chip: blocked lane vs manual paste lane', () => {
       expect(b.className).toMatch(/hover:bg-brand\//);
       expect(b.className).toMatch(/(^|\s)h-10(\s|$)/);
       expect(b.className).toMatch(/(^|\s)min-w-10(\s|$)/);
-      expect(b.className).toMatch(/focus-visible:ring-2/);
       // Right after the count, not pushed to the far edge.
       expect(b.closest('.ml-auto')).toBeNull();
     }

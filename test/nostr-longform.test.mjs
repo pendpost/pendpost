@@ -91,6 +91,8 @@ try {
   // ---- A4. buildImetaTag + a media SHORT note (NIP-92) vs a byte-identical bare note --
   const imeta = buildImetaTag({ url: 'https://m.test/x.png', m: 'image/png', dim: '800x600', ox: 'abc123' });
   ok(JSON.stringify(imeta) === JSON.stringify(['imeta', 'url https://m.test/x.png', 'm image/png', 'dim 800x600', 'ox abc123']), 'buildImetaTag carries url/m/dim/ox as space-delimited fields (NIP-92)');
+  ok(buildImetaTag({ url: 'https://m.test/x.png', m: 'image/png', alt: 'A red\nbicycle' }).at(-1) === 'alt A red bicycle', 'buildImetaTag carries the image description on one line (NIP-92 alt)');
+  ok(JSON.stringify(buildNostrEvent({ type: 'text', caption: 'Hi', altText: 'A red bicycle' }, { keys: keysFromSecret('1'.repeat(64)), media: { url: 'https://m.test/x.png' } }).tags[0]) === JSON.stringify(['imeta', 'url https://m.test/x.png', 'alt A red bicycle']), 'a note with an image sends altText');
   ok(JSON.stringify(buildImetaTag({ url: 'https://m.test/y.png', m: 'image/png' })) === JSON.stringify(['imeta', 'url https://m.test/y.png', 'm image/png']), 'buildImetaTag omits absent fields (no broken empty field)');
   const mediaNote = buildNostrEvent({ type: 'text', id: 'm1', nostrCaption: 'look at this' }, { keys, media: { url: 'https://m.test/x.png', m: 'image/png' } });
   ok(mediaNote.kind === 1, 'a media short note is still a kind-1 event');

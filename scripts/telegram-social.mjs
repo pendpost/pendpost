@@ -44,13 +44,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveMode, isMockableCommand } from '../lib/mode.mjs';
 import { enforceCeremonyClient } from '../lib/cli-client.mjs';
+import { readCounts } from '../lib/follower-count.mjs';
 import { handOffAfterCeremony } from '../lib/cli-cloud-handoff.mjs';
-import { recordAttempt } from '../lib/publish-hold.mjs';
+import { holdStops, recordAttempt } from '../lib/publish-hold.mjs';
+import { sendBlind, refused } from '../lib/lost-answer.mjs';
 import { runMockCommand } from '../lib/drivers/mock-driver.mjs';
 import { isPollPost, pollOptions, pollDurationMinutes, pollMultiple, pollBlocker, pollBlockRow, POLL_LANE_LIMITS } from '../lib/poll.mjs';
 import { isCarouselPost, carouselItems, carouselItemKind, carouselBlocker, carouselBlockRow } from '../lib/carousel.mjs';
 import { avSyncBlocker, avSyncBlockRow } from '../lib/assets.mjs';
 import { envPath, describeFetchFailure } from '../lib/util.mjs';
+import { effectiveLaneText } from '../lib/capabilities.mjs';
 import { resolveCredential } from '../lib/cli-prompt.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -102,7 +105,9 @@ async function tg(method, { body, form } = {}) {
   let data;
   try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
   if (!res.ok || data.ok === false) {
-    throw new Error(`Telegram ${method}: HTTP ${res.status} - ${data.description || data.raw || text || 'unknown'}`);
+    const err = new Error(`Telegram ${method}: HTTP ${res.status} - ${data.description || data.raw || text || 'unknown'}`);
+    // The Bot API can say no with a 200 (ok: false): still a clear no, nothing was sent.
+    throw data.ok === false && res.status < 500 ? refused(err) : err;
   }
   return data.result;
 }
@@ -181,7 +186,7 @@ function resolveMediaPath(plan, post) {
 
 const isTelegram = (post) => (post.platforms || []).includes('telegram');
 const isTextPost = (post) => post.type === 'text';
-const messageText = (post) => (post.tgCaption || post.caption || '').trim();
+const messageText = (post) => effectiveLaneText(post, 'telegram');
 
 // The sendPoll body for a poll post (spec 10): a regular (non-quiz) poll, 2-10 options.
 // open_period auto-closes the poll after `durationMinutes`; Bot API 9.6 (2026-04) raised
@@ -211,7 +216,9 @@ function permalinkFor(post) {
   return null;
 }
 
-function mediaField(localPath) {
+export function mediaField(localPath) {
+  // sendPhoto would freeze a GIF on its first frame.
+  if (/\.gif$/i.test(localPath)) return { field: 'animation', method: 'sendAnimation' };
   return /\.(mp4|mov|m4v)$/i.test(localPath) ? { field: 'video', method: 'sendVideo' } : { field: 'photo', method: 'sendPhoto' };
 }
 
@@ -301,10 +308,11 @@ async function cmdPublishDue(args) {
     if (!isTelegram(post)) continue;
     if (post.executionMode !== 'fully-scheduled') continue;
     if (post.status !== 'planned') continue;
+    if (post.tgMessageId) continue; // out already; the post is still open for another network
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI runs; the scheduler's lanesOwed already drops a
     // held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'telegram')) {
       console.log(`[skip] ${post.id}: publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry.`);
       continue;
     }
@@ -371,40 +379,41 @@ async function cmdPublishDue(args) {
 
     console.log(`[info] ${post.id}: publishing ${pollPost ? 'poll' : (carouselPost ? 'album' : (textPost ? 'text message' : 'media'))} to Telegram...`);
     try {
-      let result;
       const ctaExtra = tgCtaExtra(post);
-      if (pollPost) {
-        result = await tg('sendPoll', { body: buildPollBody(post, text, ch) });
-      } else if (carouselPost) {
-        // sendMediaGroup: 2..10 photos/videos in one album; the caption rides the FIRST
-        // item only (Telegram shows it under the whole group). Each file is a multipart
-        // part referenced by attach://fN. The response is an ARRAY of messages - the
-        // first message id is the album's canonical id.
-        const form = new FormData();
-        form.append('chat_id', String(ch));
-        const media = carouselPaths.map((p, i) => ({
-          type: carouselItemKind({ path: p }) === 'video' ? 'video' : 'photo',
-          media: `attach://f${i}`,
-          ...(i === 0 && text ? { caption: text } : {}),
-        }));
-        form.append('media', JSON.stringify(media));
-        carouselPaths.forEach((p, i) => form.append(`f${i}`, new Blob([fs.readFileSync(p)]), path.basename(p)));
-        const group = await tg('sendMediaGroup', { form });
-        result = Array.isArray(group) ? group[0] : group;
-      } else if (textPost) {
-        result = await tg('sendMessage', { body: { chat_id: ch, text, ...ctaExtra } });
-      } else {
-        const { field, method } = mediaField(mediaPath);
-        const form = new FormData();
-        form.append('chat_id', String(ch));
-        if (text) form.append('caption', text);
-        // link_preview_options is a sendMessage-only param - ignored (and
-        // omitted) for a media upload; reply_markup/parse_mode still apply.
-        if (ctaExtra.reply_markup) form.append('reply_markup', JSON.stringify(ctaExtra.reply_markup));
-        if (ctaExtra.parse_mode) form.append('parse_mode', ctaExtra.parse_mode);
-        form.append(field, new Blob([fs.readFileSync(mediaPath)]), path.basename(mediaPath));
-        result = await tg(method, { form });
-      }
+      const result = await sendBlind({ abs, post, lane: 'telegram', idField: 'tgMessageId', idOf: (r) => r?.message_id, call: async () => {
+        if (pollPost) {
+          return tg('sendPoll', { body: buildPollBody(post, text, ch) });
+        } else if (carouselPost) {
+          // sendMediaGroup: 2..10 photos/videos in one album; the caption rides the FIRST
+          // item only (Telegram shows it under the whole group). Each file is a multipart
+          // part referenced by attach://fN. The response is an ARRAY of messages - the
+          // first message id is the album's canonical id.
+          const form = new FormData();
+          form.append('chat_id', String(ch));
+          const media = carouselPaths.map((p, i) => ({
+            type: carouselItemKind({ path: p }) === 'video' ? 'video' : 'photo',
+            media: `attach://f${i}`,
+            ...(i === 0 && text ? { caption: text } : {}),
+          }));
+          form.append('media', JSON.stringify(media));
+          carouselPaths.forEach((p, i) => form.append(`f${i}`, new Blob([fs.readFileSync(p)]), path.basename(p)));
+          const group = await tg('sendMediaGroup', { form });
+          return Array.isArray(group) ? group[0] : group;
+        } else if (textPost) {
+          return tg('sendMessage', { body: { chat_id: ch, text, ...ctaExtra } });
+        } else {
+          const { field, method } = mediaField(mediaPath);
+          const form = new FormData();
+          form.append('chat_id', String(ch));
+          if (text) form.append('caption', text);
+          // link_preview_options is a sendMessage-only param - ignored (and
+          // omitted) for a media upload; reply_markup/parse_mode still apply.
+          if (ctaExtra.reply_markup) form.append('reply_markup', JSON.stringify(ctaExtra.reply_markup));
+          if (ctaExtra.parse_mode) form.append('parse_mode', ctaExtra.parse_mode);
+          form.append(field, new Blob([fs.readFileSync(mediaPath)]), path.basename(mediaPath));
+          return tg(method, { form });
+        }
+      } });
       const messageId = result?.message_id;
       if (!messageId) throw new Error(`send returned no message_id: ${JSON.stringify(result).slice(0, 200)}`);
 
@@ -417,9 +426,9 @@ async function cmdPublishDue(args) {
       console.log(`[ok] ${post.id}: published on Telegram (message ${messageId}).`);
       published += 1;
     } catch (err) {
-      appendAttempt(post, { ts: new Date().toISOString(), platform: 'telegram', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
+      appendAttempt(post, { ts: new Date().toISOString(), platform: 'telegram', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
-      RUN.results.push({ postId: post.id, platform: 'telegram', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300) });
+      RUN.results.push({ postId: post.id, platform: 'telegram', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300) });
       console.error(`[err] ${post.id}: Telegram publish failed - ${err.message}`);
       continue;
     }
@@ -742,13 +751,14 @@ const OWNER_CHAT_POLL_MS = 2000;
 // actor. Dynamic import keeps lib/config.mjs out of the publish hot path's module graph, the
 // same way the comment verbs import lib/comments.mjs.
 async function storeOwnerChatId(chatId) {
-  const { getConfig, setConfig } = await import('../lib/config.mjs');
+  const { getConfig, setConfig, CONFIG_OWNER_ACTION } = await import('../lib/config.mjs');
   const res = setConfig({
+    [CONFIG_OWNER_ACTION]: true,
     ifRev: getConfig().rev,
     actor: 'owner',
     set: { posting: { notify: { telegramChatId: String(chatId) } } },
   });
-  if (!res || res.ok === false) {
+  if (!res || res.ok !== true) {
     throw new Error(`could not store the chat id: ${(res && (res.message || res.error)) || 'config write refused'}`);
   }
   return res;
@@ -858,6 +868,12 @@ async function cmdOwnerChat() {
   RUN.results.push({ platform: 'telegram', action: 'owner-chat', ok: true, detail: `owner chat ${res.chatId}` });
 }
 
+// How many follow this account now (lib/follower-count.mjs). Takes no --plan.
+async function cmdFollowers() {
+  const ch = readEnv('TELEGRAM_BOT_TOKEN') && channelId();
+  await readCounts(RUN, [{ platform: 'telegram', id: ch, count: () => tg('getChatMemberCount', { body: { chat_id: ch } }) }]);
+}
+
 const COMMANDS = {
   auth: cmdAuth,
   connect: cmdAuth,
@@ -872,6 +888,7 @@ const COMMANDS = {
   verify: cmdVerify,
   edit: cmdEdit,
   insights: cmdInsights,
+  followers: cmdFollowers,
   delete: cmdDelete,
   probe: cmdProbe,
   profile: cmdProfile,

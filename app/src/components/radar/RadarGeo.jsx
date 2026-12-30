@@ -71,7 +71,7 @@ function QuestionRow({ q, qLog, t }) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-3 rounded-lg text-left transition hover:bg-zinc-900/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-white/5"
+        className="flex w-full items-center justify-between gap-3 rounded-lg text-left transition hover:bg-zinc-900/[0.03] dark:hover:bg-white/5"
       >
         <span className="flex min-w-0 flex-1 items-center gap-1">
           <ChevronDown size={12} className={`shrink-0 text-zinc-500 transition-transform dark:text-zinc-400 ${open ? '' : '-rotate-90'}`} aria-hidden="true" />
@@ -160,7 +160,7 @@ function GeoSection({ geo, t, canDraftPages, onNavigate, onGeoRecheck, geoBusy, 
               chrome with an icon, deep-linking to Setup - instead of a plain
               underlined sentence that read as body text (a dead end). */}
           {!canDraftPages ? (
-            <button type="button" onClick={() => onNavigate?.('setup', 'wordpress')} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-brand ring-1 ring-brand/30 transition hover:bg-brand/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light">
+            <button type="button" onClick={() => onNavigate?.('setup', 'wordpress')} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-brand ring-1 ring-brand/30 transition hover:bg-brand/5 dark:text-brand-light">
               <PlugZap size={11} aria-hidden="true" />
               {t('radar.geo.backlog.needsBlog')}
             </button>
@@ -184,7 +184,7 @@ function GeoSection({ geo, t, canDraftPages, onNavigate, onGeoRecheck, geoBusy, 
                   type="button"
                   onClick={onGeoRecheck}
                   disabled={geoBusy}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-brand ring-1 ring-brand/30 transition hover:bg-brand/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 dark:text-brand-light"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-brand ring-1 ring-brand/30 transition hover:bg-brand/5 disabled:opacity-50 dark:text-brand-light"
                 >
                   <RefreshCw size={11} className={geoBusy ? 'animate-spin' : ''} aria-hidden="true" />
                   {geoBusy ? t('radar.geo.footprint.rechecking') : t('radar.geo.footprint.recheck')}
@@ -193,7 +193,7 @@ function GeoSection({ geo, t, canDraftPages, onNavigate, onGeoRecheck, geoBusy, 
                 <button
                   type="button"
                   onClick={() => onNavigate?.('setup', 'agent')}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-zinc-600 ring-1 ring-zinc-900/10 transition hover:bg-zinc-900/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:ring-white/10 dark:hover:bg-white/5"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-zinc-600 ring-1 ring-zinc-900/10 transition hover:bg-zinc-900/5 dark:text-zinc-400 dark:ring-white/10 dark:hover:bg-white/5"
                 >
                   <PlugZap size={11} aria-hidden="true" />
                   {t('radar.scan.connectFirst')}

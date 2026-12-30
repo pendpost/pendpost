@@ -89,6 +89,13 @@ describe('locale completeness', () => {
     expect(Object.keys(deCH.strings).length).toBeGreaterThan(0);
   });
 
+  it('every word of the numbers page exists in en.json (w.say(\'x\') is numbers.x)', () => {
+    const IN = { say: 'numbers.', count: 'numbers.', metric: 'numbers.metric.', metricIn: 'numbers.metricIn.' };
+    const used = componentFiles.flatMap((file) => [...fs.readFileSync(file, 'utf8').matchAll(/\bw\.(say|count|metric|metricIn)\('([^']+)'/g)].map((m) => IN[m[1]] + m[2]));
+    expect(used.length).toBeGreaterThan(50);
+    expect([...new Set(used)].filter((key) => !(key in en.strings))).toEqual([]);
+  });
+
   it('every t(\'literal\') key used in a component exists in en.json .strings', () => {
     const missing = [];
     for (const [key, files] of literalKeys) {

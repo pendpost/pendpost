@@ -77,9 +77,9 @@ try {
     ok(connectFor(BASE) === `${BASE} --client 60s-news`, 'multi-client, bound -> scoped to the bound client (not the active one)');
     const yt = setupStatus().platforms.find((p) => p.platform === 'youtube');
     ok(yt.connectAction === 'node scripts/yt-social.mjs auth --client 60s-news', 'bound: setupStatus youtube.connectAction carries --client 60s-news');
-    // The accounts.mjs hint surface carries the same scoped command.
-    const liHint = accountStatus().linkedin.hint;
-    ok(/--client 60s-news$/.test(liHint), 'bound: accountStatus linkedin hint ends with the scoped --client');
+    // The accounts.mjs command field carries the same scoped command.
+    const liHint = accountStatus().linkedin.command;
+    ok(/--client 60s-news$/.test(liHint), 'bound: accountStatus linkedin command ends with the scoped --client');
     // npx style keeps the scoping and carries the workspace as --root.
     process.env.PENDPOST_CLI_STYLE = 'npx';
     try {

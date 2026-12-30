@@ -45,9 +45,9 @@ describe('FirstRunEmptyState', () => {
   it('creates a first campaign as the primary action', async () => {
     const user = userEvent.setup();
     renderEmpty();
-    await user.type(screen.getByLabelText(/campaign/i), 'spring-launch');
+    await user.type(screen.getByLabelText('Campaign name'), 'spring-launch');
     await user.click(screen.getByRole('button', { name: /create campaign/i }));
-    await waitFor(() => expect(createCampaign).toHaveBeenCalledWith({ id: 'spring-launch' }));
+    await waitFor(() => expect(createCampaign).toHaveBeenCalledWith({ name: 'spring-launch' }));
   });
 
   it('embeds the readiness checklist so blockers are visible up front', () => {
@@ -56,47 +56,19 @@ describe('FirstRunEmptyState', () => {
     expect(screen.getByText('Meta credentials not configured')).toBeInTheDocument();
   });
 
-  it('labels the field as an id with a slug helper, not "campaign name"', () => {
+  it('asks for a name and never mentions an id', () => {
     renderEmpty();
-    // Relabelled to an id concept with a one-line helper (US-ONB-04/08).
-    expect(screen.getByLabelText(/campaign id/i)).toBeInTheDocument();
-    expect(screen.getByText(/lowercase letters, numbers and dashes/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('Campaign name')).toBeInTheDocument();
+    expect(screen.queryByText(/lowercase letters|campaign id/i)).not.toBeInTheDocument();
   });
 
-  it('guards an invalid id client-side with a friendly hint, not a server round-trip', async () => {
+  it('takes a name as people write it: spaces, umlauts, signs', async () => {
     const user = userEvent.setup();
     renderEmpty();
-    await user.type(screen.getByLabelText(/campaign id/i), 'Spring Launch 2026!');
+    expect(screen.getByRole('button', { name: /create campaign/i })).toBeDisabled();
+    await user.type(screen.getByLabelText('Campaign name'), '  Frühling & Öffnung 2027! ');
     await user.click(screen.getByRole('button', { name: /create campaign/i }));
-    // The bad id never reaches the server, and the owner sees plain guidance.
-    expect(createCampaign).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert')).toHaveTextContent(/lowercase letters, numbers and dashes/i);
-  });
-
-  it('lowercases the slug before validating so the helper promise of lowercase holds', async () => {
-    const user = userEvent.setup();
-    renderEmpty();
-    // "Spring_Launch" passes the permissive ID_RE but contradicts the lowercase
-    // helper; the field self-corrects rather than creating a mixed-case dir.
-    await user.type(screen.getByLabelText(/campaign id/i), 'Spring_Launch');
-    await user.click(screen.getByRole('button', { name: /create campaign/i }));
-    await waitFor(() => expect(createCampaign).toHaveBeenCalledWith({ id: 'spring_launch' }));
-  });
-
-  it('maps a server invalid_input failure to the same friendly id hint', async () => {
-    const user = userEvent.setup();
-    createCampaign.mockRejectedValueOnce(
-      Object.assign(new Error('campaign must be a [a-zA-Z0-9_-]+ id'), { code: 'invalid_input' }),
-    );
-    renderEmpty();
-    // A slug that passes the client guard but is rejected server-side.
-    await user.type(screen.getByLabelText(/campaign id/i), 'spring-launch');
-    await user.click(screen.getByRole('button', { name: /create campaign/i }));
-    await waitFor(() =>
-      expect(screen.getByRole('alert')).toHaveTextContent(/lowercase letters, numbers and dashes/i),
-    );
-    // The raw developer-facing regex message is never surfaced.
-    expect(screen.queryByText(/a-zA-Z0-9_-/)).not.toBeInTheDocument();
+    await waitFor(() => expect(createCampaign).toHaveBeenCalledWith({ name: 'Frühling & Öffnung 2027!' }));
   });
 
   // The raw-error sweep: any other create failure is one plain sentence; the server's English
@@ -105,7 +77,7 @@ describe('FirstRunEmptyState', () => {
     const user = userEvent.setup();
     createCampaign.mockRejectedValueOnce(new Error());
     renderEmpty();
-    await user.type(screen.getByLabelText(/campaign id/i), 'spring-launch');
+    await user.type(screen.getByLabelText('Campaign name'), 'spring-launch');
     await user.click(screen.getByRole('button', { name: /create campaign/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not create the campaign');
   });
@@ -114,7 +86,7 @@ describe('FirstRunEmptyState', () => {
     const user = userEvent.setup();
     createCampaign.mockRejectedValueOnce(new Error('HTTP 500 internal'));
     renderEmpty();
-    await user.type(screen.getByLabelText(/campaign id/i), 'spring-launch');
+    await user.type(screen.getByLabelText('Campaign name'), 'spring-launch');
     await user.click(screen.getByRole('button', { name: /create campaign/i }));
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Could not create the campaign');
@@ -122,17 +94,16 @@ describe('FirstRunEmptyState', () => {
     expect(screen.getByRole('button', { name: /more about this/i })).toHaveAccessibleDescription('HTTP 500 internal');
   });
 
-  it('associates the validation error with the input for screen readers', async () => {
+  it('associates the error with the input for screen readers', async () => {
     const user = userEvent.setup();
+    createCampaign.mockRejectedValueOnce(new Error());
     renderEmpty();
-    const input = screen.getByLabelText(/campaign id/i);
-    // Before any error the field describes its helper, not invalid.
-    expect(input).toHaveAttribute('aria-describedby', 'first-campaign-help');
+    const input = screen.getByLabelText('Campaign name');
     expect(input).not.toHaveAttribute('aria-invalid', 'true');
     await user.type(input, 'Bad Id!');
     await user.click(screen.getByRole('button', { name: /create campaign/i }));
+    const errorId = (await screen.findByRole('alert')).getAttribute('id');
     expect(input).toHaveAttribute('aria-invalid', 'true');
-    const errorId = screen.getByRole('alert').getAttribute('id');
     expect(input).toHaveAttribute('aria-describedby', errorId);
   });
 

@@ -1,0 +1,24 @@
+{
+  "name": "pendpost-desktop",
+  "productName": "pendpost",
+  "version": "0.0.0",
+  "private": true,
+  "description": "pendpost as a desktop app for Linux and Windows",
+  "author": {
+    "name": "Nomadik GmbH",
+    "email": "hello@pendpost.com"
+  },
+  "homepage": "https://pendpost.com",
+  "license": "MIT",
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "dist:linux": "electron-builder --config electron-builder.config.cjs --linux --x64 --publish never",
+    "dist:win": "electron-builder --config electron-builder.config.cjs --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  }
+}

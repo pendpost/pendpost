@@ -34,7 +34,11 @@ async function rpc(handleMcp, msg) {
 // tool result/error envelope (the JSON the tool serialized into its text content).
 let nextId = 100;
 async function call(handleMcp, name, args) {
-  const reply = await rpc(handleMcp, { jsonrpc: '2.0', id: (nextId += 1), method: 'tools/call', params: { name, arguments: args } });
+  // The owner's side of a tool is not reachable over /mcp (test/agent-key.test.mjs), so it is called in-process.
+  const { handleRpc } = await import('../lib/mcp.mjs');
+  const { OWNER_CALLER } = await import('../lib/caller.mjs');
+  const msg = { jsonrpc: '2.0', id: (nextId += 1), method: 'tools/call', params: { name, arguments: args } };
+  const reply = args.actor === 'owner' ? await handleRpc(msg, { caller: OWNER_CALLER }) : await rpc(handleMcp, msg);
   const result = reply && reply.result;
   const payload = result && result.content && result.content[0] ? JSON.parse(result.content[0].text) : null;
   return { isError: Boolean(result && result.isError), payload };

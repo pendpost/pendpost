@@ -104,6 +104,14 @@ try {
   asClient(() => dismissAsk(other.ask.id));
   const third = asClient(() => createAsk({ kind: 'confirm', signalKey: 'reddit a1', finalText: 'held text' }));
   ok(third.created === true, 'once the first is resolved, the same shape can be asked again');
+  // The thread leaves the feed: the ask says so and keeps the words it was about.
+  const kept = asClient(() => listAsks({ status: 'open' })).find((x) => x.id === third.ask.id);
+  ok(kept.gone === false && kept.about && kept.about.text === kept.signal.text, 'an ask keeps a copy of the thread it is about');
+  const wholeFeed = asClient(() => engageState().radar.signals);
+  asClient(() => { engageState().radar.signals = []; });
+  const aged = asClient(() => listAsks({ status: 'open' })).find((x) => x.id === third.ask.id);
+  ok(aged.signal === null && aged.gone === true && aged.about.text === kept.about.text, 'after the thread left the feed the question is still readable, and marked as gone');
+  asClient(() => { engageState().radar.signals = wholeFeed; });
 
   // =========================================================================
   console.log('\n[2] listAsks sorts the way the strip renders: urgent first, then by score');

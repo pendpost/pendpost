@@ -78,7 +78,7 @@ try {
   const entry = (id, ytVideoId, extra = {}) => ({ id, type: 'youtube-short', platforms: ['youtube'], scheduledAt: past, ytVideoId, status: 'scheduled', approval: 'approved', ...extra });
   fs.writeFileSync(plan, JSON.stringify({
     campaign: 'c', timezone: 'UTC',
-    posts: [entry('k1', 'VK1', { containsSyntheticMedia: true }), entry('k2', 'VK2'), entry('k3', 'VK3')],
+    posts: [entry('k1', 'VK1', { containsSyntheticMedia: true }), entry('k2', 'VK2'), entry('k3', 'VK3', { madeForKids: true })],
   }));
   const settings = {
     VK1: { license: 'creativeCommon', embeddable: true, publicStatsViewable: true, selfDeclaredMadeForKids: true },
@@ -107,8 +107,8 @@ try {
   ok(true, 'release PUT carries the current embeddable, publicStatsViewable, license and selfDeclaredMadeForKids, plus the plan disclosure');
   assert.deepStrictEqual(puts.VK2, { ...settings.VK2, privacyStatus: 'public' });
   ok(true, 'release PUT keeps settings that are off, and leaves the disclosure out when the plan does not set it');
-  assert.deepStrictEqual(puts.VK3, { ...settings.VK3, privacyStatus: 'public', selfDeclaredMadeForKids: false });
-  ok(true, 'release PUT falls back to selfDeclaredMadeForKids false when the video has no value');
+  assert.deepStrictEqual(puts.VK3, { ...settings.VK3, privacyStatus: 'public', selfDeclaredMadeForKids: true });
+  ok(true, 'release PUT takes the answer of the post when it has one');
   fs.rmSync(WS, { recursive: true, force: true });
 
   console.log(`\n${pass} assertions passed.`);

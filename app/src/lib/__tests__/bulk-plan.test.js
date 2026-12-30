@@ -3,7 +3,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { makeT } from '../i18n.js';
 import {
-  bulkPlan, moveTarget, nameList, shortName, deleteToastText, doneToastText, whyText, notDoneLine, willNotLine,
+  bulkPlan, nameList, shortName, deleteToastText, doneToastText, whyText, notDoneLine, willNotLine,
   retimedOnApprove, restoreAll, restoreToast, restoreReasonKey, runAgentFixQueued, isPublishedPost,
 } from '../bulkPlan.js';
 
@@ -58,28 +58,6 @@ describe('bulkPlan', () => {
   it('agent takes only what the agent can fix; the rest is named as skipped (S5e)', () => {
     expect(ids(plan.agentFixable)).toEqual(['d1']);
     expect(plan.agentSkipped).toHaveLength(5);
-  });
-});
-
-describe('moveTarget', () => {
-  const now = Date.parse('2099-01-01T00:00:00Z');
-  it('shifts by N days on the local wall clock', () => {
-    const from = new Date(2099, 2, 10, 9, 30);
-    const r = moveTarget(from.toISOString(), { days: 2 }, now);
-    const to = new Date(r.iso);
-    expect([to.getFullYear(), to.getMonth(), to.getDate(), to.getHours(), to.getMinutes()]).toEqual([2099, 2, 12, 9, 30]);
-  });
-
-  it('puts the post on a date and keeps its own time', () => {
-    const from = new Date(2099, 2, 10, 17, 5);
-    const to = new Date(moveTarget(from.toISOString(), { date: '2099-04-01' }, now).iso);
-    expect([to.getMonth(), to.getDate(), to.getHours(), to.getMinutes()]).toEqual([3, 1, 17, 5]);
-  });
-
-  it('skips a post without a time, one that would land in the past, and a no-op', () => {
-    expect(moveTarget(null, { days: 1 }, now)).toEqual({ skip: 'noTime' });
-    expect(moveTarget('2099-01-02T10:00:00Z', { days: -5 }, now)).toEqual({ skip: 'past' });
-    expect(moveTarget('2099-01-02T10:00:00Z', { days: 0 }, now)).toEqual({ skip: 'same' });
   });
 });
 

@@ -51,7 +51,8 @@ try {
   ok(/comment: cmdComment/.test(liSrc), 'comment is wired into the COMMANDS map (optional recovery verb, no MCP twin)');
   ok(/\['validate', 'publish-due', 'status', 'insights', 'verify', 'comment', 'demographics'\]/.test(liSrc), "'comment' is in the --plan-required guard");
   ok(/socialActions\/\$\{encodeURIComponent\(shareUrn\)\}\/comments/.test(liSrc), 'postComment calls POST /socialActions/{shareUrn}/comments (LinkedIn Comments API)');
-  ok(/actor: orgUrn\(\), message: \{ text \}/.test(liSrc), 'postComment body is { actor: orgUrn(), message: { text } } per the spec');
+  ok(/actor: orgUrn\(\), object: shareUrn, message: \{ text \}/.test(liSrc), 'postComment names the actor, the post (object, or LinkedIn answers 422) and the text');
+  ok(!/\|\| 'pendpost'/.test(liSrc), 'a post without a title never carries the name of this tool on LinkedIn');
   // Fail-soft structure: the inline post-comment call sits in its OWN try/catch
   // nested inside the successful-publish block, so a comment error is caught and
   // recorded as its own ok:false result row - it can never propagate to the outer

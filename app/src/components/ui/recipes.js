@@ -6,22 +6,20 @@
 //   round-full = state or selection - it never mutates anything by itself.
 //   round-xl   = performs an action.
 // This file only holds the recipes; callers plug in their own icon + label + tone.
-// Landing note: recipes.js + the RadarFeed/Radar/AutonomyLedger migration ship first (UX
+// Landing note: recipes.js + the RadarFeed/Radar migration ship first (UX
 // issue 10); Freigaben/Planner/Settings + the shared ui.jsx primitives (StatusPill,
 // PostStatusPill, NextActorChip) re-base on these same tokens in a follow-up.
 
 import { DISABLED_PRIMARY } from './tokens.js';
 
-// The house focus-visible ring, appended to every INTERACTIVE recipe below (PILL_BASE and
-// CHIP stay non-interactive by contract, so they carry no ring of their own).
-const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand';
+// No recipe carries a focus class: keyboard focus is drawn once, in index.css (KEYBOARD FOCUS).
 
 // RING-SAFE SCROLL (2026-11-19, owner report on post d00-x-en): any element with
-// overflow-auto/hidden clips a child's OUTSET paint (ring-1 borders, 2px focus rings,
+// overflow-auto/hidden clips a child's OUTSET paint (ring-1 borders,
 // shadows) at the scroller's padding box, so the first row's top edge, the last row's
 // bottom edge and a selected thumbnail's ring were cut off at scroll position 0 / max.
-// `p-1` gives 4px of in-box slack on every side (a 2px focus ring plus 1px border fits
-// with room to spare) and `-m-1` cancels it, so the layout does not move by a pixel.
+// `p-1` gives 4px of in-box slack on every side (a 1px border or a selected ring
+// fits) and `-m-1` cancels it, so the layout does not move by a pixel.
 // Every scroll column that holds bordered or focusable children uses this one string;
 // per-component padding patches are the thing it replaces. Pair with `min-h-0 flex-1`
 // when the scroller is a flex child (a Modal body); pass the extra axis classes as needed.
@@ -69,16 +67,16 @@ export const SELECTED_TINT = '[--tint:color-mix(in_srgb,var(--accent,#0f766e)_8%
 export const PROJECT_CHIP = 'inline-flex shrink-0 items-center gap-1 rounded-full bg-zinc-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-zinc-700 ring-1 ring-zinc-500/20 dark:text-zinc-200';
 
 // d. BUTTONS - one size ladder (default h-8 text-xs; md h-9 text-sm for page primaries).
-export const BTN_PRIMARY = `inline-flex items-center gap-1.5 rounded-xl bg-brand px-3 py-1.5 text-xs font-bold text-white transition hover:brightness-95 dark:bg-brand-light dark:text-zinc-900 ${DISABLED_PRIMARY} ${FOCUS_RING}`;
-export const BTN_QUIET = `inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold text-zinc-600 ring-1 ring-zinc-900/10 transition hover:bg-zinc-900/5 disabled:opacity-50 dark:text-zinc-300 dark:ring-white/10 dark:hover:bg-white/5 ${FOCUS_RING}`;
-export const BTN_GHOST = `inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-zinc-500 transition hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200 ${FOCUS_RING}`;
+export const BTN_PRIMARY = `inline-flex items-center gap-1.5 rounded-xl bg-brand px-3 py-1.5 text-xs font-bold text-white transition hover:brightness-95 dark:bg-brand-light dark:text-zinc-900 ${DISABLED_PRIMARY}`;
+export const BTN_QUIET = `inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold text-zinc-600 ring-1 ring-zinc-900/10 transition hover:bg-zinc-900/5 disabled:opacity-50 dark:text-zinc-300 dark:ring-white/10 dark:hover:bg-white/5`;
+export const BTN_GHOST = `inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-zinc-500 transition hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200`;
 
 // d''. ICON BUTTON - a glyph-only action: a 28px square in the subtle fill, the same look as
 // ActionButton's size="icon" variant="subtle" (ui/ActionButton.jsx IDLE_VARIANTS.subtle) but as a
 // plain button, for actions that are not network writes (ActionButton's success flash would lie).
 // The Approvals toolbar and the Radar card's action bar share it. Pair it with TAP_TARGET, a Tip
 // and an aria-label carrying the same words.
-export const BTN_ICON = `flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-zinc-200/60 text-zinc-700 transition hover:bg-zinc-300/60 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-zinc-800/60 dark:text-zinc-200 dark:hover:bg-zinc-700/60 ${FOCUS_RING}`;
+export const BTN_ICON = `flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-zinc-200/60 text-zinc-700 transition hover:bg-zinc-300/60 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-zinc-800/60 dark:text-zinc-200 dark:hover:bg-zinc-700/60`;
 
 // e. TAP TARGET - the 44px floor (WCAG 2.5.5, Apple HIG; canon Tier 2 "tap targets >= 44px").
 // A row control is deliberately small to look at: the Radar feed and the "Needs you" strip live
@@ -106,7 +104,7 @@ export const TAP_TARGET = `${TAP_TARGET_Y} after:min-w-11`;
 // action at rest, red only on hover/focus, so the two never read as equals. It carries the
 // 44px hit area (TAP_TARGET above), and the caller keeps a confirm gate in front of the
 // consequence.
-export const BTN_DANGER_QUIET = `${TAP_TARGET} inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-zinc-600 transition hover:bg-red-500/10 hover:text-red-600 disabled:opacity-50 dark:text-zinc-400 dark:hover:text-red-300 ${FOCUS_RING}`;
+export const BTN_DANGER_QUIET = `${TAP_TARGET} inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-zinc-600 transition hover:bg-red-500/10 hover:text-red-600 disabled:opacity-50 dark:text-zinc-400 dark:hover:text-red-300`;
 
 // f. MENU ITEM - one row inside an overflow menu (ui/RowMenu.jsx, and the Radar filter and sort
 // menus in radar/RadarFeed.jsx). Unlike a row control, a menu item has no density to protect: the popover
@@ -120,7 +118,7 @@ export const BTN_DANGER_QUIET = `${TAP_TARGET} inline-flex items-center gap-1 ro
 // while the items rendered ~28px tall against arithmetic that assumed 44. (Radar's own copy of
 // the menu is retired, round 10 R4: the feed uses ui/RowMenu too.)
 export const MENU_ITEM_HEIGHT = 44;
-export const MENU_ITEM = `flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-left text-sm transition disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING}`;
+export const MENU_ITEM = `flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-left text-sm transition disabled:cursor-not-allowed disabled:opacity-40`;
 export const MENU_ITEM_TONES = {
   default: 'text-zinc-700 hover:bg-zinc-900/5 dark:text-zinc-200 dark:hover:bg-white/5',
   danger: 'text-red-600 hover:bg-red-500/10 dark:text-red-400',

@@ -78,6 +78,7 @@ body {
 }
 .rv-cover { width: 100%; border-radius: 10px; display: block; margin: 0 0 12px; background: var(--skeleton); max-height: 60vh; object-fit: cover; }
 .rv-caption { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rv-caption a { color: var(--accent-ink); }
 .rv-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 14px; font-size: .82rem; color: var(--muted); }
 .rv-chip { border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px; color: var(--text); }
 .rv-when { margin-left: auto; }

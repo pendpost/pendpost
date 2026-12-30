@@ -16,7 +16,7 @@ import { showToast, hideToast } from './AppToast.jsx';
 //   onChoose  (choice: 'now' | 'next-slot') => Promise
 //   onCancel  back to the plain approve button
 //   count     how many posts the choice is for (bulk), shown as a small number
-const BTN = `grid h-8 w-8 shrink-0 place-items-center rounded-xl transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:cursor-not-allowed disabled:opacity-60 ${TAP_TARGET}`;
+const BTN = `grid h-8 w-8 shrink-0 place-items-center rounded-xl transition disabled:cursor-not-allowed disabled:opacity-60 ${TAP_TARGET}`;
 
 export default function LateApproveChoice({ nextSlot = null, canMove = true, onChoose, onCancel = null, count = 0, bare = false }) {
   const t = useT();

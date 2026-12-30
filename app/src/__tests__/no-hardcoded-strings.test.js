@@ -76,6 +76,10 @@ describe('hardcoded-string scanner', () => {
   it('flags a prose name=', () => expect(n('<Chip name="Needs approval" />')).toBe(1));
   it('flags prose inside a flagged-attribute expression', () => expect(n("<b aria-label={open ? 'Stop scheduler' : 'Start scheduler'}>x</b>")).toBe(2));
   it('ignores a t()-resolved flagged-attribute expression', () => expect(n("<b aria-label={open ? t('a.b') : t('a.c')}>x</b>")).toBe(0));
+  it('ignores the words of the numbers page, and still flags prose beside them', () => {
+    expect(n("<b aria-label={w.say('networks.network')} title={open ? w.count('posts', 3) : w.metric('views')}>x</b>")).toBe(0);
+    expect(n("<b aria-label={open ? w.say('a.b') : 'Close panel'} title={row.say('Close panel')}>x</b>")).toBe(2);
+  });
   it('ignores a comparison operand inside a flagged-attribute expression', () => expect(n("<b label={api === 'supported' ? t('a.b') : t('a.c')}>x</b>")).toBe(0));
   it('ignores regex and strings in plain JS', () => expect(n('const h = link.replace(/^www\\./, "ok") < 3;')).toBe(0));
   it('passes a brand fallback expression', () => expect(n('<p>{title || "pendpost"}</p>')).toBe(0));

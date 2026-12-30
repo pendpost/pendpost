@@ -183,13 +183,21 @@ export function foldHeldRows(rows = [], causeOf = () => null) {
 // The system rows as the tray draws them, one entry per line.
 export const systemLines = (rows = []) => foldHeldRows(rows, retryCause);
 
+// One failed post, one line. When more posts wait on the same network, the network's line names the
+// failure, opens that post and says how many wait, so the post does not stand there a second time.
+export function withoutTwice(groups = [], rows = []) {
+  const said = new Set(rows.filter((r) => r?.type === 'atRisk' && r.post).map((r) => `${r.lane}|${r.campaign}/${r.postId}|${r.post.clientId || ''}`));
+  if (!said.size) return groups;
+  return groups.filter((g) => !(g.posts?.length === 1 && said.has(`${g.lane}|${g.posts[0].campaign}/${g.posts[0].id}|${g.posts[0].clientId || ''}`)));
+}
+
 // The one count (owner, 28.12.2026: the badge said 7 over two lines): the tray's LINES, also those
 // behind "n more". One per cause, one per system line, one when agent fixes wait for approval
 // (`fixes`: how many posts). How many posts wait behind a line is said in that line's words.
 // Pass the project in view's groups only (splitByProject `own`): another project keeps its own
 // line and its own number.
 export function needsYouCount(groups = [], rows = [], fixes = 0) {
-  return groups.length + systemLines(rows).length + (fixes ? 1 : 0);
+  return withoutTwice(groups, rows).length + systemLines(rows).length + (fixes ? 1 : 0);
 }
 
 // The rows the viewer put away with "Keep the plan" (format.js snoozeTrayLine) stay out of the

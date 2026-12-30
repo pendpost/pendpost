@@ -11,8 +11,9 @@
 // nothing here renders it. Every string routes through t() (copy guard).
 import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { UserPlus, Copy, Check, Ban, Clock, ShieldCheck, Loader2, Send, Info } from 'lucide-react';
+import { Bot, UserPlus, Copy, Check, Ban, Clock, ShieldCheck, Loader2, Send, Info } from 'lucide-react';
 import { useReviewers, createReviewer, revokeReviewer, useConfig, saveConfig } from '../lib/api.js';
+import { agentName } from '../lib/agentPermission.js';
 import { useT } from '../lib/i18n.js';
 import { INNER_SURFACE, FIELD, EYEBROW } from './ui.jsx';
 import { PILL_TONES } from './ui/recipes.js';
@@ -24,7 +25,7 @@ import { useConfirm } from './ui/confirm.jsx';
 import InfoTip from './ui/InfoTip.jsx';
 import { humanizeAction } from '../lib/failureCopy.js';
 
-const BTN = 'rounded-xl px-3 py-2 text-sm font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-60';
+const BTN = 'rounded-xl px-3 py-2 text-sm font-bold transition disabled:opacity-60';
 const BTN_BRAND = `${BTN} bg-brand text-white dark:bg-brand-light dark:text-zinc-900`;
 const BTN_GHOST = `${BTN} text-zinc-600 hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60`;
 
@@ -83,7 +84,7 @@ function ContactNudge({ onDismiss }) {
         <button
           type="button"
           onClick={onDismiss}
-          className="shrink-0 rounded font-bold text-brand underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light"
+          className="shrink-0 rounded font-bold text-brand underline-offset-2 hover:underline dark:text-brand-light"
         >
           {t('review.contact.nudgeDismiss')}
         </button>
@@ -253,7 +254,7 @@ function ReviewerRow({ clientId, reviewer, onInviteAgain }) {
           type="button"
           onClick={revoke}
           disabled={busy}
-          className="rounded-lg px-2 py-1 text-xs font-bold text-red-600 transition hover:bg-red-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:opacity-60 dark:text-red-300"
+          className="rounded-lg px-2 py-1 text-xs font-bold text-red-600 transition hover:bg-red-500/10 disabled:opacity-60 dark:text-red-300"
         >
           {busy ? <Loader2 size={13} className="inline animate-spin" aria-hidden="true" /> : t('review.list.revoke')}
         </button>
@@ -261,7 +262,7 @@ function ReviewerRow({ clientId, reviewer, onInviteAgain }) {
         <button
           type="button"
           onClick={onInviteAgain}
-          className="rounded-lg px-2 py-1 text-xs font-bold text-brand transition hover:bg-brand/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light"
+          className="rounded-lg px-2 py-1 text-xs font-bold text-brand transition hover:bg-brand/10 dark:text-brand-light"
         >
           {t('review.list.inviteAgain')}
         </button>
@@ -445,6 +446,15 @@ export function ReviewStatusChip({ post }) {
       <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 ring-1 ring-amber-500/30 dark:text-amber-300">
         <Send size={11} className="shrink-0" aria-hidden="true" />
         <span className="truncate">{label}</span>
+      </span>
+    );
+  }
+  // Approved by an agent, on the owner's permission: its name stands there, never the owner's.
+  if (post.approvalAgent && post.approval === 'approved') {
+    return (
+      <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ${PILL_TONES.ok}`}>
+        <Bot size={11} className="shrink-0" aria-hidden="true" />
+        <span className="truncate">{t('agentMay.approvedBy', { agent: agentName(post.approvalAgent) })}</span>
       </span>
     );
   }

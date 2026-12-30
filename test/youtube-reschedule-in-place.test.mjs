@@ -160,8 +160,9 @@ try {
   assert.deepStrictEqual(calls[1].body, { id: 'VID', status: { privacyStatus: 'private', license: 'creativeCommon', embeddable: true, publicStatsViewable: true, selfDeclaredMadeForKids: true, publishAt: target } });
   ok(true, 'live: the other mutable status fields go back unchanged, read-only ones do not');
 
-  writeLive({ containsSyntheticMedia: true });
+  writeLive({ containsSyntheticMedia: true, madeForKids: true });
   await run({ put: accept });
+  ok(calls[1].body.status.selfDeclaredMadeForKids === true, 'live: the answer for made for kids comes from the plan');
   ok(calls[1].body.status.containsSyntheticMedia === true, 'live: the disclosure (never returned by videos.list) comes from the plan');
   writeLive();
 

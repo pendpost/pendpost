@@ -13,12 +13,10 @@
 //      bad sticker kind, a non-array hashtags, and an out-of-range layout coord - the
 //      cheap automated gate on the new fields' validation contract (every create/update
 //      passes through this validator).
-//   4. effectiveHashtags enforces override-wins: a non-empty per-post list precedes the
-//      global presets; an empty per-post list inherits the global presets.
 // The live create/update persistence is covered by the MCP round-trip (manifest-coupled,
 // integration-first), not duplicated here.
 import assert from 'node:assert';
-import { normalizePost, effectiveHashtags } from '../lib/plans.mjs';
+import { normalizePost } from '../lib/plans.mjs';
 import { validateFieldValues } from '../lib/writes.mjs';
 
 let failures = 0;
@@ -105,22 +103,10 @@ check('a non-object interactiveStory is rejected', () => {
   assert.match(badEnvelope.message, /interactiveStory must be an object/);
 });
 
-// --- 4. effectiveHashtags override-wins ------------------------------------
-const GLOBAL = ['#global1', '#global2'];
-check('a non-empty per-post hashtags overrides the global presets', () => {
-  assert.deepEqual(effectiveHashtags({ hashtags: HASHTAGS }, GLOBAL), HASHTAGS);
-});
-check('an empty per-post hashtags inherits the global presets', () => {
-  assert.deepEqual(effectiveHashtags({ hashtags: [] }, GLOBAL), GLOBAL);
-});
-check('an absent per-post hashtags inherits the global presets', () => {
-  assert.deepEqual(effectiveHashtags({}, GLOBAL), GLOBAL);
-});
-
 if (failures) {
   console.error(`[interactive-fields] FAIL - ${failures} assertion(s) failed`);
   process.exit(1);
 }
-console.log('[interactive-fields] OK - interactiveStory + per-post hashtags survive the write/read seam (override-wins enforced).');
+console.log('[interactive-fields] OK - interactiveStory + per-post hashtags survive the write/read seam.');
 // writes.mjs pulls the lib graph (no top-level timers); force a clean exit.
 process.exit(0);

@@ -10,15 +10,10 @@ describe('tCount: singular for one, plural otherwise', () => {
   const de = makeT('de-CH');
   const t = makeT('en');
   it.each([
-    ['radar.stats.all', 1, '1 Signal', '1 signal'],
-    ['radar.stats.all', 3, '3 Signale', '3 signals'],
-    ['radar.stats.mention', 1, '1 Nennung', '1 mention'],
-    ['radar.stats.repliedToYou', 1, '1 hat geantwortet', '1 replied to you'],
-    ['radar.bulk.clearShown', 1, 'Den 1 angezeigten entfernen', 'Dismiss the 1 shown'],
-    ['radar.bulk.clearShown', 4, 'Alle 4 angezeigten entfernen', 'Dismiss all 4 shown'],
+    ['radar.bulk.confirm.title', 4, '4 Signale entfernen?', 'Dismiss 4 signals?'],
     ['radar.bulk.confirm.title', 1, '1 Signal entfernen?', 'Dismiss 1 signal?'],
-    ['replies.lanes.folded', 1, '1 Plattform liest keine Antworten', '1 platform is not reading replies'],
-    ['replies.lanes.folded', 3, '3 Plattformen lesen keine Antworten', '3 platforms are not reading replies'],
+    ['replies.waiting', 1, '1 Antwort wartet auf dich', '1 reply waits for you'],
+    ['replies.waiting', 3, '3 Antworten warten auf dich', '3 replies wait for you'],
   ])('%s with %i', (key, n, german, english) => {
     expect(tCount(de, key, n)).toBe(german);
     expect(tCount(t, key, n)).toBe(english);

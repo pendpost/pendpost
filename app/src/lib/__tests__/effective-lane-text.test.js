@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { effectiveLaneText } from '../format.js';
+import { effectiveLaneText, handOffText } from '../format.js';
 
 // The hand-off ("post it yourself") used to copy post.caption only, but the engines
 // publish the per-lane EFFECTIVE text: reddit publishes (redditText || caption), X
@@ -70,5 +70,16 @@ describe('edges', () => {
 
   it('an unknown platform falls back to the caption (the dominant engine rule)', () => {
     expect(effectiveLaneText({ caption: CAPTION }, 'somefutureplatform')).toBe(CAPTION);
+  });
+});
+
+describe('handOffText: the clipboard when posting by hand', () => {
+  const post = { caption: 'all', igCaption: 'only IG' };
+  it('one text where the platforms share it', () => {
+    expect(handOffText({ caption: 'all' }, ['instagram', 'facebook'])).toBe('all');
+    expect(handOffText(post, ['instagram'])).toBe('only IG');
+  });
+  it('every text under its platforms where they differ', () => {
+    expect(handOffText(post, ['instagram', 'facebook', 'linkedin'])).toBe('instagram:\nonly IG\n\nfacebook, linkedin:\nall');
   });
 });

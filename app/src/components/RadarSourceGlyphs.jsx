@@ -9,7 +9,7 @@ import { useT } from '../lib/i18n.js';
 //
 // It speaks about SCANNING (listening) only. It used to add a reply verdict per glyph
 // ("Antworten gehen direkt aus pendpost raus" / "Verbinden, um zu antworten") decided from scan
-// coverage, while the Auto-Antwort lane list and the Settings ledger name the same lane with the
+// coverage, while the Auto-Antwort lane list and Radar's settings name the same lane with the
 // ONE reply judge (lib/format.js replyLaneState), so one platform could read ready here and
 // "Nicht verbunden" one card below. The sources passed in are the EFFECTIVE scan set
 // (effectiveRadarSourcesClient), which is exactly what the scans cover, so every glyph reads

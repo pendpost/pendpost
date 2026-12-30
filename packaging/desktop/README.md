@@ -1,36 +1,33 @@
-# Desktop app (macOS .dmg + Windows installer)
+# Desktop app (macOS, Linux, Windows)
 
 The no-terminal path for non-technical users: download, double-click, and the
-dashboard opens. It is hard-gated on code-signing + notarization (an unsigned
-download trips Gatekeeper / SmartScreen, which is unacceptable for this audience),
-so the build pipeline ships **now** but the signed assets only appear once the
-owner adds the certificates below.
+dashboard opens.
 
-**Status:** the workflow, packaging scripts, and the bundled-Node approach are all
-built and tested. What is left is owner-only: add the signing secrets, cut a
-release, verify the signed assets, then flip the download flag. See
-[Going live](#going-live-owner) at the end.
+| System | Files | State |
+| --- | --- | --- |
+| macOS | `pendpost-macos.dmg` | Live, signed and notarized |
+| Linux (x64) | `pendpost-linux-amd64.deb`, `pendpost-linux-x86_64.AppImage` | Attached to every release; needs no certificate |
+| Windows (x64) | `pendpost-windows-setup.exe`, `pendpost-windows-x64.appx` | Built and tested on every release, not attached while unsigned (SmartScreen would warn) |
 
-The web side is already wired: `/download` shows the OS-detected buttons only when
-`DESKTOP_AVAILABLE` is `true` in `web/src/data/brand.ts`, and the button URLs are
-`DESKTOP.mac` / `DESKTOP.windows` (the release assets `pendpost-macos.dmg` and
-`pendpost-windows-setup.exe`). The flag stays `false` until the first signed assets
-are attached - flipping it early would publish live buttons that 404.
+`/download` shows a button per system when its flag is `true` in
+`web/src/data/brand.ts` (`DESKTOP_MAC_AVAILABLE`, `DESKTOP_LINUX_AVAILABLE`,
+`DESKTOP_WIN_AVAILABLE`). Flip a flag only after a release carries the files, or the
+button leads nowhere.
 
-## Approach (no Tauri, no Node SEA)
+## Approach
 
-The dashboard is already a local web app, so the "app" is a thin native shell over
-`http://127.0.0.1:8090` plus a bundled runtime. We reuse what exists and add no new
-framework.
+The dashboard is already a local web app, so the "app" is a thin shell over
+`http://127.0.0.1:8090` plus a bundled runtime: a small Swift app on macOS, and one
+Electron app for Linux and Windows.
 
-- **Runtime bundle** (shared by both platforms): the published pendpost file set
+- **Runtime bundle** (shared by all platforms): the published pendpost file set
   (the same allowlist as npm's `files`: `server.mjs`, `lib/`, `scripts/`, `bin/`,
   `app/dist/`, the clean `data/{plans,media,captions}` example, `rules.json`,
   config templates, the contract docs) plus a **pinned, checksum-verified Node
   runtime** for the target platform. Assembled by
   [`build-bundle.mjs`](build-bundle.mjs). The app writes state to a per-user dir,
   not the read-only bundle: `PENDPOST_ROOT` is
-  `~/Library/Application Support/pendpost` (macOS) / `%APPDATA%\pendpost` (Windows).
+  `~/Library/Application Support/pendpost` (macOS) / `~/.pendpost/workspace` (Linux, Windows).
   On first run [`scripts/desktop-start.mjs`](../../scripts/desktop-start.mjs) seeds
   that dir from the bundled example so a fresh install opens to mock-mode demo data,
   exactly like `npx pendpost`; re-runs never clobber the user's workspace.
@@ -46,12 +43,27 @@ framework.
   **universal** (Intel + Apple Silicon) `.dmg`. The bundled Node needs JIT
   entitlements ([`macos/entitlements.plist`](macos/entitlements.plist)) to run under
   the hardened runtime.
-- **Windows:** [`windows/pendpost.iss`](windows/pendpost.iss) (Inno Setup) installs
-  the bundle per-user to `{localappdata}\pendpost`, adds a Start-menu shortcut and
-  an optional "start on login" shortcut, and [`windows/launch.cmd`](windows/launch.cmd)
-  starts the bundled server and opens `msedge --app=http://127.0.0.1:8090` for a
-  chromeless window (Edge is on every Win10/11; falls back to the default browser).
-  The installer is code-signed.
+- **Linux and Windows:** [`electron/main.mjs`](electron/main.mjs) does the same with
+  Electron. It loads the dashboard only from a server proven to be this user's, stops
+  the server it started (never one it merely found), restarts a crashed one at most
+  once a minute, and opens every other link in the system browser. The server runs on
+  the bundled Node, not on Electron's.
+  - The workspace is `~/.pendpost/workspace` on both, not `%APPDATA%`: a Microsoft
+    Store app gets a private copy of AppData that a terminal cannot see and that
+    normally goes away with the app. The log is `~/.pendpost/desktop.log`.
+  - On Ubuntu 24.04 and newer use the `.deb`: it installs the AppArmor profile
+    Chromium's sandbox needs there. The AppImage is for other distributions.
+
+Build and try it on Linux (`win` and `dist:win` on Windows):
+
+```bash
+node packaging/desktop/build-bundle.mjs --platform linux --out build/desktop-linux
+cd packaging/desktop/electron && npm ci && npm run dist:linux
+node smoke.mjs out/linux-unpacked/pendpost-desktop
+```
+
+[`electron/smoke.mjs`](electron/smoke.mjs) starts a built app in a throwaway home and
+checks the server, the dashboard, the workspace and a clean quit.
 
 > The dev-mode launcher at the repo root (`launcher/PendpostApp.swift` + `install.sh`)
 > is unchanged - it targets a developer's git clone with a launchd agent. The files
@@ -60,13 +72,13 @@ framework.
 ## CI: `.github/workflows/release-desktop.yml`
 
 Mirrors `release-npm.yml` / `release-image.yml`: runs on a published release or a
-manual dispatch, never on a push, and only on `pendpost/pendpost`. Two jobs
-(`macos-latest`, `windows-latest`).
+manual dispatch, never on a push. The macOS job runs only on `pendpost/pendpost`. The
+Linux and Windows jobs also run on a manual dispatch in the private repo, so a branch
+can be proven before it is mirrored. Both start the finished app before anything is
+attached.
 
-**Cert-free by design.** Every step that does not need a certificate - building the
-dashboard, assembling the bundle (with a checksum-verified Node), making the
-`.dmg` / `.exe` - runs unconditionally. Signing + notarization are gated on the
-secrets below:
+Signing concerns macOS and Windows only. Every step that does not need a certificate
+runs unconditionally:
 
 | Trigger | Secrets present? | Result |
 | --- | --- | --- |
@@ -97,53 +109,48 @@ Get the Developer ID Application certificate from developer.apple.com ->
 Certificates -> "+" -> **Developer ID Application** (not "Apple Distribution",
 which is App Store only). Export it from Keychain Access including the private key.
 
-### Windows (a code-signing certificate from a CA)
+### Windows
 
-| Secret | What it is / how to get it |
+**Microsoft Store (free, Microsoft signs the package).** Reserve the name in Partner
+Center, then copy Product management -> Product identity into two repository
+**variables** (they are public values, not secrets):
+
+| Variable | Partner Center field |
 | --- | --- |
-| `WINDOWS_CERT_PFX_BASE64` | Your code-signing certificate **with its private key** as a `.pfx`, base64-encoded: `base64 -i cert.pfx \| pbcopy`. |
-| `WINDOWS_CERT_PASSWORD` | The `.pfx` password. |
+| `PENDPOST_APPX_IDENTITY_NAME` | Package/Identity/Name |
+| `PENDPOST_APPX_PUBLISHER` | Package/Identity/Publisher (`CN=...`) |
 
-Buy an **OV** (organization-validated) code-signing certificate (DigiCert,
-Sectigo, etc.); it is the cert type that exports to a `.pfx`. An **EV** cert builds
-SmartScreen reputation fastest but is usually bound to a hardware token and
-**cannot** be exported to a `.pfx` - for EV, use a cloud signing service (e.g.
-Azure Trusted Signing) and adapt the "Sign the installer" step. New OV certs still
-warm up SmartScreen reputation over the first downloads; that is expected.
+The next run then builds `pendpost-windows-x64.appx` as a build artifact to submit.
+
+**Direct download (paid certificate).** Add `WINDOWS_CERT_PFX_BASE64` (the
+base64-encoded `.pfx` with its private key) and `WINDOWS_CERT_PASSWORD` as secrets;
+the installer is then signed and attached to releases. A certificate that cannot be
+exported to a `.pfx` needs a cloud signing service and a change to the build step.
 
 ## Going live (owner)
 
-1. Add the secrets above (macOS, Windows, or both - each platform signs
-   independently).
-2. Trigger a build: publish a release, or run the workflow manually to sanity-check.
-   On a release with secrets, `pendpost-macos.dmg` and `pendpost-windows-setup.exe`
-   are attached automatically.
-3. Verify on a clean machine: the `.dmg` opens without a Gatekeeper block
-   (`spctl -a -vv /Applications/pendpost.app` says "accepted, source=Notarized
-   Developer ID"); the `.exe` installs without a SmartScreen hard-block.
-4. Flip the flag - the last step: set `DESKTOP_AVAILABLE = true` in
-   `web/src/data/brand.ts` and deploy the site. Now `/download` shows the live
-   buttons, which point at `releases/latest/download/...` and resolve to the signed
-   assets from step 2.
+1. Publish a release. The macOS and Linux files are attached automatically.
+2. Verify on a clean machine: `spctl -a -vv /Applications/pendpost.app` says
+   "accepted, source=Notarized Developer ID"; the `.deb` installs and opens on Ubuntu.
+3. Flip that system's flag in `web/src/data/brand.ts` and deploy the site.
 
-## When a release ships without the .dmg
+## When a release ships without a desktop file
 
 The `verify-assets` job in `release-desktop.yml` turns the run red whenever a
-release lacks `pendpost-macos.dmg`; its summary names the cause and the fix. Until
-it is fixed, pendpost.com/download keeps working: its macOS button goes through a
-small redirect on the website that picks the newest release that still has a
-`.dmg`.
+release lacks the `.dmg` or a Linux package; its summary names the cause and the fix. Until
+it is fixed, pendpost.com/download keeps working: its macOS and Linux buttons go through
+a small redirect that picks the newest release that still has the file.
 
 A plain "Re-run jobs" does NOT help when the workflow itself was the problem: a
 re-run reuses the workflow file at the release's commit. Instead, once the fix is
-on the public repo's `main`, attach the `.dmg` to the existing release with:
+on the public repo's `main`, attach the files to the existing release with:
 
 ```bash
 gh workflow run release-desktop.yml --repo pendpost/pendpost --ref main -f release_tag=vX.Y.Z
 ```
 
 That builds the tagged code with the current workflow, signs, notarizes and
-uploads `pendpost-macos.dmg` to `vX.Y.Z` (it never touches other assets).
+uploads the desktop files to `vX.Y.Z` (it never touches other assets).
 
 Past incident: GitHub retired the `macos-14` runner images on 2026-11-02, so the
 macos job of v2.12.0 and v2.12.1 was refused before its first step ("The
@@ -154,6 +161,6 @@ went out without a `.dmg`. The job now runs on `macos-latest`.
 
 GUI install removes the *install* barrier, not the *connect-a-platform* barrier:
 real platform OAuth still runs a short per-engine CLI ceremony. Mock mode is fully
-GUI (the "try it now" path). In-app OAuth buttons, auto-update (Sparkle / MSIX), a
-Windows system tray, and an optional always-on LaunchAgent on macOS are sensible
+GUI (the "try it now" path). In-app OAuth buttons, auto-update, start on
+login, a tray icon, and an optional always-on LaunchAgent on macOS are sensible
 follow-ons, not v1.

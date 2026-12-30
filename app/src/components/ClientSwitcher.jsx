@@ -1,21 +1,24 @@
 import { useState } from 'react';
 import { ChevronsUpDown, Check, Settings2, Archive, Ban, Loader2, AlertTriangle, Plus, LayoutGrid } from 'lucide-react';
-import { useActiveClient, useSetActiveClient } from '../lib/api.js';
-import { useT } from '../lib/i18n.js';
-import { clientAccent, monogram, DEFAULT_ACCENT } from '../lib/theme.js';
+import { useActiveClient, useClientsOverview, useSetActiveClient } from '../lib/api.js';
+import { fmtInt } from '../lib/format.js';
+import { useT, tCount } from '../lib/i18n.js';
+import { clientAccent, logoUrl, monogram, DEFAULT_ACCENT } from '../lib/theme.js';
 import { Popover, PopoverTrigger, PopoverContent } from './ui/Popover.jsx';
 import { Skeleton, INNER_SURFACE, EYEBROW } from './ui.jsx';
 import InfoTip from './ui/InfoTip.jsx';
+import { COUNT } from './radar/ReplyNumbers.jsx';
 
 // Client logo, or a monogram tile on the client accent when logo is null.
 // Logos are served client-scoped via /media (traversal-rejected server-side).
 function ClientAvatar({ client, size = 28 }) {
   const accent = clientAccent(client) || DEFAULT_ACCENT;
-  const url = client?.logo?.url || (client?.logo?.path ? `/media/${client.logo.path}` : null);
+  const url = logoUrl(client);
   const style = { width: size, height: size };
-  const [failed, setFailed] = useState(false);
-  if (url && !failed) {
-    return <img src={url} alt="" onError={() => setFailed(true)} className="shrink-0 rounded-lg object-cover" style={style} />;
+  // Which address failed: a logo chosen after that one gets its own try.
+  const [failed, setFailed] = useState(null);
+  if (url && failed !== url) {
+    return <img src={url} alt="" onError={() => setFailed(url)} className="shrink-0 rounded-lg object-contain" style={{ height: size, width: 'auto', minWidth: size, maxWidth: Math.round(size * 2.25) }} />;
   }
   return (
     <span
@@ -50,6 +53,8 @@ export default function ClientSwitcher({ onManage, onCreate, onBeforeSwitch, all
   const { activeClient, data, isLoading, isError, error } = useActiveClient();
   const setActive = useSetActiveClient();
   const [open, setOpen] = useState(false);
+  const { data: overview } = useClientsOverview(open);
+  const waiting = new Map((overview?.clients || []).map((c) => [c.id, c.repliesWaiting || 0]));
   const [showArchived, setShowArchived] = useState(false);
   const [switching, setSwitching] = useState(null); // id being switched to
   const [status, setStatus] = useState(null); // { tone: 'ok' | 'error', msg, raw? } announced via live region
@@ -145,7 +150,7 @@ export default function ClientSwitcher({ onManage, onCreate, onBeforeSwitch, all
         <button
           type="button"
           aria-label={allClients ? t('clientSwitcher.all') : t('clientSwitcher.aria.switch', { name: active?.displayName || t('clientSwitcher.noClient') })}
-          className={`relative flex w-full shrink-0 items-center gap-2.5 overflow-hidden rounded-xl py-2 pl-3 pr-2 text-left transition hover:bg-zinc-200/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-800/50 ${INNER_SURFACE}`}
+          className={`relative flex w-full shrink-0 items-center gap-2.5 overflow-hidden rounded-xl py-2 pl-3 pr-2 text-left transition hover:bg-zinc-200/50 dark:hover:bg-zinc-800/50 ${INNER_SURFACE}`}
         >
           {/* 4px accent rail: the supplementary, color-only signal. Neutral (no
               single client's accent) while every project is in view. */}
@@ -186,7 +191,7 @@ export default function ClientSwitcher({ onManage, onCreate, onBeforeSwitch, all
           type="button"
           onClick={() => { onAllClientsChange?.(true); setOpen(false); }}
           aria-current={allClients ? 'true' : undefined}
-          className="mb-0.5 flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60"
+          className="mb-0.5 flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60"
         >
           <span aria-hidden="true" className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-lg bg-zinc-500/15 text-zinc-600 dark:text-zinc-300">
             <LayoutGrid size={13} aria-hidden="true" />
@@ -209,11 +214,12 @@ export default function ClientSwitcher({ onManage, onCreate, onBeforeSwitch, all
                   disabled={Boolean(switching)}
                   aria-busy={isBusy || undefined}
                   aria-current={isActive ? 'true' : undefined}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-60 dark:hover:bg-zinc-700/60"
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-zinc-200/60 disabled:opacity-60 dark:hover:bg-zinc-700/60"
                 >
                   <ClientAvatar client={c} size={22} />
                   <span className="min-w-0 flex-1 truncate text-sm font-bold">{c.displayName}</span>
                   <ClientHealthDot client={c} t={t} />
+                  {waiting.get(c.id) ? <span className={COUNT} data-replies-waiting=""><span aria-hidden="true">{fmtInt(waiting.get(c.id))}</span><span className="sr-only">{tCount(t, 'replies.waiting', waiting.get(c.id))}</span></span> : null}
                   {isBusy ? (
                     <Loader2 size={15} className="shrink-0 animate-spin text-zinc-500 dark:text-zinc-400" aria-label={t('clientSwitcher.switching')} />
                   ) : isActive ? (
@@ -232,7 +238,7 @@ export default function ClientSwitcher({ onManage, onCreate, onBeforeSwitch, all
               onClick={() => setShowArchived((s) => !s)}
               aria-expanded={showArchived}
               aria-controls="client-switcher-archived"
-              className="mt-1 flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] font-bold text-zinc-500 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60"
+              className="mt-1 flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] font-bold text-zinc-500 transition hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:bg-zinc-700/60"
             >
               <Archive size={12} aria-hidden="true" />
               {showArchived ? t('clientSwitcher.hideArchived') : t('clientSwitcher.showArchived', { count: tucked.length })}
@@ -254,7 +260,7 @@ export default function ClientSwitcher({ onManage, onCreate, onBeforeSwitch, all
                         disabled={dormant ? Boolean(switching) : undefined}
                         aria-busy={isBusy || undefined}
                         title={dormant ? t('clientSwitcher.defaultTip') : t('clientSwitcher.archivedTip')}
-                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-60 dark:hover:bg-zinc-700/60"
+                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-zinc-200/60 disabled:opacity-60 dark:hover:bg-zinc-700/60"
                       >
                         <ClientAvatar client={c} size={22} />
                         <span className="min-w-0 flex-1 truncate text-sm">{c.displayName}</span>
@@ -283,7 +289,7 @@ export default function ClientSwitcher({ onManage, onCreate, onBeforeSwitch, all
           <button
             type="button"
             onClick={() => { setOpen(false); onCreate(); }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm font-bold text-zinc-600 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-300 dark:hover:bg-zinc-700/60"
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm font-bold text-zinc-600 transition hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60"
           >
             <Plus size={15} aria-hidden="true" />
             {t('clientSwitcher.create')}
@@ -292,7 +298,7 @@ export default function ClientSwitcher({ onManage, onCreate, onBeforeSwitch, all
         <button
           type="button"
           onClick={goManage}
-          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm font-bold text-zinc-600 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-300 dark:hover:bg-zinc-700/60"
+          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm font-bold text-zinc-600 transition hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60"
         >
           <Settings2 size={15} aria-hidden="true" />
           {t('clientSwitcher.manage')}

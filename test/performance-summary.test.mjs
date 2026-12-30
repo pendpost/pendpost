@@ -73,16 +73,32 @@ try {
     'instagram + facebook rows fold into ONE meta lane bucket');
 
   // ---- by-hour honours the passed timezone ----------------------------------
-  const tzUTC = performanceSummary(items, { timezone: 'UTC' });
+  const busy = [...items, ...items, ...items];
+  const tzUTC = performanceSummary(busy, { timezone: 'UTC' });
   ok(tzUTC.byHour.some((b) => b.key === 14), 'byHour buckets on the publish hour in the given tz (UTC 14:00)');
-  const tzTokyo = performanceSummary(items, { timezone: 'Asia/Tokyo' });
+  const tzTokyo = performanceSummary(busy, { timezone: 'Asia/Tokyo' });
   ok(tzTokyo.byHour.some((b) => b.key === 23), 'byHour re-buckets under a different tz (UTC 14:00 -> JST 23:00)');
   const tzBad = performanceSummary(
     [{ platform: 'x', postType: 'text', postedAt: 'not-a-date', metrics: { likes: 5 } },
      { platform: 'x', postType: 'text', postedAt: '2026-06-16T09:00:00Z', metrics: { likes: 5 } },
-     { platform: 'x', postType: 'text', postedAt: '2026-06-16T10:00:00Z', metrics: { likes: 5 } }],
+     { platform: 'x', postType: 'text', postedAt: '2026-06-16T09:10:00Z', metrics: { likes: 5 } },
+     { platform: 'x', postType: 'text', postedAt: '2026-06-16T09:20:00Z', metrics: { likes: 5 } }],
     { timezone: 'UTC' });
-  ok(tzBad.byHour.reduce((n, b) => n + b.posts, 0) === 2, 'an unparseable postedAt drops out of by-hour but not measured');
+  ok(tzBad.measured === 4 && tzBad.byHour.reduce((n, b) => n + b.posts, 0) === 3, 'an unparseable postedAt drops out of by-hour but not measured');
+
+  // ---- r1-repairs 17: what "Best hour" may claim -----------------------------
+  const at = (h, likes, x = {}) => ({ platform: 'x', postType: 'text', postedAt: `2026-06-16T${h}:00:00Z`, metrics: { likes }, ...x });
+  const quiet = performanceSummary([at('08', 0), at('08', 0), at('08', 0), at('08', 40), at('12', 15), at('12', 15), at('12', 15)]);
+  ok(quiet.byHour[0].key === 12, 'an hour in which most posts get nothing does not win through its one good post');
+  ok(quiet.byHour[1].avg === 10 && quiet.byHour[1].posts === 4 && quiet.measured === 7, 'a counted zero is a result, for the hour, the network and the format');
+  const lone = performanceSummary([at('07', 500), at('12', 5), at('12', 5), at('12', 5)]);
+  ok(lone.byHour.length === 1 && lone.byHour[0].key === 12, 'one single post is no best hour');
+  ok(performanceSummary([at('07', 5), at('08', 5), at('09', 5)]).byHour.length === 0, 'no hour with three posts: no best hour at all');
+  const big = (h, likes) => at(h, likes, { platform: 'instagram' });
+  const mixed = performanceSummary([big('09', 90), big('09', 90), big('09', 90), at('09', 2), at('20', 12), at('20', 12), at('20', 14)]);
+  ok(mixed.byHour[0].key === 20, `a network with bigger numbers does not make its hour the best (${mixed.byHour.map((b) => b.key)})`);
+  const none = performanceSummary([at('08', 0), at('08', 0), at('08', 0)]);
+  ok(none.hasEnough === false && none.byHour.length === 0, 'no reaction anywhere: nothing "is working"');
 
   // ---- getInsights() exposes the summary in its envelope --------------------
   const now = '2026-06-16T14:00:00.000Z';
@@ -101,6 +117,27 @@ try {
   ok(env.summary.measured === 3 && env.summary.hasEnough === true, 'the envelope summary reflects the stored data (3 measured)');
   ok(env.summary.byLane[0].key === 'reddit', 'the envelope summary ranks lanes by average engagement');
   ok(Array.isArray(env.items) && env.items.length === 3, 'items envelope stays backward compatible');
+
+  // The clock is the one the free slots use: the client registry's, or the campaign's own.
+  const { initMultiClient, readRegistry, clientRoot } = await import('../lib/multi-client.mjs');
+  initMultiClient();
+  const { projectZone } = await import('../lib/slot-store.mjs');
+  const root = clientRoot('default');
+  const reg = readRegistry();
+  reg.clients[0].timezone = 'Asia/Tokyo';
+  const regFile = [path.join(WS, 'clients.json'), path.join(WS, 'data', 'clients.json')].find((f) => fs.existsSync(f));
+  fs.writeFileSync(regFile, JSON.stringify(reg));
+  const post = (id) => ({ id, type: 'text', platforms: ['x'], status: 'posted', postedAt: '2026-06-16T14:00:00Z', xPostId: id, caption: id });
+  fs.mkdirSync(path.join(root, 'data', 'plans'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'data', 'plans', 'active-plans.json'), JSON.stringify({ plans: [{ id: 'jp', path: 'data/plans/jp.json', active: true }, { id: 'ch', path: 'data/plans/ch.json', active: true }] }));
+  fs.writeFileSync(path.join(root, 'data', 'plans', 'jp.json'), JSON.stringify({ campaign: 'jp', timezone: 'UTC', posts: ['a', 'b', 'c'].map(post) }));
+  fs.writeFileSync(path.join(root, 'data', 'plans', 'ch.json'), JSON.stringify({ campaign: 'ch', timezone: 'Europe/Zurich', posts: ['d', 'e', 'f'].map(post) }));
+  const { loadState, saveState } = await import('../lib/state.mjs');
+  loadState().insights = { data: Object.fromEntries([['jp', 'a'], ['jp', 'b'], ['jp', 'c'], ['ch', 'd'], ['ch', 'e'], ['ch', 'f']].map(([c, id]) => [`${c}/${id}/x`, { campaign: c, postId: id, platform: 'x', metrics: { likes: 5 }, history: [] }])) };
+  saveState();
+  ok(projectZone() === 'Asia/Tokyo', 'control: the slots read the registry zone');
+  const hours = getInsights().summary.byHour.map((b) => b.key).sort((a, b) => a - b).join();
+  ok(hours === '16,23', `14:00 UTC is 23:00 in the project and 16:00 in the campaign with its own zone (got ${hours})`);
 
   console.log(`[performance-summary] OK - pure ranking (avg not volume, tz-aware, honest gate) + getInsights envelope (${pass} assertions).`);
 } finally {

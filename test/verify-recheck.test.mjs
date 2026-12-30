@@ -42,7 +42,7 @@ fs.mkdirSync(path.join(WS, 'data', 'plans'), { recursive: true });
 fs.writeFileSync(path.join(WS, 'data', 'plans', 'active-plans.json'), JSON.stringify({ plans: [] }, null, 2));
 
 const { createCampaign, createPost, approvePost } = await import('../lib/writes.mjs');
-const { verifySweep, verifyPost, MAX_VERIFY_RECHECKS } = await import('../lib/verify.mjs');
+const { verifySweep, verifyPost, MAX_VERIFY_RECHECKS, firedCheckDue, FIRED_RECHECK_BACKOFF_MS } = await import('../lib/verify.mjs');
 const { loadPlanStore } = await import('../lib/plans.mjs');
 const { resolvePlanPath } = await import('../lib/planWrite.mjs');
 
@@ -133,6 +133,43 @@ try {
   const p2b = getPost('vr', 'p2');
   ok(p2b.derivedState === 'verified-live', 'the manual Re-check verb works past the cap and heals the post');
   ok(!p2b.verify?.recheck, 'the manual re-check resets the recheck budget');
+
+  // ---- (f) an unsettled fired-assumed post is spaced out, never read every tick ----
+  const cp3 = await createPost({
+    campaign: 'vr',
+    post: { id: 'p3', type: 'text', platforms: ['x'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'a short note about the workshop, take p3' },
+    actor: 'agent:claude',
+  });
+  assert.ok(cp3.ok, `createPost p3: ${JSON.stringify(cp3)}`);
+  assert.ok((await approvePost({ late: 'now', campaign: 'vr', postId: 'p3', actor: 'owner' })).ok, 'approve p3');
+  editRaw('p3', (p) => { p.xPostId = 'x_mock_p3'; });
+  process.env.PENDPOST_MOCK_VERIFY_FAIL = 'x:unknown'; // unreadable: neither live nor failed
+  const f1 = await verifySweep();
+  ok(f1.checked === 1 && getPost('vr', 'p3').derivedState === 'fired-assumed', 'an unreadable read leaves the post fired-assumed');
+  const f2 = await verifySweep();
+  ok(f2.checked === 0, 'the very next tick does not read it again');
+  editRaw('p3', (p) => { p.verify.at = LONG_AGO; });
+  const f3 = await verifySweep();
+  ok(f3.checked === 1 && getPost('vr', 'p3').verify?.recheck?.count === 1, 'after the spacing it is read again and the count grows');
+  const DAY = 24 * 3600_000;
+  const at = (count, ago) => firedCheckDue({ scheduledAt: '2020-01-01T00:00:00Z', verify: { at: LONG_AGO, recheck: { count, at: new Date(Date.now() - ago).toISOString() } } });
+  ok(at(50, DAY - 60_000) === false && at(50, DAY + 60_000) === true, 'the spacing settles at one read a day and never stops');
+  ok(FIRED_RECHECK_BACKOFF_MS.every((v, i, a) => !i || v > a[i - 1]), 'the spacing only grows');
+  ok(firedCheckDue({ scheduledAt: new Date(Date.now() - 1000).toISOString(), verify: { at: LONG_AGO } }), 'a read from before the slot does not delay the first check after it');
+  delete process.env.PENDPOST_MOCK_VERIFY_FAIL;
+  editRaw('p3', (p) => { p.verify.recheck.at = LONG_AGO; });
+  await verifySweep();
+  ok(getPost('vr', 'p3').derivedState === 'verified-live', 'a restored account settles the post on the next spaced read');
+
+  // ---- (g) the Mastodon reconcile waits while the account cannot be read ----
+  const { lanesFor } = await import('../lib/scheduler.mjs');
+  const masto = (state) => ({
+    id: 'm', type: 'text', platforms: ['mastodon'], approval: 'approved', scheduledAt: '2020-01-01T00:00:00Z',
+    ids: { mastodonScheduledId: '1' }, verify: state ? { platforms: { mastodon: { state } } } : null,
+  });
+  const owes = (state) => lanesFor(masto(state), Date.now()).includes('mastodon-resolve');
+  ok(owes(null) && owes('pending-resolve') && owes('scheduled'), 'the reconcile runs when the instance can be read');
+  ok(!owes('unknown'), 'and waits for the spaced read-back when it cannot');
 
   console.log(`\nverify-recheck: ${pass} checks passed`);
 } finally {

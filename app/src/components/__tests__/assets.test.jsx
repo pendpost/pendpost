@@ -14,6 +14,7 @@ import { ConfirmProvider } from '../ui/confirm.jsx';
 let assetsState;
 
 vi.mock('../../lib/api.js', () => ({
+  useConfig: () => ({ data: { rev: 'c1', posting: {} } }),
   useAssets: () => ({ data: assetsState, isLoading: false, isError: false }),
   uploadAssetFile: vi.fn(() => Promise.resolve({ ok: true })),
   deleteAsset: vi.fn(() => Promise.resolve({ ok: true })),

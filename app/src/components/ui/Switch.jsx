@@ -32,7 +32,7 @@ export function Switch({
       aria-busy={busy || undefined}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-1 disabled:opacity-50 ${TAP_TARGET} ${
+      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition disabled:opacity-50 ${TAP_TARGET} ${
         checked ? 'bg-brand dark:bg-brand-light' : 'bg-zinc-300 dark:bg-zinc-600'
       }`}
     >
@@ -80,11 +80,11 @@ export function ToggleRow({ label, tip, checked, onChange, disabled = false }) {
   const t = useT();
   return (
     <div className="flex items-center justify-between gap-3">
-      <span className="flex items-center gap-1.5 text-sm">
+      <span className="flex items-center gap-1.5 text-sm font-medium">
         {label}
         {tip ? (
           <Tip label={tip}>
-            <button type="button" aria-label={t('settings.fieldHelp', { field: label })} className="rounded text-zinc-500 transition hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-300">
+            <button type="button" aria-label={t('settings.fieldHelp', { field: label })} className="rounded text-zinc-500 transition hover:text-zinc-600 dark:text-zinc-400 dark:hover:text-zinc-300">
               <HelpCircle size={12} aria-hidden="true" />
             </button>
           </Tip>

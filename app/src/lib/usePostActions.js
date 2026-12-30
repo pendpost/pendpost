@@ -1,3 +1,4 @@
+import { unconfirmedBody } from './confirmBody.js';
 import { Pencil, CheckCircle, XCircle, PauseCircle, ShieldCheck, Trash2, Send, RefreshCw, PlugZap } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useConfirm, usePrompt } from '../components/ui/confirm.jsx';
@@ -218,7 +219,7 @@ export function usePostActions(post, { onEdit, fix = null, setup } = {}) {
           // An unconfirmed Facebook publish: the confirm clears the pending Page check.
           const ok2 = await confirm({
             title: t('postDetail.confirm.title'),
-            body: t(err?.error === 'publish_unconfirmed' ? 'reschedule.confirm.unconfirmedBody' : 'reschedule.confirm.body'),
+            body: t(unconfirmedBody(err)),
             confirmLabel: t('postDetail.confirm.continue'),
             danger: true,
           });

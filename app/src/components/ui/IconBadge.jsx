@@ -69,7 +69,7 @@ export function IconBadge({ icon: Icon, tone = 'neutral', label, text, side = 't
           type="button"
           aria-label={text ? undefined : label}
           aria-describedby={text ? descId : undefined}
-          className={cn('rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand', TAP_TARGET_Y)}
+          className={cn('rounded-full', TAP_TARGET_Y)}
         >
           <span className={cn('relative z-[1]', CHIP, toneCls)}>{glyph}{text ? <span>{text}</span> : null}</span>
         </button>

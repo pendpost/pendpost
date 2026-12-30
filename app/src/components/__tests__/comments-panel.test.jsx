@@ -5,6 +5,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { axeClean } from '../../test-utils/axe.js';
 import CommentsPanel from '../CommentsPanel.jsx';
 import { I18nProvider } from '../../lib/i18n.js';
+import { TooltipProvider } from '../ui/Tooltip.jsx';
+import { resetReplyDrafts } from '../../lib/replyDrafts.js';
+import { resetPendingActs } from '../../lib/pendingActs.js';
 
 // The inbound-engagement (inbox) thread panel (spec 02, Pattern P6): renders the
 // normalized comments on a posted post, replies inline (mocked reply_to_comment),
@@ -12,6 +15,7 @@ import { I18nProvider } from '../../lib/i18n.js';
 // with the reply appearing inline. Also covers the empty + needs-scope states.
 
 let commentsData;
+let inboxData;
 let loadingFlag = false;
 let queryErrorFlag = false;
 const refetchMock = vi.fn();
@@ -21,6 +25,13 @@ const reactMock = vi.fn(() => Promise.resolve({ ok: true, id: 'react-1', platfor
 
 vi.mock('../../lib/api.js', () => ({
   // R12: CommentRow now renders a HistoryChip, which reads useEngager. No record -> no chip.
+  useActiveClient: () => ({ activeClient: { id: 'alp', displayName: 'Alpenrad' }, activeClientId: 'alp' }),
+  useCommentInbox: () => ({ data: inboxData }),
+  useSavedTexts: () => ({ data: { blocks: [], templates: [] } }),
+  saveSavedText: vi.fn(() => Promise.resolve({ ok: true })),
+  deleteSavedText: vi.fn(() => Promise.resolve({ ok: true })),
+  radarQueueReply: vi.fn(), replyToReview: vi.fn(), replyToInboundEvent: vi.fn(),
+  resolveInboxComment: vi.fn(() => Promise.resolve({ ok: true })), reopenInboxComment: vi.fn(() => Promise.resolve({ ok: true })),
   useEngager: () => ({ data: undefined }),
   unforgetEngager: vi.fn(() => Promise.resolve({ ok: true })),
   forgetEngager: vi.fn(() => Promise.resolve({ ok: true })),
@@ -42,7 +53,7 @@ function renderPanel() {
     ...render(
       <QueryClientProvider client={qc}>
         <I18nProvider locale="en">
-          <CommentsPanel campaign="c1" postId="p1" enabled />
+          <TooltipProvider><CommentsPanel campaign="c1" postId="p1" enabled /></TooltipProvider>
         </I18nProvider>
       </QueryClientProvider>,
     ),
@@ -50,10 +61,13 @@ function renderPanel() {
 }
 
 beforeEach(() => {
+  resetReplyDrafts();
+  resetPendingActs();
   refetchMock.mockClear();
   replyMock.mockClear();
   moderateMock.mockClear();
   loadingFlag = false;
+  inboxData = undefined;
   queryErrorFlag = false;
   const now = Date.now();
   commentsData = {
@@ -89,14 +103,14 @@ describe('CommentsPanel (spec 02 inbox seam)', () => {
 
     // Open the first comment's reply box, type, and send.
     await user.click(screen.getAllByRole('button', { name: /^reply$/i })[0]);
-    await user.type(screen.getByRole('textbox', { name: /reply/i }), 'thanks for reading!');
+    await user.type(screen.getByRole('textbox', { name: /^your answer to/i }), 'thanks for reading!');
     await user.click(screen.getByRole('button', { name: /send/i }));
 
     await waitFor(() => expect(replyMock).toHaveBeenCalledTimes(1));
     // The replied-to comment's author (mock_reader) is threaded through so the reply accretes as a
     // 'me'-direction relationship-memory exchange (spec 49 R12); without it the "Nth exchange" chip
     // never lights on the read+reply loop (BU-9 regression).
-    expect(replyMock).toHaveBeenCalledWith('c1', 'p1', 'c-1', 'thanks for reading!', 'telegram', 'mock_reader', undefined);
+    expect(replyMock).toHaveBeenCalledWith('c1', 'p1', 'c-1', 'thanks for reading!', 'telegram', 'mock_reader', 'alp', false);
     // The shared mutation path: invalidateQueries(['plans']) + a panel refetch.
     expect(spy).toHaveBeenCalledWith({ queryKey: ['plans'] });
     expect(refetchMock).toHaveBeenCalled();
@@ -139,10 +153,10 @@ describe('CommentsPanel (spec 02 inbox seam)', () => {
     const user = userEvent.setup();
     renderPanel();
     await user.click(screen.getAllByRole('button', { name: /^reply$/i })[0]);
-    await user.type(screen.getByRole('textbox', { name: /reply/i }), 'thanks!');
+    await user.type(screen.getByRole('textbox', { name: /^your answer to/i }), 'thanks!');
     await user.click(screen.getByRole('button', { name: /send/i }));
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Could not send the reply.');
+    expect(alert).toHaveTextContent('Not sent to Telegram. Your text is still here.');
     expect(alert).not.toHaveTextContent(/HTTP 500/);
     expect(screen.getByRole('button', { name: /more about this/i })).toHaveAccessibleDescription('HTTP 500 internal');
   });
@@ -152,9 +166,9 @@ describe('CommentsPanel (spec 02 inbox seam)', () => {
     const user = userEvent.setup();
     renderPanel();
     await user.click(screen.getAllByRole('button', { name: /^reply$/i })[0]);
-    await user.type(screen.getByRole('textbox', { name: /reply/i }), 'thanks!');
+    await user.type(screen.getByRole('textbox', { name: /^your answer to/i }), 'thanks!');
     await user.click(screen.getByRole('button', { name: /send/i }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not send the reply.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not sent to Telegram. Your text is still here.');
     expect(screen.queryByRole('button', { name: /more about this/i })).not.toBeInTheDocument();
   });
 
@@ -212,8 +226,40 @@ describe('CommentsPanel threads replies one level', () => {
     const user = userEvent.setup();
     renderPanel();
     await user.click(screen.getAllByRole('button', { name: /^reply$/i })[0]);
-    await user.type(screen.getByRole('textbox', { name: /reply/i }), 'Glad you like it');
+    await user.type(screen.getByRole('textbox', { name: /^your answer to/i }), 'Glad you like it');
     await user.click(screen.getByRole('button', { name: /send/i }));
     await waitFor(() => expect(screen.getByRole('list', { name: 'Replies to cy' })).toHaveTextContent('Glad you like it'));
+  });
+});
+
+// docs/ux/replies-frame.md A-1.2, U-4, A-1.1: the post's own panel agrees with Radar.
+describe('CommentsPanel: who still waits, and what was answered elsewhere', () => {
+  const item = (over) => ({ key: `telegram:p1:${over.commentId}`, lane: 'telegram', platform: 'telegram', campaign: 'c1', postId: 'p1', kind: 'comment', needsAnswer: true, ...over });
+  beforeEach(() => {
+    inboxData = {
+      ok: true, enabled: true, elsewhere: [], order: [],
+      posts: [{ campaign: 'c1', postId: 'p1', platform: 'telegram', caption: 'x', comments: [item({ commentId: 'c-2', author: 'another_fan', text: 'Where can I learn more?', waitingSince: '2026-12-29T08:00:00Z' })] }],
+      settled: [{ key: 'telegram:p1:c-1', at: new Date().toISOString(), reason: 'replied', actor: 'owner', answer: 'Thanks!', item: item({ commentId: 'c-1', author: 'mock_reader', text: 'Great post!' }) }],
+    };
+  });
+
+  it('U-4, A-1.2: only who still waits is marked, and stands first; an answered one says so', () => {
+    renderPanel();
+    const rows = [...document.querySelectorAll('section > ul > li')];
+    expect(rows[0]).toHaveTextContent('another_fan');
+    expect(document.querySelectorAll('[data-open-badge]')).toHaveLength(1);
+    expect(rows[0].querySelector('[data-open-badge]')).toHaveTextContent('Waits for an answer');
+    expect(rows[1].querySelector('[data-ended]')).toHaveTextContent(/answered/i);
+  });
+
+  it('A-1.1: closing the field keeps the half-written answer', async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderPanel();
+    await user.click(screen.getAllByRole('button', { name: /^reply$/i })[0]);
+    await user.type(screen.getByRole('textbox', { name: /^your answer to/i }), 'Half a sent');
+    unmount();
+    renderPanel();
+    await user.click(screen.getAllByRole('button', { name: /reply|draft|go on/i })[0]);
+    expect(screen.getByRole('textbox', { name: /^your answer to/i })).toHaveValue('Half a sent');
   });
 });

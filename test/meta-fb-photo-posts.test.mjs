@@ -123,6 +123,38 @@ try {
   await meta.cmdPublishDue({ plan: planPath });
   ok(graphCalls().length === 0, 'idempotent: a post that already has fbPostId never re-posts');
 
+  // ---- 2a. net-fb: text and link posts ----
+  reset();
+  writePlan([base({ id: 'txt', type: 'text', platforms: ['facebook'] }), base({ id: 'lnk', type: 'text', platforms: ['facebook'], link: ' https://a.example/x ' })]);
+  await meta.cmdPublishDue({ plan: planPath });
+  const feeds = graphCalls().filter((c) => c.method === 'POST');
+  ok(feeds.length === 2 && feeds.every((c) => c.path === '/v24.0/111/feed' && c.fields.message === 'Neue Geige'), 'text: one POST /{page-id}/feed for each post, with the text');
+  ok(feeds[0].fields.link === undefined && feeds[1].fields.link === 'https://a.example/x', 'text: the link goes along when there is one');
+  ok(readPost('txt').fbPostId === '111_777' && readPost('txt').status === 'posted' && !readPost('txt').fbPublishPending, 'text: the post id is kept and the post is posted');
+  ok(RUN.results.some((r) => r.action === 'publish-text' && r.ok && r.permalink), 'text: an ok row with the address of the post');
+  reset();
+  writePlan([{ ...readPost('txt'), status: 'planned' }]);
+  await meta.cmdPublishDue({ plan: planPath });
+  ok(graphCalls().length === 0, 'text: a post with its id never goes out twice');
+  reset();
+  writePlan([base({ id: 'none', type: 'text', platforms: ['facebook'], caption: '' })]);
+  await meta.cmdPublishDue({ plan: planPath });
+  ok(graphCalls().length === 0 && RUN.results.some((r) => !r.ok && r.errorCode === 'invalid_input'), 'text: nothing to say never reaches Facebook');
+  reset();
+  const at = new Date(Date.now() + 3 * 86400000).toISOString();
+  writePlan([base({ id: 'txs', type: 'text', platforms: ['facebook'], link: 'https://a.example/x', scheduledAt: at })]);
+  await meta.cmdSchedule({ plan: planPath });
+  const sf = graphCalls().find((c) => c.path.endsWith('/feed'));
+  ok(sf.fields.published === 'false' && sf.fields.unpublished_content_type === 'SCHEDULED' && Number(sf.fields.scheduled_publish_time) === Math.floor(Date.parse(at) / 1000) && sf.fields.link, 'text: scheduled on Facebook with its time and link');
+
+  // ---- 2b. media-alt: an Instagram carousel sends the description on every image ----
+  reset();
+  writePlan([base({ id: 'igcar', type: 'carousel', platforms: ['instagram'], altText: 'Werkstatt', mediaItems: [{ path: 'data/media/a.jpg', url: 'https://example.com/a.jpg' }, { path: 'data/media/b.jpg', url: 'https://example.com/b.jpg' }] })]);
+  await meta.cmdPublishDue({ plan: planPath });
+  const kids = graphCalls().filter((c) => c.path.endsWith('/222/media') && c.fields.image_url);
+  ok(kids.length === 2 && kids.every((c) => c.fields.alt_text === 'Werkstatt'), 'instagram carousel: every image child carries alt_text');
+  ok(graphCalls().some((c) => c.fields?.media_type === 'CAROUSEL' && c.fields.alt_text === undefined), 'instagram carousel: the container itself takes none');
+
   // ---- 3. multi-photo carousel, now ----
   reset();
   writePlan([base({ id: 'car1', type: 'carousel', platforms: ['facebook'], altText: 'Werkstatt', mediaItems: [{ path: 'data/media/a.jpg' }, { path: 'data/media/b.jpg' }, { path: 'data/media/c.jpg' }] })]);

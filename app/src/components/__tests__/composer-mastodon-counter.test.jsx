@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi } from 'vitest';
 import Composer from '../Composer.jsx';
@@ -32,7 +32,7 @@ function renderEdit(mastodonCaption, extra = {}) {
     mastodonCaption, ...extra,
   };
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const view = render(
     <QueryClientProvider client={qc}>
       <I18nProvider locale="en">
         <TooltipProvider>
@@ -43,18 +43,20 @@ function renderEdit(mastodonCaption, extra = {}) {
       </I18nProvider>
     </QueryClientProvider>
   );
+  fireEvent.click(screen.getByRole('button', { name: /^Text for Mastodon/ }));
+  return view;
 }
 
 describe('Composer Mastodon counter counts links as 23', () => {
   it('a long link inside a fitting status reads under the cap', () => {
     renderEdit(`${'w'.repeat(470)} ${LONG_URL}`);
-    const counter = document.getElementById('composer-mastodon-counter');
+    const counter = document.getElementById('composer-text-counter');
     expect(counter).toHaveTextContent('494/500 characters');
     expect(counter).not.toHaveClass('text-red-600');
   });
 
   it('the content warning adds to the same cap', () => {
     renderEdit(`${'w'.repeat(470)} ${LONG_URL}`, { spoilerText: 'Spoiler warning' });
-    expect(document.getElementById('composer-mastodon-counter')).toHaveTextContent(/509\/500/);
+    expect(document.getElementById('composer-text-counter')).toHaveTextContent(/509\/500/);
   });
 });

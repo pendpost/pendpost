@@ -164,8 +164,8 @@ try {
   `], { cwd: REPO, env: { ...liveEnv, PENDPOST_ROOT: WS }, encoding: 'utf8' });
   const probeEnvelope = JSON.parse(probe.trim().split('\n').pop());
   ok(probeEnvelope.ok === true, 'nostr insights on a WebSocket-absent runtime still returns ok:true (no throw)');
-  ok(probeEnvelope.results[0]?.ok === true && probeEnvelope.results[0]?.metrics?.reactions === 0 && probeEnvelope.results[0]?.metrics?.zaps === 0,
-    'nostr insights on a WebSocket-absent runtime degrades to empty (0) metrics, not a crash');
+  ok(probeEnvelope.results[0]?.ok === true && probeEnvelope.results[0]?.noData === true && Object.keys(probeEnvelope.results[0]?.metrics || { x: 1 }).length === 0,
+    'nostr insights on a WebSocket-absent runtime says "not known", not 0 and not a crash');
 
   // ---- 10. relay-silent: the REAL (non-mocked) cmdInsights with NO NOSTR_RELAYS
   // configured (no .env in this workspace) - "no relays to ask" degrades the same
@@ -179,8 +179,8 @@ try {
   `], { cwd: REPO, env: { ...liveEnv, PENDPOST_ROOT: WS }, encoding: 'utf8' });
   const relaySilentEnvelope = JSON.parse(relaySilentProbe.trim().split('\n').pop());
   ok(relaySilentEnvelope.ok === true, 'nostr insights with no NOSTR_RELAYS configured still returns ok:true (no throw)');
-  ok(relaySilentEnvelope.results[0]?.ok === true && relaySilentEnvelope.results[0]?.metrics?.reactions === 0 && relaySilentEnvelope.results[0]?.metrics?.zaps === 0,
-    'relay-silent (nothing configured to ask): reactions/zaps read exactly 0, never fabricated');
+  ok(relaySilentEnvelope.results[0]?.ok === true && relaySilentEnvelope.results[0]?.noData === true && Object.keys(relaySilentEnvelope.results[0]?.metrics || { x: 1 }).length === 0,
+    'nothing configured to ask: "not known", never a made-up 0');
 
   // ---- 11. nostr HAPPY PATH: the real REQ/parse/dedupe/e-tag/count logic against
   // a stubbed WebSocket that emits fabricated EVENT/EOSE frames (the mock driver

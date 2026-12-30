@@ -43,6 +43,13 @@ try {
   write({ meteredAuto: [] }, 'owner');
   ok(ins().meteredAuto.length === 0, 'the owner can turn the paid read back off');
 
+  // 4b. After how many days a post counts: 3 or 7, and it leaves the paid lane alone.
+  ok(ins().countAfterDays === 7, 'a post counts after 7 days at first');
+  write({ meteredAuto: ['x'] }); write({ countAfterDays: 3 });
+  ok(ins().countAfterDays === 3 && ins().meteredAuto[0] === 'x', 'set to 3 days, X stays as it was');
+  ok(write({ countAfterDays: 5 }).code === 'invalid_input' && write({ countAfterDays: '3' }).code === 'invalid_input', 'nothing else is taken');
+  write({ meteredAuto: [], countAfterDays: 7 });
+
   // 5. Validator refusals.
   const refused = (v) => write(v, 'owner').code === 'invalid_input';
   ok(refused({ meteredAuto: 'x' }), 'a non-array meteredAuto is refused');

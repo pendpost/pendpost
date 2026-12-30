@@ -91,7 +91,7 @@ describe('Composer — Reddit per-post subreddit (spec 36)', () => {
     await user.clear(input);
     await user.type(input, 'mcp');
     // Save via the primary submit button (label "Save changes" on edit).
-    await user.click(screen.getByRole('button', { name: /save/i }));
+    await user.click(screen.getByRole('button', { name: /^save( changes)?$/i }));
     expect(updatePost).toHaveBeenCalled();
     // updatePost(campaign, postId, rev, payload) - the payload is the 4th arg.
     const payload = updatePost.mock.calls.at(-1)[3];

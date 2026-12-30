@@ -1,33 +1,40 @@
+import { unconfirmedBody } from '../lib/confirmBody.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Bot, CalendarClock, ClockAlert, CalendarDays, Check, CheckCircle, CheckCircle2, ChevronUp, ChevronDown, Plus, CornerUpLeft, ExternalLink, PauseCircle, PlayCircle, RefreshCw, Send, Trash2, TriangleAlert } from 'lucide-react';
-import { dayKey, localDayKey, comparePostDate, fmtTime, fmtDayShort, fmtDayNum, fmtDayAria, fmtMonthYear, addDays, TIME_CHIP_META, timeChipTone, gridDisplayAspect, hasVisual, needsAttention, postIsDimmed, getCardAccent, STATUS_PILL_META, postDisplayStatusKey, postDisplayTitle, postPublishedTitle, postCaptionRun, deriveThread, collectThread, postStatusWord, approvalWord, ROW_STATUS_META, failedDisplayKey, liveFailure, blockedLanes as blockedLanesOf, resolveLivePermalink, STAIR, timeColumn, PLATFORMS, unconnectedLanes, rowTypeLabel, sentAt, minutesLate } from '../lib/format.js';
+import { Bot, CalendarClock, ClockAlert, Copy, Minus, CalendarDays, Check, CheckCircle, CheckCircle2, ChevronUp, ChevronDown, Plus, CornerUpLeft, ExternalLink, PauseCircle, PencilLine, PlayCircle, RefreshCw, Send, Trash2, TriangleAlert } from 'lucide-react';
+import { isRadarReply, dayKey, localDayKey, comparePostDate, fmtTime, fmtWhenIn, fmtDayShort, fmtDayNum, fmtDayAria, fmtMonthYear, addDays, TIME_CHIP_META, timeChipTone, gridDisplayAspect, hasVisual, needsAttention, postIsDimmed, getCardAccent, STATUS_PILL_META, postDisplayStatusKey, postDisplayTitle, postPublishedTitle, postCaptionRun, deriveThread, collectThread, postStatusWord, approvalWord, ROW_STATUS_META, failedDisplayKey, liveFailure, blockedLanes as blockedLanesOf, resolveLivePermalink, STAIR, timeColumn, PLATFORMS, unconnectedLanes, rowTypeLabel, sentAt, minutesLate } from '../lib/format.js';
 import { useReschedule } from '../lib/useReschedule.js';
 import { usePostActions } from '../lib/usePostActions.js';
-import { useT } from '../lib/i18n.js';
-import { humanizeFailure, laneLabel } from '../lib/failureCopy.js';
+import { tCount, useT } from '../lib/i18n.js';
+import { humanizeAction, humanizeFailure, laneLabel } from '../lib/failureCopy.js';
 import AtRiskMark, { atRiskText } from './AtRiskMark.jsx';
 import { PlatformIcons, PostStatusPill, CoverThumb, Skeleton, useCachedSetup, PLATFORM_META } from './ui.jsx';
+import { PostSigns } from './NetPost.jsx';
 import { HdBadge } from './ui/HdBadge.jsx';
 import { RowMenu } from './ui/RowMenu.jsx';
 import { Tip } from './ui/Tooltip.jsx';
 import { PinTip } from './ui/PinTip.jsx';
 import { DateTimePicker } from './ui/DateTimePicker.jsx';
 import { ClientAvatar } from './ClientSwitcher.jsx';
-import { PROJECT_CHIP, SELECTED_TINT, TAP_TARGET_Y } from './ui/recipes.js';
+import { BTN_ICON, BTN_PRIMARY, PROJECT_CHIP, SELECTED_TINT, TAP_TARGET, TAP_TARGET_Y } from './ui/recipes.js';
+import { DISABLED_PRIMARY, FIELD_SURFACE } from './ui/tokens.js';
 import IssueFixButton, { fixLabel, agentAvailable } from './IssueFixButton.jsx';
 import { postIssue } from '../lib/postIssue.js';
 import { Popover, PopoverAnchor, PopoverContent } from './ui/Popover.jsx';
 import { useConfirm } from './ui/confirm.jsx';
 import { showToast } from './AppToast.jsx';
+import { PostReplies } from './radar/ReplyNumbers.jsx';
+import { UNDO_MS, canUndoTo } from '../lib/useMoves.js';
+import ClashLine, { LINE_BUTTON } from './ClashLine.jsx';
 import { ListBar, BarAction, SelectBox } from './BulkBar.jsx';
 import { ShortcutList } from './ui/ShortcutList.jsx';
 import { useIsPhone } from '../lib/useIsPhone.js';
 import { useStuck } from '../lib/useStuck.js';
 import { useSelection, selectionKey, SKIP } from '../lib/useSelection.js';
 import { useSetupByClient } from '../lib/setupByClient.js';
-import { bulkPlan, moveTarget, nameList, shortName, deleteToastText, doneToastText, willNotLine, notDoneLine, retimedOnApprove, restoreAll, restoreToast, runAgentFixQueued, localDateValue } from '../lib/bulkPlan.js';
+import { bulkPlan, nameList, shortName, deleteToastText, doneToastText, willNotLine, notDoneLine, retimedOnApprove, restoreAll, restoreToast, runAgentFixQueued, localDateValue } from '../lib/bulkPlan.js';
 import { approvePost, deletePost, restorePost, reschedulePost, unschedulePost, updatePost, agentFixPost, getAgentFixes } from '../lib/api.js';
+import { getMoveTargets, useNextSlot } from '../lib/slots.js';
 import { fixFor } from '../lib/agentFix.js';
 import { approveNoticeText, showApproveNotice } from '../lib/approveNotice.js';
 import { isLateChoice, lateAskOf } from '../lib/lateChoice.js';
@@ -78,9 +85,14 @@ export function TimeChip({ post, lane, variant = 'overlay', tip = true }) {
   if (!post.scheduledAt) return null;
   const tone = timeChipTone(post, lane);
   const meta = TIME_CHIP_META[tone];
-  const { Icon } = meta;
+  const clash = Boolean(post.clash?.length);
+  // Two posts share this minute on one network: the time itself wears it, in amber with its own
+  // glyph. A halted lane (red) is the worse news and keeps its colour.
+  const amber = clash && tone !== 'halted';
+  const { Icon } = amber ? { Icon: Copy } : meta;
+  const cls = amber ? TIME_CHIP_META['needs-approval'].cls : meta.cls;
   const time = shownTime(post);
-  const accessibleName = `${t(`timeChip.${tone}`)}, ${time}`;
+  const accessibleName = [t(`timeChip.${tone}`), time, clash ? t('cal.clashWord') : null].filter(Boolean).join(', ');
 
   if (variant === 'standalone') {
     return (
@@ -108,17 +120,19 @@ export function TimeChip({ post, lane, variant = 'overlay', tip = true }) {
   // the calm 'approved' one is neutral: 'needs-approval' (amber) and 'halted' (red) mean
   // the post waits on the owner or a Meta lane holds it, which only this chip says, so
   // those keep the pill and their icon.
-  const plain = variant === 'inline' && !ATTENTION_TONES.has(tone);
+  const plain = variant === 'inline' && !clash && !ATTENTION_TONES.has(tone);
   const className = plain
     ? 'shrink-0 text-[10px] font-bold tabular-nums text-zinc-700 dark:text-zinc-200'
     : variant === 'inline'
-      ? `inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ring-1 ${meta.cls}`
-      : `absolute right-1.5 top-1.5 inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ring-1 backdrop-blur ${meta.cls}`;
+      ? `inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ring-1 ${cls}`
+      : `absolute right-1.5 top-1.5 inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ring-1 backdrop-blur ${cls}`;
   const showIcon = !plain;
   const chip = (
     <span role="img" aria-label={accessibleName} className={className}>
       {showIcon ? <Icon size={11} aria-hidden="true" /> : null}
       {time}
+      {/* An unapproved time is amber too, so a clash also counts the posts on this minute. */}
+      {amber ? <span data-clash-count="">{`×${post.clash.length + 1}`}</span> : null}
     </span>
   );
   // `tip={false}`: the chip sits inside a trigger that already carries the post's one
@@ -191,8 +205,8 @@ export function PostCard({ post, onSelect, onEdit, draggable, onDragStart, lane 
       // stuttering pile of fragments to a SR; carry ONE clean accessible name
       // (post + type + time, like the Month/List views - the column header already
       // reads the day) so the control announces itself once.
-      aria-label={[`${postDisplayTitle(post, t('planner.list.untitled'))}, ${t(`type.${post.type}`)}, ${shownTime(post)}`, atRiskText(post, t)].filter(Boolean).join('. ')}
-      className={`relative w-full overflow-hidden rounded-xl text-left bg-white/80 dark:bg-zinc-900/70 ring-1 ring-zinc-900/[0.06] dark:ring-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.05)] transition hover:-translate-y-1 motion-reduce:hover:translate-y-0 hover:shadow-xl hover:bg-white/90 dark:hover:bg-zinc-800/80 focus-visible:ring-2 focus-visible:ring-brand ${dim ? 'opacity-60 hover:opacity-100' : ''}`}
+      aria-label={[`${postDisplayTitle(post, t('planner.list.untitled'))}, ${t(`type.${post.type}`)}, ${shownTime(post)}`, post.clash?.length ? t('cal.clashWord') : null, atRiskText(post, t)].filter(Boolean).join('. ')}
+      className={`relative w-full overflow-hidden rounded-xl text-left bg-white/80 dark:bg-zinc-900/70 ring-1 ring-zinc-900/[0.06] dark:ring-white/10 shadow-[0_8px_32px_rgba(0,0,0,0.05)] transition hover:-translate-y-1 motion-reduce:hover:translate-y-0 hover:shadow-xl hover:bg-white/90 dark:hover:bg-zinc-800/80 ${dim ? 'opacity-60 hover:opacity-100' : ''}`}
     >
       {showBar ? <span aria-hidden="true" className={`pointer-events-none absolute left-0 top-0 bottom-0 z-10 w-1 ${meta.bar}`} /> : null}
       {visual ? (
@@ -230,6 +244,7 @@ export function PostCard({ post, onSelect, onEdit, draggable, onDragStart, lane 
           <span className="truncate">{rowTypeLabel(t, post.type)}</span>
           <span aria-hidden="true" className="h-1 w-1 shrink-0 rounded-full bg-current opacity-50" />
           <PlatformIcons platforms={post.platforms} size={12} />
+          <PostSigns post={post} />
           <HdBadge hdReady={post.media?.hdReady} bitrate={post.media?.bitrate} static warnOnly />
           {/* Issue 6: the same client chip, so a Week card is legible even without
               opening it. */}
@@ -281,16 +296,18 @@ export function PostCard({ post, onSelect, onEdit, draggable, onDragStart, lane 
           label={t('postDetail.more')}
           // Over a cover: a light glyph on a dark scrim. On a text card: a quiet glyph.
           triggerClassName={visual
-            ? 'inline-flex items-center rounded-lg bg-black/45 p-1 text-white backdrop-blur transition hover:bg-black/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70'
-            : 'inline-flex items-center rounded-lg p-1 text-zinc-600 transition hover:bg-zinc-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-300'}
+            ? 'inline-flex items-center rounded-lg bg-black/45 p-1 text-white backdrop-blur transition hover:bg-black/60'
+            : 'inline-flex items-center rounded-lg p-1 text-zinc-600 transition hover:bg-zinc-500/10 dark:text-zinc-300'}
         />
       </div>
+      {/* Who waits for an answer at this post: under the time chip of a cover, top right on a text card. */}
+      <PostReplies post={post} className={`absolute right-1.5 z-20 ${visual ? 'top-9' : 'top-1.5'}`} />
     </div>
   );
 }
 
-// The drag payload every planner card writes: campaign + id + current time, read
-// back by the day-column drop handler to reschedule. Defined once so the Week card,
+// The drag payload every planner card writes: campaign + id + current time and approval (what Undo
+// needs), read back by the day-column drop handler to reschedule. Defined once so the Week card,
 // the compact card, and (via them) both boards serialize an identical shape.
 function postDragStart(post) {
   return (e) => {
@@ -299,7 +316,7 @@ function postDragStart(post) {
       // clientId rides along (issue 6): a drag-drop reschedule in all-clients mode
       // must reach the card's own client, not whatever is active. Undefined in
       // single-client mode, so JSON.stringify simply omits the key there.
-      JSON.stringify({ campaign: post.campaign, id: post.id, scheduledAt: post.scheduledAt, clientId: post.clientId }),
+      JSON.stringify({ campaign: post.campaign, id: post.id, scheduledAt: post.scheduledAt, approval: post.approval, clientId: post.clientId }),
     );
     e.dataTransfer.effectAllowed = 'move';
   };
@@ -360,24 +377,25 @@ export function CompactPostCard({ post, onSelect, lane, draggable, dayLabel, sho
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
           data-live-link={p}
-          className="inline-flex items-center gap-0.5 font-bold text-brand-light hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand"
+          className="inline-flex items-center gap-0.5 font-bold text-brand-light hover:underline dark:text-brand"
         >
           {liveLinks.length > 1 ? (PLATFORM_META[p]?.label || p) : t('planner.chip.viewLive')}
           <ExternalLink size={10} aria-hidden="true" />
         </a>
       ))}
     </span>
-  ) : statusLabel;
+  ) : post.clash?.length ? `${statusLabel}, ${t('cal.clashWord')}` : statusLabel;
   const title = postDisplayTitle(post, t('planner.list.untitled'));
   // ONE clean accessible name (day? + post + status + type + time), matching the Week/List
   // cards; the inner glyph/chip/type/platforms stay aria-hidden so a SR hears the
   // name once instead of a stuttering fragment pile.
-  const name = `${dayLabel ? `${dayLabel}, ` : ''}${title}, ${t(`status.${word}`)}, ${t(`type.${post.type}`)}, ${shownTime(post)}${post.clientName ? `, ${post.clientName}` : ''}`;
+  const name = `${dayLabel ? `${dayLabel}, ` : ''}${title}, ${t(`status.${word}`)}, ${t(`type.${post.type}`)}, ${shownTime(post)}${post.clash?.length ? `, ${t('cal.clashWord')}` : ''}${post.clientName ? `, ${post.clientName}` : ''}`;
   // D4: the chip shows only a glyph, so its status word appears on hover and keyboard
   // focus through the shared Tip. Not PinTip: that one preventDefaults the click to pin
   // its bubble, and a click here must open the post. Touch loses nothing: a tap opens the
   // post, which shows the same word.
   return (
+    <div className="flex w-full items-center gap-1">
     <Tip label={tipLabel}>
     <button
       type="button"
@@ -389,7 +407,7 @@ export function CompactPostCard({ post, onSelect, lane, draggable, dayLabel, sho
       // the house 44px on a coarse one (touch). Tailwind 3.4 has no pointer-coarse variant,
       // hence the arbitrary media variant. The Month cell has only a min-height and shows at
       // most three chips plus "+n more", so taller chips grow the row, never clip it.
-      className={`flex min-h-6 w-full items-center gap-1 rounded-md px-1.5 py-0.5 text-left text-[10px] ring-1 ring-zinc-900/10 transition hover:bg-white dark:ring-white/10 dark:hover:bg-zinc-700 focus-visible:ring-2 focus-visible:ring-brand [@media(pointer:coarse)]:min-h-11 ${settled ? 'bg-transparent' : 'bg-white/70 dark:bg-zinc-800/70'}`}
+      className={`flex min-h-6 w-full min-w-0 flex-1 items-center gap-1 rounded-md px-1.5 py-0.5 text-left text-[10px] ring-1 ring-zinc-900/10 transition hover:bg-white dark:ring-white/10 dark:hover:bg-zinc-700 [@media(pointer:coarse)]:min-h-11 ${settled ? 'bg-transparent' : 'bg-white/70 dark:bg-zinc-800/70'}`}
     >
       {/* The status word's glyph in the pill's tone (never colour alone: the shape is the
           pill's icon, and the button's name speaks the word). */}
@@ -410,6 +428,7 @@ export function CompactPostCard({ post, onSelect, lane, draggable, dayLabel, sho
       ) : null}
       <span aria-hidden="true" className="contents">
         <PlatformIcons platforms={post.platforms} size={10} />
+        <PostSigns post={post} />
       </span>
       {/* Issue 6: in all-clients mode even the dense Month/compact cell carries the
           project - a small monogram (accent + initials, never colour-only; the
@@ -421,6 +440,8 @@ export function CompactPostCard({ post, onSelect, lane, draggable, dayLabel, sho
       ) : null}
     </button>
     </Tip>
+    <PostReplies post={post} small />
+    </div>
   );
 }
 
@@ -440,13 +461,42 @@ export function nearestPostDate(posts, from, to) {
   return next || prev;
 }
 
+// The project has no post at all: say so, and when the first one could go out.
+export function NothingPlanned({ onNew }) {
+  const t = useT();
+  const { data } = useNextSlot({});
+  return (
+    <div className="grid place-items-center py-16">
+      <div className="max-w-xs space-y-2 text-center">
+        <CalendarDays size={26} className="mx-auto text-zinc-500" aria-hidden="true" />
+        <p className="text-sm font-bold">{t('cal.none.title')}</p>
+        {data?.at ? <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('cal.none.body', { at: fmtWhenIn(data.at) })}</p> : null}
+        <button type="button" onClick={onNew} className={`${BTN_PRIMARY} mx-auto`}>
+          <Plus size={14} aria-hidden="true" /> {t('composer.newPost')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // One shared empty-period state for both Week and Month. It always ends in one action:
 // when posts exist outside this period, go to the nearest one (the real cause of the
 // empty view); otherwise New post, the action the copy promises. Sentence-case, single
 // solid color, weight <= 700, an icon beside the words so color is never the only signal.
-function EmptyPeriod({ onNew, jumpTo, onJump }) {
+// `line`: the days below can still take posts, so they stay on screen and this is one line above.
+function EmptyPeriod({ onNew, jumpTo, onJump, line = false }) {
   const t = useT();
   const jump = jumpTo && onJump;
+  if (line) {
+    return (
+      <p data-empty-line="" className="col-span-7 flex flex-wrap items-center gap-x-2 px-2 text-xs text-zinc-500 dark:text-zinc-400">
+        {t('planner.empty.periodTitle')}
+        <button type="button" onClick={() => onJump(jumpTo)} className={`${TAP_TARGET_Y} font-bold text-brand hover:underline dark:text-brand-light`}>
+          {t('planner.empty.goTo', { date: fmtDayAria(jumpTo) })}
+        </button>
+      </p>
+    );
+  }
   return (
     <div className="col-span-7 grid place-items-center py-16">
       <div className="max-w-xs space-y-2 text-center">
@@ -459,7 +509,7 @@ function EmptyPeriod({ onNew, jumpTo, onJump }) {
           <button
             type="button"
             onClick={() => (jump ? onJump(jumpTo) : onNew())}
-            className="mx-auto mt-1 inline-flex items-center gap-1.5 rounded-xl bg-brand px-3 py-1.5 text-xs font-bold text-white transition hover:bg-brand/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+            className="mx-auto mt-1 inline-flex items-center gap-1.5 rounded-xl bg-brand px-3 py-1.5 text-xs font-bold text-white transition hover:bg-brand/90"
           >
             {jump ? <CalendarClock size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
             {jump ? t('planner.empty.goTo', { date: fmtDayAria(jumpTo) }) : t('composer.newPost')}
@@ -470,7 +520,53 @@ function EmptyPeriod({ onNew, jumpTo, onJump }) {
   );
 }
 
-export function WeekView({ posts, weekStart, onSelect, onEdit, onMoveToDay, loading, lane, onNew, onJump, density = 'comfortable' }) {
+// Every dashed place in the week is as tall as the post it stands in for: the chip (min-h-6, 44px
+// on touch) in the compact week, one quiet row in the comfortable one. The chip's edge is a ring,
+// 1px outside its box, so the dashed edge is drawn 1px outside too and both line up.
+const PLACE = "relative flex w-full items-center justify-center gap-1 text-[11px] font-bold tabular-nums text-zinc-500 transition before:pointer-events-none before:absolute before:-inset-px before:border before:border-dashed before:transition before:content-[''] hover:text-brand hover:before:border-brand dark:text-zinc-400 dark:hover:text-brand-light dark:hover:before:border-brand-light [@media(pointer:coarse)]:min-h-11";
+// A free posting time is an offer and draws a clearer edge than an empty day.
+const EDGE_OFFER = 'before:border-zinc-400/60 dark:before:border-zinc-600';
+const EDGE_DAY = 'before:border-zinc-300/80 dark:before:border-zinc-700/80';
+const placeSize = (compact) => (compact ? 'min-h-6 rounded-md before:rounded-[7px]' : 'min-h-11 rounded-xl before:rounded-xl');
+
+// What a day shows of its "+": only under the pointer or on keyboard focus, always on touch.
+const DAY_PLUS = 'opacity-0 transition-opacity group-hover/day:opacity-100 group-focus-within/day:opacity-100 [@media(hover:none)]:opacity-100';
+
+// New post on a day. An empty day shows its dashed place all the time; under posts (`after`) the
+// whole place waits for the pointer, with its room kept so nothing moves.
+function DayPlace({ day, compact, after = false, onNewDay }) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      data-new-on-day={localDayKey(day)}
+      aria-label={t('cal.week.new', { at: fmtDayAria(day) })}
+      onClick={() => onNewDay(day)}
+      className={`${PLACE} ${placeSize(compact)} ${EDGE_DAY} ${after ? DAY_PLUS : ''}`}
+    >
+      <Plus size={12} aria-hidden="true" className={after ? undefined : DAY_PLUS} />
+    </button>
+  );
+}
+
+// A posting time nobody holds yet: a dashed place that starts a post there.
+// With fixed times on it also shows whose time it is.
+function FreeSlot({ at, networks = [], compact, onNewAt }) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      aria-label={`${t('cal.week.new', { at: fmtWhenIn(at) })}${networks.length ? `, ${networks.map(laneLabel).join(', ')}` : ''}`}
+      onClick={() => onNewAt?.(at)}
+      className={`${PLACE} ${EDGE_OFFER} ${placeSize(compact)}`}
+    >
+      <Plus size={12} aria-hidden="true" /> {fmtTime(at)}
+      {networks.length ? <span className="ml-1 flex items-center gap-1" aria-hidden="true">{networks.slice(0, 4).map((n) => { const Icon = PLATFORM_META[n]?.Icon; return Icon ? <Icon key={n} size={11} /> : null; })}</span> : null}
+    </button>
+  );
+}
+
+export function WeekView({ posts, weekStart, onSelect, onEdit, onMoveToDay, loading, lane, onNew, onJump, density = 'comfortable', freeSlots = [], onNewAt, onNewDay }) {
   const { dragOverKey, dropProps } = useDayDropTarget(onMoveToDay);
   const compact = density === 'compact';
   const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
@@ -486,11 +582,19 @@ export function WeekView({ posts, weekStart, onSelect, onEdit, onMoveToDay, load
     return map;
   }, [posts]);
   const todayKey = localDayKey(new Date());
-  const allEmpty = !loading && days.every((day) => !(byDay.get(localDayKey(day)) || []).length);
+  const slotsByDay = useMemo(() => {
+    const map = new Map();
+    for (const s of freeSlots) map.set(dayKey(s.at), [...(map.get(dayKey(s.at)) || []), s]);
+    return map;
+  }, [freeSlots]);
+  const allEmpty = !loading && !slotsByDay.size && days.every((day) => !(byDay.get(localDayKey(day)) || []).length);
+
+  const jumpTo = allEmpty ? nearestPostDate(posts, days[0], addDays(days[6], 1)) : null;
+  const keepDays = Boolean(allEmpty && onNewDay && onJump && jumpTo && localDayKey(days[6]) >= todayKey);
 
   return (
     <div className="grid min-w-[840px] grid-cols-7 gap-3">
-      {allEmpty ? <EmptyPeriod onNew={onNew} onJump={onJump} jumpTo={nearestPostDate(posts, days[0], addDays(days[6], 1))} /> : null}
+      {allEmpty ? <EmptyPeriod onNew={onNew} onJump={onJump} jumpTo={jumpTo} line={keepDays} /> : null}
       {days.map((day) => {
         const key = localDayKey(day);
         const isToday = key === todayKey;
@@ -498,15 +602,21 @@ export function WeekView({ posts, weekStart, onSelect, onEdit, onMoveToDay, load
         // week reads from today forward. localDayKey is YYYY-MM-DD, so strings compare.
         const isPast = key < todayKey;
         const dayPosts = byDay.get(key) || [];
+        const daySlots = slotsByDay.get(key) || [];
+        // Nothing can be planned on a day that is over, so it offers no place either.
+        const canAdd = Boolean(onNewDay) && !isPast && !loading;
         return (
           <section
             key={key}
             aria-label={fmtDayAria(day)}
-            className={`min-w-0 rounded-xl transition ${dragOverKey === key ? 'bg-brand/5 ring-1 ring-brand/30' : ''} ${allEmpty ? 'hidden' : ''}`}
+            className={`group/day min-w-0 rounded-xl transition ${dragOverKey === key ? 'bg-brand/5 ring-1 ring-brand/30' : ''} ${allEmpty && !keepDays ? 'hidden' : ''}`}
             {...dropProps(day, key)}
           >
             <header
-              className={`mb-2 rounded-xl px-2 py-1.5 ${
+              aria-current={isToday ? 'date' : undefined}
+              // Every header is equally tall, so the first posts of all days stand on one line:
+              // today's underline is laid over the header's foot and takes no height of its own.
+              className={`relative mb-2 rounded-xl px-2 pb-2.5 pt-1.5 ${
                 isToday ? 'bg-brand/10 dark:bg-brand-light/10' : ''
               }`}
             >
@@ -518,7 +628,7 @@ export function WeekView({ posts, weekStart, onSelect, onEdit, onMoveToDay, load
                   {fmtDayNum(day)}
                 </span>
               </div>
-              {isToday ? <div aria-hidden="true" className="mt-1 h-[3px] w-4 rounded-full bg-brand dark:bg-brand-light" /> : null}
+              {isToday ? <div aria-hidden="true" className="absolute bottom-1 left-2 h-[3px] w-4 rounded-full bg-brand dark:bg-brand-light" /> : null}
             </header>
             <div className={compact ? 'space-y-1' : 'space-y-2'}>
               {loading ? (
@@ -526,9 +636,12 @@ export function WeekView({ posts, weekStart, onSelect, onEdit, onMoveToDay, load
                   <Skeleton className={compact ? 'h-6 w-full' : 'h-16 w-full'} />
                   <Skeleton className={compact ? 'h-6 w-full' : 'h-16 w-full'} />
                 </>
-              ) : dayPosts.length ? (
-                dayPosts.map((post) =>
-                  compact ? (
+              ) : dayPosts.length || daySlots.length ? (
+                // Free slots stand at their own time between the posts (planner "..." menu, off by default).
+                [...dayPosts.map((post) => ({ post, at: Date.parse(post.scheduledAt) })), ...daySlots.map((slot) => ({ slot, at: Date.parse(slot.at) }))].sort((x, y) => x.at - y.at).map(({ post, slot }) =>
+                  slot ? (
+                    <FreeSlot key={slot.at} at={slot.at} networks={slot.networks} compact={compact} onNewAt={onNewAt} />
+                  ) : compact ? (
                     <CompactPostCard
                       key={`${post.campaign}-${post.id}-${post.scheduledAt}`}
                       post={post}
@@ -549,10 +662,9 @@ export function WeekView({ posts, weekStart, onSelect, onEdit, onMoveToDay, load
                     />
                   ),
                 )
-              ) : (
-                // Faint dashed slot: the column reads as a droppable surface.
-                <div aria-hidden="true" className={`${compact ? 'h-10' : 'h-24'} rounded-xl border border-dashed border-zinc-300/60 dark:border-zinc-700/60`} />
-              )}
+              ) : null}
+              {/* A free slot already is a place to start a post, so such a day needs no second one. */}
+              {canAdd && !daySlots.length ? <DayPlace day={day} compact={compact} after={dayPosts.length > 0} onNewDay={onNewDay} /> : null}
             </div>
           </section>
         );
@@ -561,7 +673,7 @@ export function WeekView({ posts, weekStart, onSelect, onEdit, onMoveToDay, load
   );
 }
 
-export function MonthView({ posts, monthAnchor, onSelect, onMoveToDay, loading, lane, onNew, onJump, onShowDay }) {
+export function MonthView({ posts, monthAnchor, onSelect, onMoveToDay, loading, lane, onNew, onJump, onShowDay, onNewDay }) {
   const t = useT();
   const { dragOverKey, dropProps } = useDayDropTarget(onMoveToDay);
   const cells = useMemo(() => {
@@ -583,6 +695,8 @@ export function MonthView({ posts, monthAnchor, onSelect, onMoveToDay, loading, 
   const todayKey = localDayKey(new Date());
   const month = monthAnchor.getMonth();
   const allEmpty = !loading && cells.every((day) => !(byDay.get(localDayKey(day)) || []).length);
+  const jumpTo = allEmpty ? nearestPostDate(posts, cells[0], addDays(cells[cells.length - 1], 1)) : null;
+  const keepDays = Boolean(allEmpty && onNewDay && onJump && jumpTo && localDayKey(cells[cells.length - 1]) >= todayKey);
 
   if (loading) {
     return (
@@ -601,7 +715,7 @@ export function MonthView({ posts, monthAnchor, onSelect, onMoveToDay, loading, 
           {t(`planner.weekday.${d}`)}
         </p>
       ))}
-      {allEmpty ? <EmptyPeriod onNew={onNew} onJump={onJump} jumpTo={nearestPostDate(posts, cells[0], addDays(cells[cells.length - 1], 1))} /> : null}
+      {allEmpty ? <EmptyPeriod onNew={onNew} onJump={onJump} jumpTo={jumpTo} line={keepDays} /> : null}
       {cells.map((day) => {
         const key = localDayKey(day);
         const dayPosts = byDay.get(key) || [];
@@ -612,20 +726,32 @@ export function MonthView({ posts, monthAnchor, onSelect, onMoveToDay, loading, 
             key={key}
             role="group"
             aria-label={fmtDayAria(day)}
-            className={`min-h-[92px] rounded-xl p-1.5 transition ${
+            className={`group/day relative min-h-[92px] rounded-xl p-1.5 transition ${
               dragOverKey === key
                 ? 'bg-brand/5 ring-1 ring-brand/30'
                 : isToday
                 ? 'bg-brand/10 ring-1 ring-zinc-900/5 dark:bg-brand-light/10 dark:ring-white/5'
                 : 'bg-white/50 ring-1 ring-zinc-900/5 dark:bg-zinc-900/35 dark:ring-white/5'
-            } ${inMonth ? '' : 'opacity-40'} ${allEmpty ? 'hidden' : ''}`}
+            } ${inMonth ? '' : 'opacity-40'} ${allEmpty && !keepDays ? 'hidden' : ''}`}
             {...dropProps(day, key)}
           >
-            <p className={`mb-0.5 text-[11px] font-bold ${isToday ? 'text-brand dark:text-brand-light' : 'text-zinc-500 dark:text-zinc-400'}`}>
+            {/* The whole cell starts a post on its day; the posts lie above it (relative). */}
+            {onNewDay && key >= todayKey ? (
+              <button
+                type="button"
+                data-new-on-day={key}
+                aria-label={t('cal.week.new', { at: fmtDayAria(day) })}
+                onClick={() => onNewDay(day)}
+                className="absolute inset-0 flex items-start justify-end rounded-xl p-1.5 text-zinc-500 transition hover:text-brand dark:text-zinc-400 dark:hover:text-brand-light"
+              >
+                <Plus size={14} aria-hidden="true" className={DAY_PLUS} />
+              </button>
+            ) : null}
+            <p aria-current={isToday ? 'date' : undefined} className={`mb-1.5 text-[11px] font-bold ${isToday ? 'text-brand dark:text-brand-light' : 'text-zinc-500 dark:text-zinc-400'}`}>
               {fmtDayNum(day)}
             </p>
-            {isToday ? <div aria-hidden="true" className="mb-1 h-[3px] w-4 rounded-full bg-brand dark:bg-brand-light" /> : null}
-            <div className="space-y-1">
+            {isToday ? <div aria-hidden="true" className="pointer-events-none absolute left-1.5 top-[23px] h-[3px] w-4 rounded-full bg-brand dark:bg-brand-light" /> : null}
+            <div className="relative space-y-1">
               {/* Month cells share the Week's compact card, so a post is one drag
                   source and one markup across both boards. dayLabel carries the day
                   into the accessible name (the month cell has no column header). */}
@@ -650,7 +776,7 @@ export function MonthView({ posts, monthAnchor, onSelect, onMoveToDay, loading, 
                   aria-label={t('planner.month.moreAria', { count: dayPosts.length - 3 })}
                   // Tap target: the Month chips' own decision, at least 24px on a fine pointer
                   // (WCAG 2.5.8 AA; it measured about 16px) and 44px on a coarse one (touch).
-                  className="min-h-6 w-full rounded-md px-1 py-0.5 text-left text-[10px] text-zinc-500 dark:text-zinc-400 transition hover:bg-white/70 hover:text-zinc-600 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand [@media(pointer:coarse)]:min-h-11"
+                  className="min-h-6 w-full rounded-md px-1 py-0.5 text-left text-[10px] text-zinc-500 dark:text-zinc-400 transition hover:bg-white/70 hover:text-zinc-600 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-200 [@media(pointer:coarse)]:min-h-11"
                 >
                   {t('planner.month.more', { count: dayPosts.length - 3 })}
                 </button>
@@ -755,6 +881,7 @@ function ListRow({ post, posts = [], onSelect, onEdit, onNavigate, selected = fa
   // The time column fits the clock in use ("01:25 PM" never wraps to two lines).
   const tc = timeColumn();
   const visual = hasVisual(post);
+  const clash = Boolean(post.clash?.length);
   return (
     <li
       ref={rowRef}
@@ -764,7 +891,7 @@ function ListRow({ post, posts = [], onSelect, onEdit, onNavigate, selected = fa
       // never a Tab stop of its own, so Tab still walks the row's real controls.
       tabIndex={-1}
       onFocus={(e) => { if (e.target === e.currentTarget) onFocusRow?.(rowKey); }}
-      className={`group flex flex-wrap items-start gap-x-3 gap-y-1.5 rounded-xl px-2 py-2.5 ring-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ring-transparent ${selected ? SELECTED_TINT : 'hover:bg-zinc-500/[0.08] dark:hover:bg-white/[0.06]'} ${isReply ? 'ml-5 border-l-2 border-zinc-200 pl-3 dark:border-zinc-700' : ''}`}
+      className={`group flex flex-wrap items-start gap-x-3 gap-y-1.5 rounded-xl px-2 py-2.5 ring-1 transition ring-transparent ${selected ? SELECTED_TINT : 'hover:bg-zinc-500/[0.08] dark:hover:bg-white/[0.06]'} ${isReply ? 'ml-5 border-l-2 border-zinc-200 pl-3 dark:border-zinc-700' : ''}`}
     >
       <PickBox checked={selected} onPick={(opts) => onPick?.(post, opts)} label={t('listBulk.selectRow', { title })} shown={phone || picking || selected} />
       {phone ? null : published && late ? (
@@ -773,7 +900,7 @@ function ListRow({ post, posts = [], onSelect, onEdit, onNavigate, selected = fa
             type="button"
             aria-label={`${timeText}, ${lateLabel}`}
             data-sent-late={late}
-            className={`${TAP_TARGET_Y} -my-0.5 ${tc.col} shrink-0 whitespace-nowrap rounded-md py-1 text-center font-display text-sm font-bold tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`}
+            className={`${TAP_TARGET_Y} -my-0.5 ${tc.col} shrink-0 whitespace-nowrap rounded-md py-1 text-center font-display text-sm font-bold tabular-nums`}
           >
             {timeText}
             {/* Into the 12px gap beside the column, so every row's time keeps its x. */}
@@ -790,11 +917,12 @@ function ListRow({ post, posts = [], onSelect, onEdit, onNavigate, selected = fa
           onChange={(iso) => reschedule(post, iso)}
           placeholder={EMPTY_TIME}
           disablePast
+          slots={{ campaign: post.campaign, postId: post.id, platforms: post.platforms || [], clientId: post.clientId }}
           renderTrigger={() => (
             <button
               type="button"
-              aria-label={post.scheduledAt ? t('planner.list.changeTimeAt', { time: fmtTime(post.scheduledAt) }) : t('planner.list.changeTime')}
-              className={`${TAP_TARGET_Y} -my-0.5 ${tc.col} shrink-0 whitespace-nowrap rounded-md py-1 text-center font-display text-sm font-bold tabular-nums transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60`}
+              aria-label={[post.scheduledAt ? t('planner.list.changeTimeAt', { time: fmtTime(post.scheduledAt) }) : t('planner.list.changeTime'), clash ? t('cal.clashWord') : null].filter(Boolean).join(', ')}
+              className={`${TAP_TARGET_Y} -my-0.5 ${tc.col} shrink-0 whitespace-nowrap rounded-md py-1 text-center font-display text-sm font-bold tabular-nums transition ${clash ? 'bg-amber-500/15 text-amber-800 ring-1 ring-amber-500/30 hover:bg-amber-500/25 dark:text-amber-200' : 'hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60'}`}
             >
               {post.scheduledAt ? fmtTime(post.scheduledAt) : EMPTY_TIME}
             </button>
@@ -810,7 +938,7 @@ function ListRow({ post, posts = [], onSelect, onEdit, onNavigate, selected = fa
       <button
         type="button"
         onClick={() => onSelect(post)}
-        className="flex min-w-0 flex-1 items-start gap-3 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+        className="flex min-w-0 flex-1 items-start gap-3 rounded-xl text-left"
       >
         {visual ? (
           <span data-row-media="" className="block w-10 shrink-0">
@@ -832,6 +960,7 @@ function ListRow({ post, posts = [], onSelect, onEdit, onNavigate, selected = fa
               {/* With no media column this is the one place a row names its lane, so a Radar
                   reply always shows the lane it answers on (the Approvals row's rule). */}
               <PlatformIcons platforms={post.radarReplyTo?.source && !(post.platforms || []).includes(post.radarReplyTo.source) ? [...(post.platforms || []), post.radarReplyTo.source] : (post.platforms || [])} />
+              <PostSigns post={post} />
             </span>
             <span className="min-w-0 truncate text-xs text-zinc-600 dark:text-zinc-400">{rowTypeLabel(t, post.type)}</span>
             {/* Thread membership, shown ONCE on the opener only: a reply row carries the reply
@@ -863,7 +992,8 @@ function ListRow({ post, posts = [], onSelect, onEdit, onNavigate, selected = fa
           {phone ? (
             <span data-row-meta="" className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-0.5">
               <span className="inline-flex items-center gap-1 font-display text-xs font-bold tabular-nums text-zinc-700 dark:text-zinc-300">
-                {timeText}
+                {clash ? <Copy size={11} aria-hidden="true" className="text-amber-700 dark:text-amber-400" /> : null}
+                <span className={clash ? 'text-amber-800 dark:text-amber-200' : ''}>{timeText}</span>
                 {late ? (
                   <>
                     <ClockAlert size={11} aria-hidden="true" data-sent-late={late} className="text-amber-700 dark:text-amber-400" />
@@ -882,6 +1012,7 @@ function ListRow({ post, posts = [], onSelect, onEdit, onNavigate, selected = fa
           ) : null}
         </div>
       </button>
+      <PostReplies post={post} className="flex min-h-6 items-center" />
       {/* The pill, a sibling of the open-detail button: the status word, or beside a red reason
           line the approval word. On a phone it rides the status line under the title instead. */}
       {phone ? null : (
@@ -912,19 +1043,23 @@ function ListRow({ post, posts = [], onSelect, onEdit, onNavigate, selected = fa
           ) : null}
         </div>
       ) : null}
+      {/* The clash line, under everything else the row has to say, with both ways out. */}
+      {clash ? (
+        <div className={`order-last min-w-0 basis-full ${phone ? '' : tc.indent}`}>
+          <ClashLine post={post} />
+        </div>
+      ) : null}
     </li>
   );
 }
 
 // How long the bulk delete's and the bulk move's Undo stays up (the owner's pick: no dialog,
 // Undo for 10 s).
-const UNDO_MS = 10_000;
-
 // The composer edits the planner's own platforms; a Radar reply lane it has no target for
 // (Bluesky) would open an empty editor, so such a post opens its detail instead.
 function canCompose(post) {
   const lanes = post?.platforms || [];
-  return lanes.length > 0 && lanes.every((p) => PLATFORMS.includes(p));
+  return lanes.length > 0 && lanes.every((p) => PLATFORMS.includes(p) && !(p === 'bluesky' && isRadarReply(post)));
 }
 
 // The List's bulk header (planner bulk, package P; one slim line since 2026-11-05). The shared
@@ -936,7 +1071,7 @@ function canCompose(post) {
 // veröffentlicht"), with Rückgängig for a delete and a move. The rows that went through leave the
 // selection. In All projects every call carries the post's own clientId (lib/bulkPlan.js decides
 // what each action may touch).
-function ListBulkBar({ sel, setupFor, barRef }) {
+function ListBulkBar({ sel, setupFor, barRef, onEditText = null }) {
   const t = useT();
   const confirm = useConfirm();
   const queryClient = useQueryClient();
@@ -1115,44 +1250,74 @@ function ListBulkBar({ sel, setupFor, barRef }) {
       : { kind: 'success', text: doneToastText(ok, t('listBulk.label.movedBack'), t) });
   };
 
+  // Where the picked posts would go. pendpost works it out (free slots, the campaign's clock, the
+  // parts of a thread together) and answers per project; the preview and the run ask the same way.
+  const moveTargets = async (spec) => {
+    const byClient = new Map();
+    for (const p of plan.movable) byClient.set(p.clientId, [...(byClient.get(p.clientId) || []), p]);
+    const out = { moves: [], skipped: [] };
+    for (const [clientId, posts] of byClient) {
+      const r = await getMoveTargets({ ...spec, posts: posts.map((p) => ({ campaign: p.campaign, postId: p.id })), clientId }); // eslint-disable-line no-await-in-loop
+      const known = new Map(posts.map((p) => [`${p.campaign}/${p.id}`, p]));
+      // A part of a thread that was not ticked moves along: it stands in for itself by its id.
+      const postOf = (m) => known.get(`${m.campaign}/${m.postId}`) || { id: m.postId, campaign: m.campaign, clientId, title: m.postId, approval: 'approved' };
+      out.moves.push(...r.moves.map((m) => ({ ...m, post: postOf(m) })));
+      out.skipped.push(...r.skipped.map((m) => ({ ...m, post: postOf(m) })));
+    }
+    out.moves = out.moves.filter((m) => Date.parse(m.scheduledAt) !== Date.parse(m.from || '')).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
+    return out;
+  };
+
   const runMove = async (spec) => {
-    const now = Date.now();
     const skips = [...plan.unmovable];
-    const moves = [];
+    let targets;
+    try {
+      targets = await moveTargets(spec);
+    } catch (err) {
+      const { text, raw } = humanizeAction(err, t, { fallbackKey: 'cal.move.failed' });
+      showToast({ kind: 'error', text, raw });
+      return;
+    }
+    skips.push(...targets.skipped.map(({ post, reason }) => ({ post, reason: { past: 'past', full: 'full', posted: 'published' }[reason] || 'failed' })));
+    const byPost = new Map(targets.moves.map((m) => [m.post, m]));
+    const moved = [];
     await run('move', async (p) => {
-      const target = moveTarget(p.scheduledAt, spec, now);
-      if (target.skip) {
-        if (target.skip !== 'same') skips.push({ post: p, reason: target.skip });
-        return SKIP;
-      }
+      const m = byPost.get(p);
       try {
-        await reschedulePost(p.campaign, p.id, target.iso, false, p.clientId);
+        await reschedulePost(p.campaign, p.id, m.scheduledAt, false, p.clientId);
       } catch (err) {
         if (err?.code !== 'needs_confirm') throw err;
         // A native schedule (Facebook, YouTube) or an unconfirmed Facebook publish: the owner
         // confirms per post, with the Studio's own sentence.
         const ok = await confirm({
           title: t('postDetail.confirm.title'),
-          body: t(err?.error === 'publish_unconfirmed' ? 'reschedule.confirm.unconfirmedBody' : 'reschedule.confirm.body'),
+          body: t(unconfirmedBody(err)),
           confirmLabel: t('postDetail.confirm.continue'),
           danger: true,
         });
         if (!ok) { skips.push({ post: p, reason: 'declined' }); return SKIP; }
-        await reschedulePost(p.campaign, p.id, target.iso, true, p.clientId);
+        await reschedulePost(p.campaign, p.id, m.scheduledAt, true, p.clientId);
       }
-      moves.push({ post: p, from: p.scheduledAt });
+      moved.push(m);
       return undefined;
-    }, plan.movable, {
+    }, targets.moves.map((m) => m.post), {
       verb: label.move,
       skips,
       head: (done) => {
-        const back = moves.filter((m) => done.includes(m.post));
+        const went = moved.filter((m) => done.includes(m.post));
+        const back = went.filter((m) => canUndoTo(m.post, m.from));
+        const spread = went.filter((m) => m.spread).length;
+        const last = went.length ? fmtWhenIn(went.reduce((a, m) => (m.scheduledAt > a ? m.scheduledAt : a), '')) : '';
+        const text = went.length === 1
+          ? t('cal.moved', { at: last })
+          : spec.mode === 'next' ? t('cal.movedMany', { n: went.length, at: last }) : t('cal.movedN', { n: went.length });
         return {
-          text: doneToastText(done.length, label.move, t),
+          text: spread && went.length > 1 ? `${text}, ${t('cal.spread', { n: spread })}` : text,
           action: back.length ? { label: t('listBulk.toast.undo'), onClick: () => { undoMove(back); } } : null,
         };
       },
     });
+    for (const key of ['slots', 'calendar']) queryClient.invalidateQueries({ queryKey: [key] });
   };
 
   const runPark = async () => {
@@ -1208,6 +1373,7 @@ function ListBulkBar({ sel, setupFor, barRef }) {
   // named by its verb alone and says why.
   const nameFor = (n, countKey, verbKey) => (n ? t(countKey, { n }) : t(verbKey));
   const names = {
+    text: tCount(t, 'bulk.change', count),
     approve: nameFor(plan.approvable.length, 'approvals.bulk.approveN', 'approvals.action.approve'),
     move: nameFor(plan.movable.length, 'listBulk.action.moveN', 'listBulk.action.move'),
     park: nameFor(plan.parkable.length, 'listBulk.action.parkN', 'listBulk.action.park'),
@@ -1228,7 +1394,7 @@ function ListBulkBar({ sel, setupFor, barRef }) {
     <>
       <BarAction {...common('approve')} icon={CheckCircle2} tone="success" label={names.approve} busyLabel={progressOf('approve', 'approvals.action.approve')} onClick={runApprove} />
       <MoveControl
-        count={plan.movable.length}
+        preview={() => moveTargets({ mode: 'next' })}
         open={moveOpen}
         onOpenChange={setMoveOpen}
         onMove={(spec) => { runMove(spec); }}
@@ -1236,12 +1402,28 @@ function ListBulkBar({ sel, setupFor, barRef }) {
           <BarAction {...common('move')} icon={CalendarClock} label={names.move} busyLabel={progressOf('move', 'listBulk.action.move')} onClick={() => setMoveOpen(true)} />
         )}
       />
-      {parkMode === 'park' ? (
-        <BarAction {...common('park')} icon={PauseCircle} label={names.park} busyLabel={progressOf('park', 'listBulk.action.park')} onClick={runPark} />
+      {onEditText ? (
+        <BarAction id="text" disabled={busy} icon={PencilLine} label={names.text} onClick={() => onEditText(effectiveSelection)} />
+      ) : null}
+      {onEditText && active !== 'park' && active !== 'resume' && active !== 'agent' ? (
+        <RowMenu
+          label={t('app.more')}
+          align="left"
+          items={[
+            parkMode === 'park' ? { key: 'park', label: names.park, Icon: PauseCircle, run: runPark } : { key: 'resume', label: names.resume, Icon: PlayCircle, run: runResume },
+            { key: 'agent', label: names.agent, Icon: Bot, run: runAgent },
+          ].map((it) => ({ ...it, disabled: busy || Boolean(reasons[it.key === 'resume' ? 'park' : it.key]), reason: reasons[it.key === 'resume' ? 'park' : it.key] }))}
+        />
       ) : (
-        <BarAction {...common('resume')} icon={PlayCircle} label={names.resume} busyLabel={progressOf('resume', 'listBulk.action.resume')} onClick={runResume} />
+        <>
+          {parkMode === 'park' ? (
+            <BarAction {...common('park')} icon={PauseCircle} label={names.park} busyLabel={progressOf('park', 'listBulk.action.park')} onClick={runPark} />
+          ) : (
+            <BarAction {...common('resume')} icon={PlayCircle} label={names.resume} busyLabel={progressOf('resume', 'listBulk.action.resume')} onClick={runResume} />
+          )}
+          <BarAction {...common('agent')} icon={Bot} label={names.agent} busyLabel={progressOf('agent', 'issue.fix.agent')} onClick={runAgent} />
+        </>
       )}
-      <BarAction {...common('agent')} icon={Bot} label={names.agent} busyLabel={progressOf('agent', 'issue.fix.agent')} onClick={runAgent} />
       {/* The one destructive glyph comes last, a step apart from the rest. */}
       <span className="ml-2 inline-flex">
         <BarAction {...common('delete')} icon={Trash2} tone="danger" label={names.delete} busyLabel={progressOf('delete', 'listBulk.action.delete')} onClick={runDelete} />
@@ -1263,60 +1445,67 @@ function ListBulkBar({ sel, setupFor, barRef }) {
   );
 }
 
-// "Verschieben": by N days, or onto one date keeping each post's own time. A small form in a
-// popover anchored on the header's Move glyph; the run reports in the toast like every other.
-function MoveControl({ count, open, onOpenChange, onMove, trigger }) {
+// "Verschieben": to the next free slots (the one main button, with where that ends), by a number of
+// days, or onto one date. Both of these keep each post's own time. The run reports in the toast.
+function MoveControl({ preview, open, onOpenChange, onMove, trigger }) {
   const t = useT();
-  const [mode, setMode] = useState('days');
   const [days, setDays] = useState(1);
   const [date, setDate] = useState(() => localDateValue(addDays(new Date(), 1)));
-  const submit = (e) => {
-    e.preventDefault();
-    onOpenChange(false);
-    onMove(mode === 'days' ? { days: Number(days) || 0 } : { date });
-  };
-  const field = 'w-full rounded-lg bg-white/80 px-2 py-1.5 text-xs font-medium ring-1 ring-zinc-900/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 dark:bg-zinc-800/80 dark:ring-white/10';
+  const [plan, setPlan] = useState(null); // { moves, skipped } | { failed }
+  const ask = useRef(preview);
+  ask.current = preview;
+  useEffect(() => {
+    if (!open) return undefined;
+    let live = true;
+    setPlan(null);
+    ask.current().then((r) => { if (live) setPlan(r); }, () => { if (live) setPlan({ failed: true }); });
+    return () => { live = false; };
+  }, [open]);
+  const go = (spec) => { onOpenChange(false); onMove(spec); };
+  const moves = plan?.moves || [];
+  const full = (plan?.skipped || []).filter((s) => s.reason === 'full').length;
+  const line = plan?.failed
+    ? t('cal.move.failed')
+    : [
+      moves.length > 1 ? t('cal.move.range', { from: fmtWhenIn(moves[0].scheduledAt), to: fmtWhenIn(moves[moves.length - 1].scheduledAt) }) : moves.length ? t('cal.move.one', { to: fmtWhenIn(moves[0].scheduledAt) }) : null,
+      full ? t('cal.move.left', { n: full }) : null,
+    ].filter(Boolean).join('. ');
+  const step = `${BTN_ICON} ${TAP_TARGET}`;
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverAnchor asChild>
         <span className="inline-flex">{trigger}</span>
       </PopoverAnchor>
-      <PopoverContent align="start" className="w-64 p-3" aria-label={t('listBulk.action.move')}>
-        <form onSubmit={submit} className="space-y-3">
-          <fieldset className="space-y-2">
-            <legend className="sr-only">{t('listBulk.action.move')}</legend>
-            <label className="flex items-center gap-2 text-xs font-bold">
-              <input type="radio" name="move-mode" value="days" checked={mode === 'days'} onChange={() => setMode('days')} className="accent-brand" />
-              {t('listBulk.move.byDays')}
-            </label>
-            <input
-              type="number"
-              inputMode="numeric"
-              step="1"
-              value={days}
-              onChange={(e) => setDays(e.target.value)}
-              disabled={mode !== 'days'}
-              aria-label={t('listBulk.move.days')}
-              className={field}
-            />
-            <label className="flex items-center gap-2 text-xs font-bold">
-              <input type="radio" name="move-mode" value="date" checked={mode === 'date'} onChange={() => setMode('date')} className="accent-brand" />
-              {t('listBulk.move.toDate')}
-            </label>
-            <input
-              type="date"
-              value={date}
-              min={localDateValue()}
-              onChange={(e) => setDate(e.target.value)}
-              disabled={mode !== 'date'}
-              aria-label={t('listBulk.move.date')}
-              className={field}
-            />
-          </fieldset>
-          <button type="submit" className="w-full rounded-xl bg-brand px-3 py-1.5 text-xs font-bold text-white transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-brand-light dark:text-zinc-900">
-            {t(count === 1 ? 'listBulk.move.apply.one' : 'listBulk.move.apply', { n: count })}
-          </button>
-        </form>
+      <PopoverContent align="start" className="grid w-[22rem] max-w-[calc(100vw-1rem)] gap-2.5 p-3" aria-label={t('listBulk.action.move')}>
+        <button
+          type="button"
+          disabled={!moves.length}
+          onClick={() => go({ mode: 'next' })}
+          className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-brand px-3 text-xs font-bold text-white transition hover:brightness-95 dark:bg-brand-light dark:text-zinc-900 ${DISABLED_PRIMARY}`}
+        >
+          <CalendarClock size={14} aria-hidden="true" /> {t('cal.move.next')}
+        </button>
+        <p aria-live="polite" className="min-h-4 text-[11px] text-zinc-500 dark:text-zinc-400">{line}</p>
+        <div className="h-px bg-zinc-900/10 dark:bg-white/10" />
+        <div className="flex items-center gap-2 text-xs font-medium">
+          <span className="flex-1">{t('cal.move.days')}</span>
+          <button type="button" aria-label={t('cal.move.less')} onClick={() => setDays((n) => (n - 1 === 0 ? -1 : Math.max(-365, n - 1)))} className={step}><Minus size={14} aria-hidden="true" /></button>
+          <output className="w-7 text-center font-display text-sm font-bold tabular-nums">{days}</output>
+          <button type="button" aria-label={t('cal.move.more')} onClick={() => setDays((n) => (n + 1 === 0 ? 1 : Math.min(365, n + 1)))} className={step}><Plus size={14} aria-hidden="true" /></button>
+          <button type="button" aria-label={t('cal.move.goDays')} onClick={() => go({ mode: 'days', days })} className={LINE_BUTTON}>{t('cal.move.go')}</button>
+        </div>
+        <div className="flex items-center gap-2 text-xs font-medium">
+          <label htmlFor="pp-move-date" className="flex-1 whitespace-nowrap">{t('cal.move.date')}</label>
+          <input
+            id="pp-move-date"
+            type="date"
+            value={date}
+            min={localDateValue()}
+            onChange={(e) => setDate(e.target.value)}
+            className={`h-9 w-32 rounded-xl border-0 px-2 text-xs font-medium dark:[color-scheme:dark] ${FIELD_SURFACE}`}
+          />
+          <button type="button" aria-label={t('cal.move.goDate')} disabled={!date} onClick={() => go({ mode: 'date', date })} className={LINE_BUTTON}>{t('cal.move.go')}</button>
+        </div>
       </PopoverContent>
     </Popover>
   );
@@ -1371,7 +1560,7 @@ function listKeysAllowed(e) {
   return true;
 }
 
-export function ListView({ posts, onSelect, onEdit, onNavigate, loading, showAllDays = false, setupFor: setupForProp = null, threadPool = null }) {
+export function ListView({ posts, onSelect, onEdit, onNavigate, loading, showAllDays = false, setupFor: setupForProp = null, threadPool = null, onEditText = null }) {
   const t = useT();
   const dated = useMemo(
     () => posts.filter((p) => p.scheduledAt).sort(comparePostDate),
@@ -1571,14 +1760,14 @@ export function ListView({ posts, onSelect, onEdit, onNavigate, loading, showAll
   return (
     <div ref={rootRef} className="w-full min-w-0" style={{ paddingBottom: 'var(--pp-toast-h, 0px)' }}>
       {/* The bulk line is a direct child of the list root so it sticks for the whole list. */}
-      <ListBulkBar sel={sel} setupFor={setupFor} barRef={barRef} />
+      <ListBulkBar sel={sel} setupFor={setupFor} barRef={barRef} onEditText={onEditText} />
       <div className="space-y-5">
       {canToggle ? (
         <button
           type="button"
           onClick={() => setShowPast((s) => !s)}
           aria-expanded={pastVisible}
-          className="mx-auto flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-zinc-600 ring-1 ring-zinc-900/10 transition hover:bg-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-300 dark:ring-white/10 dark:hover:bg-zinc-800/50"
+          className="mx-auto flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-zinc-600 ring-1 ring-zinc-900/10 transition hover:bg-white/70 dark:text-zinc-300 dark:ring-white/10 dark:hover:bg-zinc-800/50"
         >
           {showPast
             ? <><ChevronDown size={13} aria-hidden="true" />{t('planner.list.hideEarlier')}</>

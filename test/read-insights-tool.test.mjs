@@ -70,7 +70,8 @@ try {
   ok(tool, 'read_insights is registered in TOOLS');
   ok(tool.outputSchema && tool.outputSchema.properties.summary, 'read_insights declares a summary output field');
   const props = Object.keys(tool.inputSchema.properties || {});
-  ok(props.length === 1 && props[0] === 'clientId', 'read_insights takes only an optional clientId (a pure read, no campaign re-fetch)');
+  ok(!props.includes('campaign') && !props.includes('scope') && !(tool.inputSchema.required || []).length, 'read_insights takes no argument that would read a network, and needs none');
+  ok(['period', 'from', 'to', 'all', 'course', 'clientId'].every((k) => props.includes(k)), 'it can be asked how a period went, and how one post grew');
 
   // ---- MCP face: returns the stored envelope WITHOUT re-fetching --------------
   const { payload, isError } = await call(handleMcp, 'read_insights');

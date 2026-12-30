@@ -58,24 +58,27 @@ function renderComposer(props = {}) {
 // Reveal the X-only tweet-text field by selecting the X platform.
 async function showXField(user) {
   await user.click(screen.getByRole('button', { name: 'X' }));
-  return screen.findByLabelText('Tweet text (X)');
+  await user.click(await screen.findByRole('button', { name: 'Text for X' }));
+  await user.type(screen.getByLabelText('Post text (X)'), 'a');
+  await user.clear(screen.getByLabelText('Post text (X)'));
+  return screen.getByLabelText('Post text (X)');
 }
 
 describe('Composer X tweet-text counter signals over-limit beyond color (r2-1/r2-3)', () => {
   it('under the limit: neutral counter, no warning icon, no live region', async () => {
     const user = userEvent.setup();
     renderComposer();
-    await showXField(user);
+    await user.type(await showXField(user), 'hi');
 
-    const counter = document.getElementById('composer-x-counter');
+    const counter = document.getElementById('composer-text-counter');
     expect(counter).toBeInTheDocument();
     // Color-only is not the sole signal: under limit there is NO icon at all.
     expect(counter.querySelector('svg')).toBeNull();
     expect(counter).not.toHaveClass('text-red-600');
     // r2-3: the visible counter is NOT a live region (reachable via describedby).
     expect(counter).not.toHaveAttribute('aria-live');
-    const textarea = screen.getByLabelText('Tweet text (X)');
-    expect(textarea).toHaveAttribute('aria-describedby', 'composer-x-counter');
+    const textarea = screen.getByLabelText('Post text (X)');
+    expect(textarea).toHaveAttribute('aria-describedby', 'composer-text-counter');
   });
 
   it('over the limit: pairs red color with an icon + sr-only severity', async () => {
@@ -86,7 +89,7 @@ describe('Composer X tweet-text counter signals over-limit beyond color (r2-1/r2
     await user.click(textarea);
     await user.paste('a'.repeat(281));
 
-    const counter = document.getElementById('composer-x-counter');
+    const counter = await waitFor(() => { const c = document.getElementById('composer-text-counter'); expect(c).toBeInTheDocument(); return c; });
     await waitFor(() => expect(counter).toHaveClass('text-red-600'));
     // Color is paired with an icon (the lucide AlertTriangle svg) ...
     expect(counter.querySelector('svg')).not.toBeNull();
@@ -105,7 +108,7 @@ describe('Composer X tweet-text counter signals over-limit beyond color (r2-1/r2
     // separate from the visible counter <p id="composer-x-counter">.
     const region = document.querySelector('p[role="status"][aria-live="polite"].sr-only');
     expect(region).toBeInTheDocument();
-    expect(region.id).not.toBe('composer-x-counter');
+    expect(region.id).not.toBe('composer-text-counter');
     // Empty until the limit is crossed (no per-keystroke chatter under limit).
     expect(region.textContent).toBe('');
 
@@ -121,7 +124,7 @@ describe('Composer X tweet-text counter signals over-limit beyond color (r2-1/r2
     const textarea = await showXField(user);
     await user.click(textarea);
     await user.paste('a'.repeat(286));
-    const counter = document.getElementById('composer-x-counter');
+    const counter = document.getElementById('composer-text-counter');
     await waitFor(() => expect(counter.textContent).toContain('25000'));
     expect(counter).not.toHaveClass('text-red-600');
     expect(counter.querySelector('svg')).toBeNull();

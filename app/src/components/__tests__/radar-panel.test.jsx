@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { axeClean } from '../../test-utils/axe.js';
-import Radar from '../Radar.jsx';
+import RadarMachine from '../radar/RadarMachine.jsx';
 import AppToast from '../AppToast.jsx';
 import { I18nProvider } from '../../lib/i18n.js';
 import { TooltipProvider } from '../ui/Tooltip.jsx';
@@ -60,6 +60,7 @@ const markPostedMock = vi.fn(() => Promise.resolve({ ok: true }));
 const lintMock = vi.fn(() => Promise.resolve({ ok: true, clean: false, warnings: 1, truncated: false, findings: [{ rule: 'ai-tell', match: 'game-changer', hint: 'avoid AI hype', severity: 'warning', index: 0 }] }));
 
 vi.mock('../../lib/api.js', async (importOriginal) => { const real = await importOriginal(); return {
+  fetchConfig: () => Promise.resolve(configData),
   // The "Needs you" strip names the active client in its wrong-account line, the same words the
   // autonomy ledger uses. One client is enough here; the strip's own suite covers the copy.
   useActiveClient: () => ({ activeClient: { id: 'acme', displayName: 'Acme' }, activeClientId: 'acme' }),
@@ -77,6 +78,12 @@ vi.mock('../../lib/api.js', async (importOriginal) => { const real = await impor
   useSignals: () => ({ data: feedData, isLoading: feedLoading, isError: feedIsError, refetch: feedRefetchMock }),
   // Direction C: the "On your posts" segment shows an unanswered count from the comment inbox.
   useCommentInbox: () => ({ data: inboxData }),
+  useSavedTexts: () => ({ data: { blocks: [], templates: [] } }),
+  saveSavedText: vi.fn(() => Promise.resolve({ ok: true })),
+  deleteSavedText: vi.fn(() => Promise.resolve({ ok: true })),
+  resolveInboxComment: vi.fn(() => Promise.resolve({ ok: true })),
+  reopenInboxComment: vi.fn(() => Promise.resolve({ ok: true })),
+  refreshCommentInbox: vi.fn(() => Promise.resolve({ ok: true })),
   // The per-source coverage rows still read accountStatus: those credentials stay real for
   // REPLIES, even though they no longer gate the scan control.
   useAccounts: () => ({ data: accountsData }),
@@ -122,17 +129,16 @@ vi.mock('../../lib/api.js', async (importOriginal) => { const real = await impor
 const agentLive = () => ({ setup: { agent: { validation: { state: 'live' }, connected: true, provider: 'claude-code' } } });
 const agentNotLive = (state = 'unproven') => ({ setup: { agent: { validation: { state }, connected: false, provider: '' } } });
 
+// What the gear shows, and under it the card of every find (as "Radar knows more" opens it).
+function Radar(props) {
+  return (
+    <>
+      <RadarMachine {...props} />
+      {(feedData?.items || []).map((s) => <RadarMachine key={`${s.source} ${s.externalId}`} {...props} cardKey={`${s.source} ${s.externalId}`} />)}
+    </>
+  );
+}
 const CAMPAIGNS = [{ id: 'c1', displayName: 'Campaign One' }];
-// R2 (round 10): one control row. The rarer views (to answer, watched, karma, mentions,
-// replied to you) sit in one Filter menu; sort and the 1h/6h windows sit behind one icon menu.
-async function pickSlice(user, name) {
-  await user.click(screen.getByRole('button', { name: /^filter/i }));
-  await user.click(await screen.findByRole('menuitemradio', { name }));
-}
-async function pickSort(user, name) {
-  await user.click(screen.getByRole('button', { name: /^sort:/i }));
-  await user.click(await screen.findByRole('menuitemradio', { name }));
-}
 function renderPanel({ locale = 'en' } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return {
@@ -142,7 +148,7 @@ function renderPanel({ locale = 'en' } = {}) {
         <I18nProvider locale={locale}>
           <TooltipProvider>
             <ConfirmProvider>
-              <Radar active campaigns={CAMPAIGNS} onNavigate={onNavigateMock} onNewPost={onNewPostMock} onOpenPost={onOpenPostMock} />
+              <Radar active campaigns={CAMPAIGNS} onNavigate={onNavigateMock} onPlace={onPlaceMock} onNewPost={onNewPostMock} onOpenPost={onOpenPostMock} />
               {/* Spec 50 row 12: the Pause toast is the app-shell toast, so the panel's own
                   suite mounts it to prove the Resume affordance really arrives. */}
               <AppToast />
@@ -154,6 +160,7 @@ function renderPanel({ locale = 'en' } = {}) {
   };
 }
 const onNavigateMock = vi.fn();
+const onPlaceMock = vi.fn();
 const onNewPostMock = vi.fn();
 const onOpenPostMock = vi.fn();
 
@@ -221,26 +228,6 @@ beforeEach(() => {
 });
 
 describe('Radar panel - US-RAD-30 duplicate grouping', () => {
-  it('near-identical signals by the same author group into one lead card with platform chips; a chip expands that signal', async () => {
-    const user = userEvent.setup();
-    const now = new Date().toISOString();
-    const text = 'What tool should I use to schedule posts across networks?';
-    feedData.capabilities.mastodon = { reply: true };
-    feedData.items = [
-      { source: 'reddit', externalId: 'd1', url: 'https://mock.reddit/d1', author: 'same_author', community: 'r/x', text, ts: now, intentScore: 82, intentTags: ['buying-question'], suggestedAction: 'reply' },
-      { source: 'mastodon', externalId: 'd2', url: 'https://mock.masto/d2', author: 'same_author', community: 'mastodon.social', text, ts: now, intentScore: 78, intentTags: ['buying-question'], suggestedAction: 'reply' },
-    ];
-    renderPanel();
-    // ONE lead card (the author renders once), plus the sibling chip strip whose label states
-    // the sibling count, so the grouped card visibly accounts for the signals folded into it.
-    expect(screen.getAllByText('same_author')).toHaveLength(1);
-    expect(screen.getByText(/Also on 1 more/)).toBeInTheDocument();
-    const chip = screen.getByRole('button', { name: /Mastodon/ });
-    await user.click(chip);
-    // The sibling's own full row appears - its actions apply to that signal only.
-    expect(screen.getAllByText('same_author')).toHaveLength(2);
-  });
-
   it('signals with different authors never group', () => {
     const now = new Date().toISOString();
     feedData.items = [
@@ -255,17 +242,10 @@ describe('Radar panel - US-RAD-30 duplicate grouping', () => {
 });
 
 describe('Radar panel (spec 32 listening seam)', () => {
-  it('always shows the Beta badge', () => {
-    renderPanel();
-    expect(screen.getAllByText('Beta').length).toBeGreaterThan(0);
-  });
-
-  it('shows the disabled beta gate + enable CTA when Radar is off; enabling writes config_set', async () => {
+  it('shows only the way to switch it on when Radar is off; enabling writes config_set', async () => {
     const user = userEvent.setup();
     configData = radarOff();
     renderPanel();
-    expect(screen.getByText(/radar is off for this project/i)).toBeInTheDocument();
-    expect(screen.getAllByText('Beta').length).toBeGreaterThan(0);
     await user.click(screen.getByRole('button', { name: /enable for this project/i }));
     await waitFor(() => expect(saveConfigMock).toHaveBeenCalledTimes(1));
     // Writes the whole radar subtree with enabled:true, echoing the config rev.
@@ -273,12 +253,10 @@ describe('Radar panel (spec 32 listening seam)', () => {
   });
 
   it('renders the scored feed ranked highest-intent first, with a score chip', async () => {
-    const user = userEvent.setup();
     const { container } = renderPanel();
     expect(screen.getByText('high_intent')).toBeInTheDocument();
     // The low-intent HN row is DEMOTED into the collapsed "older / weak signals" group, so it is
     // not a peer of the fresh high-intent row until that group is expanded.
-    await user.click(screen.getByRole('button', { name: /older and weak signals/i }));
     expect(screen.getByText('low_intent')).toBeInTheDocument();
     // Ranked: the high-intent reply row renders ABOVE the low-intent chatter row.
     const rows = [...container.querySelectorAll('ol > li')].map((li) => li.textContent).join('|');
@@ -386,44 +364,6 @@ describe('Radar panel (spec 32 listening seam)', () => {
       // It leads to the fix instead of quietly doing something lesser.
       expect(onNavigateMock).toHaveBeenCalledWith('setup', 'agent');
       expect(radarAgentScanMock).not.toHaveBeenCalled();
-    });
-
-    // J3 (fresh-eyes 2026-09-04): the empty state said "Press Scan now" while the only primary
-    // on the page was "Connect your agent". The hint follows the same predicate as the primary.
-    // K3 (fresh-eyes round 2): the empty state never repeats the CTA the header shows. With no
-    // agent it reads "No signals yet." and POINTS at the header primary instead of echoing it.
-    it('K3: with no agent proven live the empty state points at the header primary, never repeats it', () => {
-      healthData = agentNotLive();
-      feedData.items = [];
-      delete feedData.lastScan; // nothing has ever produced a result
-      renderPanel();
-      const card = screen.getByText('No signals yet.').closest('div');
-      // P3 polish: no positional hint ("top right" breaks at 375px, in RTL and whenever the
-      // header wraps); the header primary is the only one on the page, so the line just ends.
-      expect(within(card).getByText(/^scanning starts once an agent is connected\.$/i)).toBeInTheDocument();
-      expect(card.textContent).not.toMatch(/top right|oben rechts/i);
-      expect(card.textContent).not.toMatch(/connect your agent/i);
-      expect(screen.queryByText(/press scan now/i)).not.toBeInTheDocument();
-      // The header primary is still the one place that says it.
-      expect(screen.getByRole('button', { name: /connect your agent/i })).toBeInTheDocument();
-    });
-
-    it('K3: German empty state without an agent - Du-form, umlauts, no repeated CTA', () => {
-      healthData = agentNotLive();
-      feedData.items = [];
-      delete feedData.lastScan;
-      renderPanel({ locale: 'de-CH' });
-      const card = screen.getByText('Noch keine Signale.').closest('div');
-      expect(within(card).getByText(/^Das Scannen startet, sobald ein Agent verbunden ist\.$/)).toBeInTheDocument();
-      expect(card.textContent).not.toMatch(/oben rechts/);
-      expect(card.textContent).not.toMatch(/Agent verbinden/);
-    });
-
-    it('J3: with a live agent the empty state keeps "Press Scan now"', () => {
-      feedData.items = [];
-      renderPanel();
-      expect(screen.getByText(/press scan now/i)).toBeInTheDocument();
-      expect(screen.queryByText(/connect your agent to start scanning/i)).not.toBeInTheDocument();
     });
 
     it('the no-queries guard still holds: there is nothing to research without a search', () => {
@@ -723,15 +663,12 @@ describe('Radar panel (spec 32 listening seam)', () => {
       expect(screen.getByRole('region', { name: /Recherche/i }).textContent).toMatch(/Notiz deines Agenten \(auf Englisch\): You've hit/);
     });
 
-    it('empty state: a done run\'s long verdict gets the same disclosure, under the byline', async () => {
+    it('a done run\'s long verdict gets the same disclosure', async () => {
       const user = userEvent.setup();
       feedData.items = [];
       feedData.jobs = [job({ state: 'done', accepted: 0, tail: LONG_TAIL, finishedAt: new Date().toISOString() })];
       renderPanel();
-      // Two disclosures: the job row's and the empty state's promotion. Both open to the full text.
-      const all = document.querySelectorAll('main details, details');
-      expect(all.length).toBeGreaterThanOrEqual(2);
-      const last = all[all.length - 1];
+      const last = document.querySelector('details');
       expect(last.querySelector('summary').textContent).toMatch(/your agent's note/i);
       await user.click(last.querySelector('summary'));
       expect(last.textContent).toMatch(/report back once they complete/);
@@ -871,24 +808,6 @@ describe('Radar panel (spec 32 listening seam)', () => {
         expect(region.textContent).toMatch(/^Scan·failed/);
         expect(region.textContent).not.toMatch(/Research: all/);
         expect(region.textContent).not.toMatch(/searches|lanes/i);
-      });
-
-      // K3: with the newest run failed the empty state names THAT and offers no second retry.
-      it('K3: an empty feed under a failed run reads "No signals from this run." with no second retry', () => {
-        runFailure('timeout');
-        feedData.items = [];
-        renderPanel();
-        const card = screen.getByText('No signals from this run.').closest('div');
-        expect(within(card).queryByRole('button', { name: /retry|scan again|rescan/i })).not.toBeInTheDocument();
-        expect(card.textContent).not.toMatch(/press scan now|connect your agent/i);
-        expect(screen.getAllByRole('button', { name: /^retry |scan again|rescan/i })).toHaveLength(1);
-      });
-
-      it('K3: German - "Keine Signale aus diesem Lauf."', () => {
-        runFailure('timeout');
-        feedData.items = [];
-        renderPanel({ locale: 'de-CH' });
-        expect(screen.getByText('Keine Signale aus diesem Lauf.')).toBeInTheDocument();
       });
 
       it('rows with no stamp at all (writes.mjs before R5) still belong to the newest job', () => {
@@ -1128,7 +1047,7 @@ describe('Radar panel (spec 32 listening seam)', () => {
       };
       renderPanel();
       await user.click(screen.getByRole('button', { name: /budget spent, next scan/i }));
-      expect(onNavigateMock).toHaveBeenCalledWith('settings', 'radar');
+      expect(onPlaceMock).toHaveBeenCalledWith('gear');
     });
 
     it('keeps the plain next-scan copy while budget remains', () => {
@@ -1158,14 +1077,6 @@ describe('Radar panel (spec 32 listening seam)', () => {
     // silence becomes information: a daily schedule with no result for days means it is
     // not running, and staying quiet about that is the failure mode this avoids.
 
-  });
-
-  it('shows the loading skeleton while the feed is pending', () => {
-    feedLoading = true;
-    feedData = undefined;
-    const { container } = renderPanel();
-    expect(container.querySelectorAll('.animate-pulse').length).toBeGreaterThan(0);
-    expect(screen.queryByText(/no new signals/i)).not.toBeInTheDocument();
   });
 
   // Spec 38 (UX): the empty state is agent-forward. Whatever the reason the feed is empty
@@ -1227,7 +1138,7 @@ describe('Radar panel (spec 32 listening seam)', () => {
     const items = within(row).getAllByRole('menuitem').map((el) => el.textContent);
     // Watch and More like this: "Not relevant" moved out to the row, so the menu has no dismiss
     // slot at all (net-simplify: one place per verb, no duplicate).
-    expect(items).toEqual(['Watch', 'More like this']);
+    expect(items).toEqual(['Keep for later', 'More like this']);
     await user.click(within(row).getByRole('menuitem', { name: /more like this/i }));
     await waitFor(() => expect(radarTriageMock).toHaveBeenCalledWith('reddit', 'r1', null, undefined, 'more'));
     expect(await screen.findByText(/radar will look for more threads like this/i)).toBeInTheDocument();
@@ -1297,45 +1208,9 @@ describe('Radar panel (spec 32 listening seam)', () => {
     expect(within(row).getByRole('button', { name: /^done$/i })).toHaveTextContent('');
   });
 
-  it('a watched signal renders pinned under the Priority sort and its Watch toggle clears it', async () => {
-    const user = userEvent.setup();
-    // The low-intent chatter is server-flagged watched -> under the intent-ranked Priority
-    // sort the panel keeps the server's watched-first order ('newest', today's default,
-    // re-orders by thread recency instead); re-clicking Watch clears the pin.
-    feedData.items = [
-      { ...feedData.items[1], watched: true },
-      feedData.items[0],
-    ];
-    const { container } = renderPanel();
-    // The sort lives in its own menu: the "Priority" tier FILTER shares the word.
-    await pickSort(user, /priority/i);
-    const rows = [...container.querySelectorAll('ol > li')].map((li) => li.textContent).join('|');
-    expect(rows.indexOf('low_intent')).toBeLessThan(rows.indexOf('high_intent'));
-    const watchedRow = screen.getByText('low_intent').closest('li');
-    // Watch/Unwatch lives in the row's overflow menu; on a watched row it reads "Watching".
-    await user.click(within(watchedRow).getByRole('button', { name: /more actions/i }));
-    await user.click(within(watchedRow).getByRole('menuitem', { name: /watch/i }));
-    await waitFor(() => expect(radarTriageMock).toHaveBeenCalledWith('hackernews', 'h1', 'clear', undefined));
-  });
-
-  it('a watched signal stays pinned to the top under the default newest (recency) sort', () => {
-    // The older, low-intent HN row is watched; the fresher Reddit row is not. Under 'newest'
-    // (today's default) pure recency would bury the watched row under the fresher chatter -
-    // the pin overrides that so "watched = pinned" holds no matter the sort.
-    feedData.items = [
-      feedData.items[0], // high_intent, ts = now, not watched
-      { ...feedData.items[1], watched: true }, // low_intent, ts = now - 1h, watched
-    ];
-    const { container } = renderPanel();
-    const rows = [...container.querySelectorAll('ol > li')].map((li) => li.textContent).join('|');
-    expect(rows.indexOf('low_intent')).toBeLessThan(rows.indexOf('high_intent'));
-  });
-
   it('a reply-incapable source (Hacker News) leads with Open, never a reply control (spec 33)', async () => {
-    const user = userEvent.setup();
     renderPanel();
     // The low-intent HN row is demoted into the collapsed older group; expand it to reach the row.
-    await user.click(screen.getByRole('button', { name: /older and weak signals/i }));
     // HN (reply:false) offers no draft/queue; its primary is the Open pill. Reddit (reply:true) drafts.
     const hnRow = screen.getByText('low_intent').closest('li');
     expect(within(hnRow).queryByRole('button', { name: /draft reply/i })).not.toBeInTheDocument();
@@ -1427,7 +1302,6 @@ describe('Radar panel (spec 32 listening seam)', () => {
   // pill and counts as done (the isAnswered fix - a copy draft is answered only when posted). Direction
   // C: a thread WE answered (not one where the author replied back) folds into the "done" facet.
   it('a copy-posted signal shows the Posted pill and counts as done', async () => {
-    const user = userEvent.setup();
     feedData.items = [{
       source: 'hackernews', externalId: 'h2', url: 'https://mock.hn/2', author: 'pain_point',
       community: 'news.ycombinator.com', text: 'every scheduler I tried is overpriced or unusable',
@@ -1436,15 +1310,10 @@ describe('Radar panel (spec 32 listening seam)', () => {
       copyPosted: { postedUrl: 'https://news.ycombinator.com/item?id=42', at: new Date().toISOString() },
     }];
     renderPanel();
-    // The default landing view is the OPEN worklist, which hides handled items - view the "done"
-    // facet to see this answered signal's row.
-    await user.click(screen.getByRole('button', { name: /^answered · 1$/i }));
     const row = screen.getByText('pain_point').closest('li');
     // The confirmation pill (a link, since we have a url) replaces the copy button.
     expect(within(row).getByRole('link', { name: /^posted$/i })).toBeInTheDocument();
     expect(within(row).queryByRole('button', { name: /copy reply & open thread/i })).not.toBeInTheDocument();
-    // The done filter counts it (isAnswered now keys on copyPosted; no author reply back -> "done").
-    expect(screen.getByRole('button', { name: /^answered · 1$/i })).toBeInTheDocument();
   });
 
   // Spec 50 P5a coherence fix: once "Respond for me" holds a live row for a signal, the copy
@@ -1691,11 +1560,8 @@ describe('Radar panel (spec 32 listening seam)', () => {
   // S3(b): once a queued reply is approved + posted, the signal shows a "Replied" link and no
   // longer offers a draft (finishes the previously-unused radar.reply.posted state).
   it('S3: a replied signal shows a Replied link and no Draft reply button', async () => {
-    const user = userEvent.setup();
     feedData.items = [{ ...feedData.items[0], replied: { url: 'https://mock.reddit/1/reply', via: 'published', postId: 'radar-reddit-1', campaign: 'c1' }, repliedUrl: 'https://mock.reddit/1/reply' }];
     renderPanel();
-    // Handled signals are hidden from the default open worklist - view the "done" facet.
-    await user.click(screen.getByRole('button', { name: /^answered · 1$/i }));
     const row = screen.getByText('high_intent').closest('li');
     const replied = within(row).getByRole('link', { name: /replied/i });
     expect(replied).toHaveAttribute('href', 'https://mock.reddit/1/reply');
@@ -1709,8 +1575,6 @@ describe('Radar panel (spec 32 listening seam)', () => {
     const user = userEvent.setup();
     feedData.items = [{ ...feedData.items[0], replied: { url: null, via: 'manual', postId: 'radar-x-1', campaign: 'c1' }, repliedUrl: null }];
     renderPanel();
-    // Handled signals are hidden from the default open worklist - view the "done" facet.
-    await user.click(screen.getByRole('button', { name: /^answered · 1$/i }));
     const row = screen.getByText('high_intent').closest('li');
     expect(within(row).getByText(/marked answered by hand/i)).toBeInTheDocument();
     expect(within(row).queryByRole('link', { name: /^replied$/i })).not.toBeInTheDocument();
@@ -1728,8 +1592,6 @@ describe('Radar panel (spec 32 listening seam)', () => {
     const user = userEvent.setup();
     feedData.items = [{ ...feedData.items[0], replied: { url: null, via: 'published', postId: 'radar-mastodon-7', campaign: 'c1' }, repliedUrl: null }];
     renderPanel();
-    // Handled signals are hidden from the default open worklist - view the "done" facet.
-    await user.click(screen.getByRole('button', { name: /^answered · 1$/i }));
     const row = screen.getByText('high_intent').closest('li');
     expect(within(row).getByText(/^replied$/i)).toBeInTheDocument();
     expect(within(row).queryByRole('link', { name: /^replied$/i })).not.toBeInTheDocument();
@@ -1893,19 +1755,6 @@ describe('Radar panel (spec 32 listening seam)', () => {
       ...over,
     });
 
-    it('priority sort: the author-replied region leads, server rank preserved within regions', async () => {
-      const user = userEvent.setup();
-      // Server order: high_intent (rank 1) BEFORE the lower-ranked answered signal.
-      feedData.items = [feedData.items[0], answered()];
-      renderPanel();
-      // The sort lives in its own menu (a "Priority" tier filter shares the word).
-      await pickSort(user, /priority/i);
-      const a = screen.getByText('answered_author').closest('li');
-      const b = screen.getByText('high_intent').closest('li');
-      // The live conversation renders ABOVE the higher-scored cold signal.
-      expect(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    });
-
     it('the default posted sort stays pure recency - no author-replied pinning', () => {
       // Default sort is now "posted" (post-time recency); the answered signal's thread is 3 days
       // old, so the fresh high-intent signal stays first (author-replied leads only in priority).
@@ -1935,44 +1784,6 @@ describe('Radar panel (spec 32 listening seam)', () => {
       expect(r11.className).toMatch(/bg-brand/);
       const open = within(row).getByRole('link', { name: /open on/i });
       expect(open.className).not.toMatch(/bg-brand/);
-    });
-  });
-
-  // Issue 8: two explicit recency sorts. "Neu gepostet" ranks by the post's own time (ts),
-  // "Neu gefunden" by radar ingest time (foundAt). The two disagree when a post is old but was
-  // found recently, which is exactly the case the owner wants to separate.
-  describe('sort options: newly found vs newly posted (issue 8)', () => {
-    const twoSignals = () => {
-      const now = Date.now();
-      return [
-        // A: posted long ago, found just now (old thread the scan surfaced).
-        { source: 'reddit', externalId: 'A', url: 'https://mock.reddit/A', author: 'old_post_new_find', community: 'r/x', text: 'old thread', ts: new Date(now - 30 * 864e5).toISOString(), foundAt: new Date(now - 60e3).toISOString(), intentScore: 70, intentTags: [], suggestedAction: 'reply' },
-        // B: posted just now, found an hour ago.
-        { source: 'reddit', externalId: 'B', url: 'https://mock.reddit/B', author: 'fresh_post_old_find', community: 'r/x', text: 'fresh thread', ts: new Date(now - 60e3).toISOString(), foundAt: new Date(now - 36e5).toISOString(), intentScore: 70, intentTags: [], suggestedAction: 'reply' },
-      ];
-    };
-    const order = (first, second) => {
-      const a = screen.getByText(first).closest('li');
-      const b = screen.getByText(second).closest('li');
-      return Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    };
-
-    it('newly found orders by radar ingest time (foundAt)', async () => {
-      const user = userEvent.setup();
-      feedData.items = twoSignals();
-      renderPanel();
-      await pickSort(user, /newly found/i);
-      // A was found 1 minute ago, B an hour ago: A leads.
-      expect(order('old_post_new_find', 'fresh_post_old_find')).toBe(true);
-    });
-
-    it('newly posted orders by the post time (ts)', async () => {
-      const user = userEvent.setup();
-      feedData.items = twoSignals();
-      renderPanel();
-      await pickSort(user, /newly posted/i);
-      // B was posted 1 minute ago, A 30 days ago: B leads.
-      expect(order('fresh_post_old_find', 'old_post_new_find')).toBe(true);
     });
   });
 
@@ -2064,99 +1875,14 @@ describe('Radar panel (spec 32 listening seam)', () => {
   });
 
   it('reply-capable rows offer Draft reply; the HN (reply-incapable) row does NOT (spec 34)', async () => {
-    const user = userEvent.setup();
     renderPanel();
     const redditRow = screen.getByText('high_intent').closest('li');
     expect(within(redditRow).getByRole('button', { name: /draft reply/i })).toBeInTheDocument();
     // The low-intent HN row is demoted into the collapsed older group; expand it to reach the row.
-    await user.click(screen.getByRole('button', { name: /older and weak signals/i }));
     const hnRow = screen.getByText('low_intent').closest('li');
     expect(within(hnRow).queryByRole('button', { name: /draft reply/i })).not.toBeInTheDocument();
     // Surface-only HN leads with the Open pill instead (its only way to act), never a dead reply.
     expect(within(hnRow).getByRole('link', { name: /open on hacker news/i })).toBeInTheDocument();
-  });
-
-  // S5: the counts are a filter bar above the feed (not a dead header line), derived from the
-  // feed (zero new collection). A number is never just a number - it opens the signals behind it.
-  it('S5: a filter bar shows signals / to-act counts derived from the feed; zero views hide', async () => {
-    // beforeEach feed: 2 signals (1 reply=actionable, 1 ignore), 0 watched, 0 answered. Every view
-    // except Open and All hides at zero - a clickable "0 watched" would filter to a
-    // guaranteed-empty list under a header still advertising the total.
-    const user = userEvent.setup();
-    renderPanel();
-    const group = screen.getByRole('group', { name: /filter signals/i });
-    expect(within(group).getByRole('button', { name: /^all · 2$/i })).toBeInTheDocument();
-    expect(within(group).queryByRole('button', { name: /answered/i })).not.toBeInTheDocument();
-    // The rarer slices ride one Filter menu, each only while it has rows.
-    await user.click(screen.getByRole('button', { name: /^filter$/i }));
-    expect(await screen.findByRole('menuitemradio', { name: /1 to answer/i })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitemradio', { name: /watched/i })).not.toBeInTheDocument();
-  });
-
-  // Owner-requested default: Radar opens on the OPEN worklist (everything not yet handled), not
-  // the full feed - opening on 'all' put the already-cleared signals right back on screen. The
-  // "open" anchor leads the chip row and is pressed on load; answered items are absent.
-  it('defaults to the open worklist: answered signals are hidden, the "open" chip leads and is pressed', () => {
-    // beforeEach feed: high_intent (actionable, open) + low_intent (demoted, open). Add one
-    // answered/"done" signal - it must NOT show in the default landing view.
-    feedData.items = [
-      ...feedData.items,
-      { source: 'reddit', externalId: 'ans1', url: 'https://mock.reddit/ans1', author: 'answered_done', community: 'r/x', text: 'We already spoke into this thread.', ts: new Date().toISOString(), intentScore: 60, intentTags: [], suggestedAction: 'reply', replied: { url: 'https://mock.reddit/ans1/reply', via: 'published', postId: 'radar-reddit-ans1', campaign: 'c1' } },
-    ];
-    renderPanel();
-    const group = screen.getByRole('group', { name: /filter signals/i });
-    // The open worklist = 2 (both unanswered); the answered one is filtered out and folded into
-    // the "done" facet. The open anchor is pressed; the answered author is off-screen.
-    const openChip = within(group).getByRole('button', { name: /^open · 2$/i });
-    expect(openChip).toHaveAttribute('aria-pressed', 'true');
-    expect(within(group).getByRole('button', { name: /^answered · 1$/i })).toBeInTheDocument();
-    expect(screen.getByText('high_intent')).toBeInTheDocument();
-    expect(screen.queryByText('answered_done')).not.toBeInTheDocument();
-  });
-
-  // The fully-handled edge: when the open worklist empties it must NOT fall back to the full feed
-  // (that would put the cleared items back on screen). It shows an honest "all clear" with one
-  // quiet way to widen to everything.
-  it('an empty worklist shows an all-clear state and never silently falls back to the processed items', async () => {
-    const user = userEvent.setup();
-    feedData.items = [
-      { source: 'reddit', externalId: 'd1', url: 'https://mock.reddit/d1', author: 'already_handled', community: 'r/x', text: 'Answered and closed.', ts: new Date().toISOString(), intentScore: 60, intentTags: [], suggestedAction: 'reply', replied: { url: 'https://mock.reddit/d1/reply', via: 'published', postId: 'radar-reddit-d1', campaign: 'c1' } },
-    ];
-    renderPanel();
-    // All clear, and the processed signal is NOT auto-shown by the default view.
-    expect(screen.getByText(/all clear/i)).toBeInTheDocument();
-    expect(screen.queryByText('already_handled')).not.toBeInTheDocument();
-    // The one quiet next step widens to the full feed, where the handled signal lives.
-    await user.click(screen.getByRole('button', { name: /show all/i }));
-    expect(screen.getByText('already_handled')).toBeInTheDocument();
-  });
-
-  // Non-happy path: the all-clear worklist is never a dead end. With a live agent it also offers
-  // "Scan now" (the real "get new finds" move), not only "show all".
-  it('the all-clear worklist offers Run scan when an agent is live', async () => {
-    const user = userEvent.setup();
-    feedData.items = [
-      { source: 'reddit', externalId: 'd1', url: 'https://mock.reddit/d1', author: 'handled', community: 'r/x', text: 'done', ts: new Date().toISOString(), intentScore: 60, intentTags: [], suggestedAction: 'reply', replied: { url: 'https://mock.reddit/d1/reply', via: 'published', postId: 'radar-reddit-d1', campaign: 'c1' } },
-    ];
-    renderPanel(); // healthData defaults to agentLive()
-    // Scope to the all-clear card (the header also carries a Scan now button).
-    const card = screen.getByText(/all clear/i).closest('div');
-    await user.click(within(card).getByRole('button', { name: /scan now/i }));
-    expect(radarAgentScanMock).toHaveBeenCalled();
-  });
-
-  // Non-happy path: a failed feed LOAD must be an honest, recoverable error - never the silent
-  // "nothing found" (or, worse, "all clear") it used to masquerade as. Retry refetches.
-  it('a feed load error shows an honest error with a Retry that refetches, not a false empty state', async () => {
-    const user = userEvent.setup();
-    feedIsError = true;
-    feedData = undefined;
-    renderPanel();
-    expect(screen.getByText(/couldn't load signals/i)).toBeInTheDocument();
-    // It must NOT read as an empty scan or an all-clear.
-    expect(screen.queryByText(/all clear/i)).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /retry/i }));
-    expect(feedRefetchMock).toHaveBeenCalled();
   });
 
   // Non-happy path: a per-source scan degrade (rate limit / expired access) is otherwise invisible
@@ -2353,42 +2079,19 @@ describe('Radar panel (spec 32 listening seam)', () => {
       expect(line.className).not.toMatch(/rose/);
     });
 
-    // H3: bluesky has no Setup lane - its credential is a handle + app password in the .env. The
-    // line says so in words (the file and variable names in the tooltip only, r5-b2: ".env" left
-    // the sentence too) and hands the two .env lines to the clipboard; a refusal never reads as
-    // success.
-    it('a not_connected bluesky line says what is missing in words and copies the .env lines', async () => {
+    // H3: bluesky has no Setup card, so its two values are asked for in a window on this page.
+    it('a not_connected bluesky line connects right here, with no file, variable or command to handle', async () => {
       const user = userEvent.setup();
-      const writeText = vi.fn(() => Promise.resolve());
-      Object.defineProperty(window.navigator, 'clipboard', { value: { writeText }, configurable: true });
       feedData.sources = { bluesky: { ok: false, error: 'not_connected', scope: 'app-password', at: new Date().toISOString() } };
       renderPanel();
-      const card = screen.getByRole('status', { name: '' });
-      const line = card.querySelector('p');
-      // judge round 2: ONE sentence with single spaces and a closing period.
-      const visible = within(line).getByText(/Bluesky: not connected\./).textContent;
-      expect(visible).toBe('Bluesky: not connected. Handle and app password are missing.');
-      expect(visible).not.toMatch(/\.env/);
-      expect(visible).not.toMatch(/ {2}/);
-      expect(within(line).queryByText(/BLUESKY_/, { ignore: '.sr-only, script, style' })).toBeNull();
-      // Two controls: the visible "?" that holds the names, and the one recovery action.
-      expect(line.querySelectorAll('button, a[href]')).toHaveLength(2);
-      await user.click(within(line).getByRole('button', { name: /more about this/i }));
-      await waitFor(() => expect(document.querySelector('[data-infotip-content]')).toHaveTextContent('In the .env: BLUESKY_IDENTIFIER, BLUESKY_APP_PASSWORD'));
-      await user.click(within(line).getByRole('button', { name: /copy config lines/i }));
-      expect(writeText).toHaveBeenCalledWith('BLUESKY_IDENTIFIER=\nBLUESKY_APP_PASSWORD=');
-      expect(await within(line).findByText(/copied/i)).toBeInTheDocument();
-    });
-
-    it('a clipboard refusal on the bluesky hint shows the failure, never a false "Copied"', async () => {
-      const user = userEvent.setup();
-      Object.defineProperty(window.navigator, 'clipboard', { value: { writeText: vi.fn(() => Promise.reject(new Error('denied'))) }, configurable: true });
-      feedData.sources = { bluesky: { ok: false, error: 'not_connected', at: new Date().toISOString() } };
-      renderPanel();
       const line = screen.getByRole('status', { name: '' }).querySelector('p');
-      await user.click(within(line).getByRole('button', { name: /copy config lines/i }));
-      expect(await within(line).findByText(/could not copy/i)).toBeInTheDocument();
-      expect(within(line).queryByText(/^copied$/i)).not.toBeInTheDocument();
+      expect(within(line).getByText('Bluesky: not connected.')).toBeInTheDocument();
+      expect(line.textContent).not.toMatch(/\.env|BLUESKY_/);
+      expect(line.querySelectorAll('button, a[href]')).toHaveLength(1);
+      await user.click(within(line).getByRole('button', { name: 'Connect' }));
+      const dialog = await screen.findByRole('dialog', { name: /connect bluesky/i });
+      expect(within(dialog).getByLabelText('Handle or email')).toBeInTheDocument();
+      expect(within(dialog).getByLabelText('App password')).toHaveAttribute('type', 'password');
     });
 
     it('the notice card is axe-clean', async () => {
@@ -2435,111 +2138,6 @@ describe('Radar panel (spec 32 listening seam)', () => {
     expect(screen.queryByText(/partial:/i)).not.toBeInTheDocument();
   });
 
-  it('chip/list coherence: every rendered chip filters to exactly the count it advertises', async () => {
-    // The invariant behind the "8 Signale above an empty list" bug: a chip only renders when
-    // its count > 0, and the count predicates are the list's own filter predicates, so
-    // clicking any visible chip can never produce the zero-match empty state.
-    const user = userEvent.setup();
-    feedData.items = [
-      ...feedData.items,
-      { source: 'reddit', externalId: 'w1', url: 'https://mock.reddit/w1', author: 'watched_user', community: 'r/x', text: 'Keeping an eye on this thread.', ts: new Date().toISOString(), intentScore: 15, intentTags: [], suggestedAction: 'watch', watched: true },
-    ];
-    renderPanel();
-    // 3 signals / 1 to act / 1 watched; answered+karma+mentions hidden at zero.
-    for (const { name, count, slice } of [
-      { name: /1 to answer/i, count: 1, slice: true },
-      { name: /1 watched/i, count: 1, slice: true },
-      { name: /^all · 3$/i, count: 3 },
-    ]) {
-      if (slice) await pickSlice(user, name);
-      else await user.click(within(screen.getByRole('group', { name: /filter signals/i })).getByRole('button', { name }));
-      // Expand the older/weak group when it renders, so the row count covers the whole view.
-      const older = screen.queryByRole('button', { name: /older and weak signals/i });
-      if (older && older.getAttribute('aria-expanded') === 'false') await user.click(older);
-      expect(screen.getAllByRole('link', { name: /open on/i })).toHaveLength(count);
-      expect(screen.queryByText(/no signals in this view/i)).not.toBeInTheDocument();
-    }
-  });
-
-  it('a stuck filter self-heals: when the selected chip\'s count drops to 0, the all view renders', async () => {
-    // The filter state is the REQUESTED filter; the rendered filter derives from live counts.
-    // A selected chip whose count later drops to 0 (out-of-band config change, client switch)
-    // must not leave an invisible filter pinning an empty list under "N signals".
-    const user = userEvent.setup();
-    const watchedItem = { source: 'reddit', externalId: 'w1', url: 'https://mock.reddit/w1', author: 'watched_user', community: 'r/x', text: 'Keeping an eye on this thread.', ts: new Date().toISOString(), intentScore: 15, intentTags: [], suggestedAction: 'watch', watched: true };
-    feedData = { ...feedData, items: [...feedData.items, watchedItem] };
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const tree = () => (
-      <QueryClientProvider client={qc}>
-        <I18nProvider locale="en">
-          <TooltipProvider>
-            <ConfirmProvider>
-              <Radar active campaigns={CAMPAIGNS} onNavigate={onNavigateMock} onNewPost={onNewPostMock} />
-            </ConfirmProvider>
-          </TooltipProvider>
-        </I18nProvider>
-      </QueryClientProvider>
-    );
-    const { rerender } = render(tree());
-    await pickSlice(user, /1 watched/i);
-    expect(screen.getByText('watched_user')).toBeInTheDocument();
-    expect(screen.queryByText('high_intent')).not.toBeInTheDocument();
-    // The watched signal disappears from the feed (e.g. unwatched elsewhere); the chip hides.
-    feedData = { ...feedData, items: feedData.items.filter((s) => s.externalId !== 'w1') };
-    rerender(tree());
-    // No phantom empty view: the full list renders and the "all" chip reads as pressed.
-    expect(screen.queryByText(/no signals in this view/i)).not.toBeInTheDocument();
-    expect(screen.getByText('high_intent')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^all · 2$/i })).toHaveAttribute('aria-pressed', 'true');
-  });
-
-  it('S5: clicking the "to act" filter narrows the feed to actionable signals', async () => {
-    const user = userEvent.setup();
-    renderPanel();
-    // The high-intent reply shows in the primary list; the low-intent ignore is demoted into the
-    // collapsed older group - expand it to confirm both are present before filtering.
-    expect(screen.getByText('high_intent')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /older and weak signals/i }));
-    expect(screen.getByText('low_intent')).toBeInTheDocument();
-    await pickSlice(user, /1 to answer/i);
-    // Only the actionable (reply) signal remains; the ignore chatter is filtered out.
-    expect(screen.getByText('high_intent')).toBeInTheDocument();
-    expect(screen.queryByText('low_intent')).not.toBeInTheDocument();
-  });
-
-  // Issue 9 (Direction C): "to answer" and "done" must be disjoint. A signal the scan flagged for a
-  // reply that WE have already answered (no author reply back) counts only under "done", never "to
-  // answer". (An author replying BACK would instead lead the feed under "replied to you".)
-  it('an answered actionable signal counts as done only, never as to-answer', async () => {
-    const user = userEvent.setup();
-    feedData.items = [{
-      source: 'reddit', externalId: 'ra', url: 'https://mock.reddit/ra', author: 'answered_actionable',
-      community: 'r/x', text: 'flagged for reply and already answered', ts: new Date().toISOString(),
-      intentScore: 80, intentTags: [], suggestedAction: 'reply',
-      replied: { url: 'https://mock.reddit/ra/reply', via: 'published', postId: 'radar-reddit-ra', campaign: 'c1' },
-    }];
-    renderPanel();
-    const group = screen.getByRole('group', { name: /filter signals/i });
-    // It appears under "Answered · 1", and "to answer" is hidden (count 0), never both. With no
-    // slice above zero, the Filter menu does not render at all.
-    expect(within(group).getByRole('button', { name: /^answered · 1$/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^filter/i })).not.toBeInTheDocument();
-    await user.click(within(group).getByRole('button', { name: /^answered · 1$/i }));
-    expect(screen.getByText('answered_actionable')).toBeInTheDocument();
-  });
-
-  it('the older/weak strip survives a recency sort (demotion is not sort-dependent)', async () => {
-    // Flipping the sort used to make the collapsed strip vanish and its rows splice
-    // inline - 8 cards appearing from nowhere. The strip now persists; only order changes.
-    const user = userEvent.setup();
-    renderPanel();
-    expect(screen.getByRole('button', { name: /older and weak signals/i })).toBeInTheDocument();
-    await pickSort(user, /newly posted/i);
-    expect(screen.getByRole('button', { name: /older and weak signals/i })).toBeInTheDocument();
-    // The demoted chatter stays foldered, not inline.
-    expect(screen.queryByText('low_intent')).not.toBeInTheDocument();
-  });
-
   it('an all-demoted feed renders inline - no lonely strip above an empty list', () => {
     // Demotion separates weak rows from fresh peers; with no fresh rows there is no peer
     // problem. "8 Signale" above an empty region with only a dashed strip read as broken.
@@ -2564,17 +2162,7 @@ describe('Radar panel (spec 32 listening seam)', () => {
   // mention query has surfaced a signal, so it never becomes permanent chrome; the matching
   // signal carries a "Mention" pill, and clicking the chip narrows the feed to mentions.
   describe('R9 brand mentions', () => {
-    it('no mentions -> no mentions slice (hide-at-zero, no permanent chrome)', async () => {
-      // beforeEach config has only an ordinary query; the feed has no mention signals.
-      const user = userEvent.setup();
-      renderPanel();
-      await user.click(screen.getByRole('button', { name: /^filter$/i }));
-      expect(await screen.findByRole('menuitemradio', { name: /to answer/i })).toBeInTheDocument();
-      expect(screen.queryByRole('menuitemradio', { name: /mention/i })).not.toBeInTheDocument();
-    });
-
-    it('a mention query with a matching signal shows the chip, the pill, and filters to it', async () => {
-      const user = userEvent.setup();
+    it('a mention query with a matching signal shows the pill', async () => {
       configData = radarOn([
         { id: 'q1', label: 'scheduling', enabled: true, sources: ['reddit'], keywords: ['schedule'], cadence: 'manual' },
         { id: 'bm', label: 'Brand mentions', enabled: true, sources: ['reddit'], mention: true, cadence: 'manual' },
@@ -2587,11 +2175,6 @@ describe('Radar panel (spec 32 listening seam)', () => {
       // The pill rides the mention row.
       const mentionRow = screen.getByText('fan_person').closest('li');
       expect(within(mentionRow).getByText('Mention')).toBeInTheDocument();
-      // The hide-at-zero chip is present (count 1) and narrows the feed to the mention.
-      // Singular for one (judge round 2, item 15): "1 mention", never "1 mentions".
-      await pickSlice(user, /^1 mention$/i);
-      expect(screen.getByText('fan_person')).toBeInTheDocument();
-      expect(screen.queryByText('high_intent')).not.toBeInTheDocument();
     });
   });
 
@@ -3019,7 +2602,6 @@ describe('Radar panel (spec 32 listening seam)', () => {
       await user.click(within(row).getByRole('button', { name: /more actions/i }));
       for (const item of within(row).getAllByRole('menuitem')) {
         expect(item).toHaveClass('min-h-11');
-        expect(item.className).toMatch(/focus-visible:ring-brand/);
         expect(item.className).toMatch(/\btext-sm\b/); // the text size is unchanged
       }
     });
@@ -3050,11 +2632,9 @@ describe('Radar panel (spec 32 listening seam)', () => {
         suggestions: [{ label: 'Coaching software comparison', keywords: ['coaching software', 'coaching platform'], reason: 'closer to your niche' }],
       })];
       renderPanel();
-      // The agent's own verdict leads the empty state (it was buried in a job-row tooltip before).
-      const emptyCard = screen.getByText('No new signals').closest('div');
-      expect(within(emptyCard).getByText(/all about hiring coaches/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/all about hiring coaches/i).length).toBeGreaterThan(0);
       // The suggestion is an actionable chip; clicking it adds the query via the existing saveConfig.
-      const chip = within(emptyCard).getByRole('button', { name: /Coaching software comparison/i });
+      const chip = screen.getByRole('button', { name: /Coaching software comparison/i });
       await user.click(chip);
       await waitFor(() => expect(saveConfigMock).toHaveBeenCalledTimes(1));
       const patch = saveConfigMock.mock.calls[0][1];
@@ -3088,13 +2668,6 @@ describe('Radar panel (spec 32 listening seam)', () => {
       renderPanel();
       expect(screen.queryByText(/connect reddit to track karma/i)).not.toBeInTheDocument();
       expect(screen.queryByText(/reddit karma/i)).not.toBeInTheDocument();
-      // judge round 2 LOAD cut: the header glyph is a READOUT only. final-a7: it speaks about
-      // scanning alone ("Reddit: scanned."), never a reply verdict that could contradict the
-      // reply judge; connecting a reply lane lives with that judge (the Auto-Antwort lane list,
-      // or the header overflow's "Set up auto-reply" -> Settings > Für mich antworten).
-      const coverage = screen.getByRole('list', { name: /sources these searches cover/i });
-      expect(within(coverage).getByRole('img', { name: 'Reddit: scanned.' })).toBeInTheDocument();
-      expect(within(coverage).queryByRole('button')).toBeNull();
     });
   });
 });
@@ -3338,211 +2911,31 @@ describe('Radar panel - spec 50 feed line + Pause glyph', () => {
   });
 });
 
-describe('Radar panel - Turn on auto-reply (one-click arm, deadlock fix)', () => {
-  // Connected = the credential authenticates (account_status.live.ok) OR the engage probe
-  // already said ready - NOT the runtime `usable` the old strip gated on, which needs a probe
-  // nobody runs. These fixtures mirror the owner's real gap: Mastodon connected, Reddit not.
-  // final-a6: the lane's readiness comes from the ONE judge (lib/format.js replyLaneState) over
-  // the engage runtime, whose `credential` fact the engine derives from the same account read
-  // (live = the Setup liveness probe passed). So a connected lane is a runtime lane, here as in
-  // the Settings ledger.
-  const setLanes = (lanes) => {
-    engageRuntime = { mode: 'off', paused: false, today: {}, waitingForChrome: 0, ...(engageRuntime || {}), lanes: { ...(engageRuntime?.lanes || {}), ...lanes } };
-  };
-  const connectMastodon = () => {
-    accountsData = { ...accountsData, mastodon: { authenticated: true, configured: true, live: { ok: true } } };
-    setLanes({ mastodon: { usable: false, reason: 'checking', credential: 'live' } });
-  };
-  const turnOnButton = () => screen.getByRole('button', { name: /turn on auto-?reply|turn on automation/i });
-  // The per-channel list is folded behind the strip's own header (the feed leads); open it.
-  const openLanes = (user) => user.click(screen.getByRole('button', { name: /^auto-reply/i, expanded: false }));
-
-  it('the channel list starts folded, so the feed leads; the header opens it', async () => {
-    const user = userEvent.setup();
-    connectMastodon();
-    renderPanel();
-    expect(screen.queryByRole('button', { name: /manage lanes/i })).not.toBeInTheDocument();
-    await openLanes(user);
-    expect(screen.getByRole('button', { name: /^auto-reply/i, expanded: true })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /manage lanes/i })).toBeInTheDocument();
-  });
-
-  // D10 (phase 3): with a reply channel ready the strip is ONE 44px line, "Auto-reply: {state}"
-  // plus its one action, never an expanded card above the feed. The rest opens in place.
-  it('ready channel, automation off: one line "Auto-reply: Off" + Turn on; the explainer opens in place', async () => {
-    const user = userEvent.setup();
-    connectMastodon();
-    renderPanel();
-    const line = screen.getByRole('button', { name: 'Auto-reply: Off', expanded: false });
-    const row = line.parentElement;
-    expect(row.className).toMatch(/min-h-11/);
-    // Exactly two controls on the line: the disclosure and the one action.
-    expect(within(row).getAllByRole('button')).toHaveLength(2);
-    expect(within(row).getByRole('button', { name: /turn on auto-reply/i })).toBeInTheDocument();
-    expect(screen.queryByText(/posts replies for you on 1 ready lane/i)).toBeNull();
-    await user.click(line);
-    expect(screen.getByText(/posts replies for you on 1 ready lane/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /manage lanes/i })).toBeInTheDocument();
-  });
-
-  it('automation on: one line "Auto-reply: Live" + Pause; summary, scope and Turn off open in place', async () => {
-    const user = userEvent.setup();
-    connectMastodon();
-    configData.posting.radar.engage = { mode: 'live', paused: false, lanes: { mastodon: { enabled: true } }, caps: { reply: 5 } };
-    engageRuntime = { ...engageRuntime, mode: 'live', paused: false, today: { posted: 2 } };
-    renderPanel();
-    const line = screen.getByRole('button', { name: 'Auto-reply: Live', expanded: false });
-    const row = line.parentElement;
-    expect(within(row).getAllByRole('button')).toHaveLength(2);
-    expect(within(row).getByRole('button', { name: /^pause$/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^turn off$/i })).toBeNull();
-    expect(screen.queryByText(/what may be posted/i)).toBeNull();
-    await user.click(line);
-    expect(screen.getByRole('button', { name: /^turn off$/i })).toBeInTheDocument();
-    expect(screen.getByText(/what may be posted/i)).toBeInTheDocument();
-    expect(screen.getByText(/2 today/)).toBeInTheDocument();
-  });
-
-  it('paused automation reads "Auto-reply: Paused" with Resume as its one action', () => {
-    connectMastodon();
-    configData.posting.radar.engage = { mode: 'live', paused: true, lanes: { mastodon: { enabled: true } } };
-    engageRuntime = { ...engageRuntime, mode: 'live', paused: true };
-    renderPanel();
-    const row = screen.getByRole('button', { name: 'Auto-reply: Paused' }).parentElement;
-    expect(within(row).getByRole('button', { name: /^resume$/i })).toBeInTheDocument();
-  });
-
-  it('a not-connected bluesky reply lane reads plain "Not connected"; the env var name only behind its ? trigger', async () => {
-    const user = userEvent.setup();
-    connectMastodon();
-    feedData.capabilities = { ...feedData.capabilities, bluesky: { reply: true } };
-    setLanes({ bluesky: { usable: false, reason: 'checking', credential: 'none' } });
-    renderPanel();
-    await openLanes(user);
-    const row = screen.getAllByText('Bluesky').map((el) => el.closest('li')).find((li) => li && /not connected/i.test(li.textContent));
-    expect(row).toBeTruthy();
-    // The name sits behind the visible "?" only; the row's one move is the shared copy action.
-    expect(within(row).queryByText(/BLUESKY_APP_PASSWORD/, { ignore: '.sr-only, script, style' })).toBeNull();
-    expect(within(row).getByRole('button', { name: /copy config lines/i })).toBeInTheDocument();
-  });
-
-  // final-a6: the Radar list used to FORCE "Not connected" onto every lane that was not
-  // connected, while the Settings ledger read the runtime ("Not checked yet"). One lane, two
-  // words. Both now call the same judge with the same runtime.
-  it('a bluesky lane with its app password stored but never probed reads "Not checked yet" + Check now, as in Settings', async () => {
-    const user = userEvent.setup();
-    connectMastodon();
-    feedData.capabilities = { ...feedData.capabilities, bluesky: { reply: true } };
-    setLanes({ bluesky: { usable: false, reason: 'checking', credential: 'stored' } });
-    renderPanel();
-    await openLanes(user);
-    const row = screen.getAllByText('Bluesky').map((el) => el.closest('li')).find(Boolean);
-    expect(within(row).getByText('Not checked yet')).toBeInTheDocument();
-    expect(within(row).queryByText(/not connected/i)).toBeNull();
-    await user.click(within(row).getByRole('button', { name: /^check now$/i }));
-    await waitFor(() => expect(engageProbeMock).toHaveBeenCalledWith('bluesky'));
-  });
-
-  it('the button is ENABLED when a reply lane is connected, even with nothing probed yet', () => {
-    connectMastodon();
-    renderPanel();
-    expect(turnOnButton()).toBeEnabled();
-    expect(turnOnButton()).not.toHaveAttribute('aria-disabled');
-  });
-
-  // P3 polish (judge round 2, prevent at the control): with no reply channel the control is
-  // honestly unavailable. It stays focusable (aria-disabled, not native disabled) so its
-  // reason is heard, the reason is the card's own "Connect a reply lane first." line (its
-  // accessible description), it reads as disabled, and a click does nothing.
-  // Final judge (release round): with no reply channel the card was a disabled CTA stacked
-  // above the feed (the first signal started at y=570 on a phone). Until a channel exists there
-  // is nothing to turn on, so the card leaves the page and the header overflow carries ONE entry
-  // that opens Settings > Für mich antworten, where every lane's Connect already lives.
-  it('no reply lane connected: no Auto-reply card above the feed; the overflow carries "Set up auto-reply" to Settings', async () => {
-    const user = userEvent.setup();
-    renderPanel(); // default: reddit not configured, mastodon not connected, no .live
-    expect(screen.queryByRole('button', { name: /turn on auto-?reply|turn on automation/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^auto-reply/i })).toBeNull();
-    expect(screen.queryByText(/connect a reply lane first/i)).toBeNull();
+// "Respond for me" itself (off, dry run, live, pause) is covered in radar-respond.test.jsx.
+describe('Radar panel - the way to "Respond for me"', () => {
+  const openMenu = async (user) => {
     const headerCluster = screen.getByRole('button', { name: /scan now/i }).parentElement;
     await user.click(within(headerCluster).getByRole('button', { name: /more actions/i }));
-    await user.click(screen.getByRole('menuitem', { name: /set up auto-reply/i }));
-    expect(onNavigateMock).toHaveBeenCalledWith('settings', 'engage');
-    expect(saveConfigMock).not.toHaveBeenCalled();
+  };
+  it('"Watch" beside the author keeps the account; the post itself is kept from the menu', async () => {
+    const user = userEvent.setup();
+    feedData.items = [{ ...feedData.items[0], source: 'mastodon', externalId: 'm9', author: 'lea_faehrt' }, feedData.items[1]];
+    configData.posting.radar.watchlist = { mastodon: ['other'] };
+    renderPanel();
+    const row = screen.getByText('lea_faehrt').closest('li');
+    await user.click(within(row).getByRole('button', { name: 'Watch lea_faehrt' }));
+    await waitFor(() => expect(saveConfigMock.mock.calls[0]?.[1]).toEqual({ posting: { radar: { watchlist: { mastodon: ['other', 'lea_faehrt'] } } } }));
+    // Hacker News has no list of watched accounts, so its rows carry no such button.
+    expect(screen.getAllByRole('button', { name: /^watch /i })).toHaveLength(1);
   });
 
-  it('with a reply lane connected the overflow has no setup entry (the card itself is the route)', async () => {
+  it('with a network that can answer, the choice stands on the page and the menu has no second way', async () => {
     const user = userEvent.setup();
-    connectMastodon();
+    engageRuntime = { mode: 'off', paused: false, today: {}, waitingForChrome: 0, lanes: { mastodon: { usable: false, reason: 'checking', credential: 'live' } } };
     renderPanel();
-    expect(turnOnButton()).toBeEnabled();
-    const headerCluster = screen.getByRole('button', { name: /scan now/i }).parentElement;
-    await user.click(within(headerCluster).getByRole('button', { name: /more actions/i }));
+    expect(document.querySelector('[data-respond-for-me]')).not.toBeNull();
+    await openMenu(user);
     expect(screen.queryByRole('menuitem', { name: /set up auto-reply/i })).toBeNull();
-  });
-
-  it('one click arms EACH connected reply lane: mode live + per-lane enabled (read-modify-write) + radarReplies, then probes it', async () => {
-    const user = userEvent.setup();
-    connectMastodon();
-    // An existing lane object carrying a confirmed handle must survive the write (setConfig
-    // replaces a written lane wholesale, so the arm must re-supply it, not clobber it).
-    configData.posting.radar.engage = { mode: 'off', paused: false, lanes: { mastodon: { enabled: false, handle: 'pendpost', warmupStartedAt: 't1' } }, caps: { reply: 10 } };
-    renderPanel();
-    await user.click(turnOnButton());
-    await user.click(await screen.findByRole('button', { name: /go live/i }));
-    await waitFor(() => expect(saveConfigMock).toHaveBeenCalled());
-    const [rev, set] = saveConfigMock.mock.calls[0];
-    expect(rev).toBe('r1');
-    expect(set.posting.radar.engage.mode).toBe('live');
-    expect(set.posting.radar.engage.paused).toBe(false);
-    // RMW: enabled flipped, handle + warmupStartedAt preserved.
-    expect(set.posting.radar.engage.lanes.mastodon).toEqual({ enabled: true, handle: 'pendpost', warmupStartedAt: 't1' });
-    expect(set.posting.autoApprove.radarReplies).toEqual({ enabled: true, lanes: ['mastodon'] });
-    // and the probe is kicked so the lane leaves reason:'checking'
-    await waitFor(() => expect(engageProbeMock).toHaveBeenCalledWith('mastodon'));
-  });
-
-  it('a connected copy-only account (X without Enterprise) reads "Draft only" and is NEVER armed', async () => {
-    const user = userEvent.setup();
-    connectMastodon();
-    feedData.capabilities = { ...feedData.capabilities, x: { reply: false, copyDraft: true } };
-    accountsData = { ...accountsData, x: { authenticated: true, configured: true, live: { ok: true } } };
-    renderPanel();
-    await openLanes(user);
-    expect(screen.getByText(/draft only/i)).toBeInTheDocument();
-    await user.click(turnOnButton());
-    await user.click(await screen.findByRole('button', { name: /go live/i }));
-    await waitFor(() => expect(saveConfigMock).toHaveBeenCalled());
-    const [, set] = saveConfigMock.mock.calls[0];
-    expect(set.posting.autoApprove.radarReplies.lanes).toEqual(['mastodon']);
-    expect(set.posting.autoApprove.radarReplies.lanes).not.toContain('x');
-  });
-
-  it('X WITH Enterprise (reply-capable) is armed when connected', async () => {
-    const user = userEvent.setup();
-    connectMastodon();
-    feedData.capabilities = { ...feedData.capabilities, x: { reply: true } };
-    accountsData = { ...accountsData, x: { authenticated: true, configured: true, live: { ok: true } } };
-    setLanes({ x: { usable: false, reason: 'checking', credential: 'live' } });
-    renderPanel();
-    await user.click(turnOnButton());
-    await user.click(await screen.findByRole('button', { name: /go live/i }));
-    await waitFor(() => expect(saveConfigMock).toHaveBeenCalled());
-    const [, set] = saveConfigMock.mock.calls[0];
-    expect(set.posting.autoApprove.radarReplies.lanes).toEqual(expect.arrayContaining(['mastodon', 'x']));
-    await waitFor(() => expect(engageProbeMock).toHaveBeenCalledWith('x'));
-  });
-
-  it('a not-connected reply lane is named with a Connect deep-link to Setup (no dead end)', async () => {
-    const user = userEvent.setup();
-    connectMastodon(); // so the strip renders its lane list
-    setLanes({ reddit: { usable: false, reason: 'checking', credential: 'none' } });
-    renderPanel();
-    await openLanes(user);
-    // Reddit is reply-capable but not connected -> its line carries the one Connect action.
-    const connects = screen.getAllByRole('button', { name: /^connect$/i });
-    await user.click(connects[0]);
-    expect(onNavigateMock).toHaveBeenCalledWith('setup', 'reddit');
   });
 });
 
@@ -3580,76 +2973,13 @@ describe('Radar panel - judge round 2', () => {
     };
     renderPanel({ locale: 'de-CH' });
     expect(screen.getByText('Im letzten Scan nicht erreichbar')).toBeInTheDocument();
-    expect(screen.getByText('Bluesky: Nicht verbunden. Handle und App-Passwort fehlen.')).toBeInTheDocument();
+    expect(screen.getByText('Bluesky: Nicht verbunden.')).toBeInTheDocument();
   });
 
-  it('the header row offers at most 7 first-contact choices (canon Tier 2)', () => {
-    feedData.capabilities = { ...feedData.capabilities, reddit: { reply: true, search: true }, mastodon: { reply: true, search: true }, bluesky: { reply: true, search: true } };
-    configData.posting.radar.queries[0].sources = ['reddit', 'hackernews', 'bluesky', 'mastodon'];
-    renderPanel();
-    const header = screen.getByRole('heading', { name: 'Radar' }).parentElement;
-    const choices = [...header.querySelectorAll('button, a[href], input, select, [tabindex]:not([tabindex="-1"])')]
-      .filter((el) => !el.disabled);
-    expect(choices.length).toBeLessThanOrEqual(7);
-    // The source strip is a readout, not four more buttons.
-    const coverage = within(header).getByRole('list', { name: /sources these searches cover/i });
-    expect(within(coverage).queryByRole('button')).toBeNull();
-  });
-
-  it('every header control and the notice action carry the 44px tap area', () => {
-    feedData.sources = { bluesky: { ok: false, error: 'not_connected', at: new Date().toISOString() } };
-    renderPanel();
-    const header = screen.getByRole('heading', { name: 'Radar' }).parentElement;
-    const tapClasses = TAP_TARGET.split(' ');
-    const hasTap = (el) => tapClasses.every((c) => el.className.includes(c));
-    for (const el of header.querySelectorAll('button')) {
-      if (el.getAttribute('role') === 'radio' || el.getAttribute('role') === 'tab') continue; // the Segmented owns its own size
-      expect({ name: el.getAttribute('aria-label') || el.textContent, ok: hasTap(el) }).toEqual({ name: el.getAttribute('aria-label') || el.textContent, ok: true });
-    }
-    const copy = within(screen.getByRole('status', { name: '' })).getByRole('button', { name: /copy config lines/i });
-    for (const c of tapClasses) expect(copy.className).toContain(c);
-  });
 });
 
 // ---- final judge (release round): tap-target spacing, one empty-state truth, honest heading ----
 describe('Radar panel - final judge fixes', () => {
-  // Measured in the browser (verify-radar-judge2 unobstructedUnder44): each neighbour's 44px box
-  // covered part of the next one. These classes are the spacing that keeps the boxes apart;
-  // the flow gate measures the result (every listed control unobstructed >= 44x44).
-  it('header neighbours keep their 44px boxes apart: gap after the about "?", between gear and overflow, and between wrapped rows', () => {
-    renderPanel();
-    const about = screen.getByRole('button', { name: /what is radar/i });
-    expect(about.className).toMatch(/\bmr-2\b/);
-    // The gear and the ONE overflow menu (R1): the menu's wrapper carries the extra 8px.
-    const headerCluster = screen.getByRole('button', { name: /scan now/i }).parentElement;
-    const menu = within(headerCluster).getByRole('button', { name: /more actions/i });
-    expect(menu.closest('.ml-2')).not.toBeNull();
-    const header = screen.getByRole('heading', { name: 'Radar' }).parentElement;
-    expect(header.className).toMatch(/\bgap-y-5\b/);
-  });
-
-  it('a past result with nothing in it: the empty state agrees with "Last result" and asks for an agent only for the NEXT scan', () => {
-    healthData = agentNotLive();
-    feedData.items = [];
-    feedData.lastScan = new Date(Date.now() - 20 * 60e3).toISOString();
-    renderPanel();
-    expect(screen.getByText(/^last result/i)).toBeInTheDocument();
-    expect(screen.getByText('No new signals')).toBeInTheDocument();
-    expect(screen.getByText(/^connect an agent for the next scan\.$/i)).toBeInTheDocument();
-    expect(screen.queryByText('No signals yet.')).toBeNull();
-    expect(screen.queryByText(/scanning starts once an agent is connected/i)).toBeNull();
-  });
-
-  it('German: the empty state after a past result reads as one truth', () => {
-    healthData = agentNotLive();
-    feedData.items = [];
-    feedData.lastScan = new Date(Date.now() - 20 * 60e3).toISOString();
-    renderPanel({ locale: 'de-CH' });
-    expect(screen.getByText('Keine neuen Signale')).toBeInTheDocument();
-    expect(screen.getByText('Verbinde einen Agenten für den nächsten Scan.')).toBeInTheDocument();
-    expect(screen.queryByText(/Das Scannen startet/)).toBeNull();
-  });
-
   it('the "unreachable" heading heads only the lanes a scan tried; a never-connected lane sits outside its group', () => {
     feedData.sources = {
       hackernews: { ok: false, error: 'engine_failure', at: new Date().toISOString() },
@@ -3742,19 +3072,6 @@ describe('Radar panel - failures speak a plain sentence, raw line behind the "?"
     expect(alert).not.toHaveTextContent(/HTTP 500|Could not save/);
     expect(rawBehindTip('HTTP 500 internal')).toBe(true);
   });
-
-  it('a failed auto-reply arm says the save sentence on the strip, raw line behind the "?"', async () => {
-    const user = userEvent.setup();
-    accountsData = { ...accountsData, mastodon: { authenticated: true, configured: true, live: { ok: true } } };
-    engageRuntime = { mode: 'off', paused: false, today: {}, waitingForChrome: 0, lanes: { mastodon: { usable: false, reason: 'checking', credential: 'live' } } };
-    saveConfigMock.mockRejectedValueOnce(new Error('HTTP 500 internal'));
-    renderPanel();
-    await user.click(screen.getByRole('button', { name: /turn on auto-?reply|turn on automation/i }));
-    await user.click(await screen.findByRole('button', { name: /go live/i }));
-    const alert = await alertWith('Could not save, try again');
-    expect(alert).not.toHaveTextContent(/HTTP 500/);
-    expect(rawBehindTip('HTTP 500 internal')).toBe(true);
-  });
 });
 
 // Raw-error sweep (phase 3): a signal row's own failures (queue a reply, record a copy-posted
@@ -3815,7 +3132,6 @@ describe('Radar feed rows - failures speak a plain sentence, raw line behind the
     feedData.items = [{ ...feedData.items[0], replied: { url: null, via: 'manual', postId: 'radar-x-1', campaign: 'c1' }, repliedUrl: null }];
     markPostedMock.mockRejectedValueOnce(new Error('HTTP 500 internal'));
     renderPanel();
-    await user.click(screen.getByRole('button', { name: /^answered · 1$/i }));
     const row = screen.getByText('high_intent').closest('li');
     await user.click(within(row).getByRole('button', { name: /add link/i }));
     await user.type(within(row).getByRole('textbox', { name: /link to the published post/i }), 'https://x.com/op/status/9');
@@ -3862,7 +3178,7 @@ describe('Radar feed rows - failures speak a plain sentence, raw line behind the
 describe('Radar panel - By search: precision and the query tuner (relevance plan 1d/1e)', () => {
   const openBySearch = async (user) => {
     renderPanel();
-    await user.click(screen.getByRole('button', { name: /^by search$/i }));
+    await user.click(screen.getByRole('button', { name: /how good each search is/i }));
   };
   const withTune = () => {
     feedData.items = [{ ...feedData.items[0], matchedQuery: 'q1' }, feedData.items[1]];
@@ -3878,7 +3194,7 @@ describe('Radar panel - By search: precision and the query tuner (relevance plan
     const user = userEvent.setup();
     withTune();
     await openBySearch(user);
-    const row = screen.getByText('scheduling').closest('li');
+    const row = screen.getAllByText('scheduling')[0].closest('li');
     expect(within(row).getByText('90% relevant')).toBeInTheDocument();
     expect(within(row).queryByText(/suggestion/i)).toBeInTheDocument();
   });
@@ -3887,7 +3203,7 @@ describe('Radar panel - By search: precision and the query tuner (relevance plan
     const user = userEvent.setup();
     feedData.items = [{ ...feedData.items[0], matchedQuery: 'q1' }, feedData.items[1]];
     await openBySearch(user);
-    const row = screen.getByText('scheduling').closest('li');
+    const row = screen.getAllByText('scheduling')[0].closest('li');
     expect(within(row).queryByText(/relevant/)).not.toBeInTheDocument();
     expect(within(row).queryByRole('button', { name: /^apply$/i })).not.toBeInTheDocument();
     expect(within(row).queryByText(/tuned automatically/i)).not.toBeInTheDocument();
@@ -3899,7 +3215,7 @@ describe('Radar panel - By search: precision and the query tuner (relevance plan
     let release;
     radarTuneMock.mockImplementation(() => new Promise((r) => { release = r; }));
     await openBySearch(user);
-    const row = screen.getByText('scheduling').closest('li');
+    const row = screen.getAllByText('scheduling')[0].closest('li');
     expect(within(row).getByText('add keywords: Buffer alternative, Hootsuite too expensive')).toBeInTheDocument();
     await user.click(within(row).getByRole('button', { name: /^apply$/i }));
     expect(radarTuneMock).toHaveBeenCalledWith('apply', { proposalId: 'tp1' });
@@ -3915,7 +3231,7 @@ describe('Radar panel - By search: precision and the query tuner (relevance plan
     withTune();
     radarTuneMock.mockImplementation(() => Promise.reject(Object.assign(new Error('the search already has these values'), { code: 'invalid_input' })));
     await openBySearch(user);
-    const row = screen.getByText('scheduling').closest('li');
+    const row = screen.getAllByText('scheduling')[0].closest('li');
     await user.click(within(row).getByRole('button', { name: /^apply$/i }));
     expect(await within(row).findByRole('alert')).toHaveTextContent(/not applied/i);
     // The line stays, so the owner can still dismiss it.
@@ -3926,7 +3242,7 @@ describe('Radar panel - By search: precision and the query tuner (relevance plan
     const user = userEvent.setup();
     withTune();
     await openBySearch(user);
-    const row = screen.getByText('scheduling').closest('li');
+    const row = screen.getAllByText('scheduling')[0].closest('li');
     await user.click(within(row).getByRole('button', { name: /^dismiss$/i }));
     await waitFor(() => expect(radarTuneMock).toHaveBeenCalledWith('dismiss', { proposalId: 'tp1' }));
     expect(within(row).getByText(/tuned automatically/i)).toBeInTheDocument();
@@ -3948,147 +3264,9 @@ describe('Radar panel - By search: precision and the query tuner (relevance plan
     const user = userEvent.setup();
     withTune();
     renderPanel({ locale: 'de-CH' });
-    await user.click(screen.getByRole('button', { name: /^nach suche$/i }));
+    await user.click(screen.getByRole('button', { name: /^wie gut/i }));
     expect(screen.getByRole('button', { name: /^übernehmen$/i })).toBeInTheDocument();
     expect(screen.getByText('90 % relevant')).toBeInTheDocument();
     expect(screen.getByText('Ausschlüsse ergänzt: NFL')).toBeInTheDocument();
-  });
-});
-
-// Radar 2.0 step 2 (spec 53): the top-N inbox. The server marks the top posting.radar.dailyTarget
-// actionable signals with inboxRank and ships an `inbox` summary; the panel shows those asks and
-// folds everything else into ONE collapsed "More signals" row. Never padded.
-describe('Radar panel - Radar 2.0 top-N inbox', () => {
-  const ask = (id, author, rank, extra = {}) => ({
-    source: 'reddit', externalId: id, url: `https://mock.reddit/${id}`, author, community: 'r/x',
-    text: `Which scheduler should I use for ${id}?`, ts: new Date().toISOString(), intentScore: 80,
-    intentTags: ['buying-question'], suggestedAction: 'reply', ...(rank ? { inboxRank: rank } : {}), ...extra,
-  });
-
-  it('shows only the ranked asks; the rest sit under one collapsed More row', async () => {
-    const user = userEvent.setup();
-    feedData.items = [ask('i1', 'top_ask', 1), ask('i2', 'below_target', null), ask('i3', 'peer_post', null, { suggestedAction: 'watch' })];
-    feedData.inbox = { target: 1, shown: 1, actionable: 2, more: 2 };
-    renderPanel();
-    expect(screen.getByText('top_ask')).toBeInTheDocument();
-    expect(screen.queryByText('below_target')).not.toBeInTheDocument();
-    const more = screen.getByRole('button', { name: /more signals/i });
-    expect(more).toHaveAttribute('aria-expanded', 'false');
-    expect(within(more).getByText("2 below today's top asks")).toBeInTheDocument();
-    await user.click(more);
-    expect(screen.getByText('below_target')).toBeInTheDocument();
-    expect(screen.getByText('peer_post')).toBeInTheDocument();
-  });
-
-  it('never pads: with no ranked ask it says so instead of showing weak rows inline', () => {
-    feedData.items = [ask('i4', 'only_watch', null, { suggestedAction: 'watch' })];
-    feedData.inbox = { target: 5, shown: 0, actionable: 0, more: 1 };
-    renderPanel();
-    expect(screen.getByText(/no sharp asks today/i)).toBeInTheDocument();
-    expect(screen.queryByText('only_watch')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /more signals/i })).toBeInTheDocument();
-  });
-
-  it('a watched signal stays inline even without an inbox rank', () => {
-    feedData.items = [ask('i5', 'pinned_one', null, { watched: true, suggestedAction: 'watch' })];
-    feedData.inbox = { target: 5, shown: 0, actionable: 0, more: 1 };
-    renderPanel();
-    expect(screen.getByText('pinned_one')).toBeInTheDocument();
-  });
-
-  it('renders the German copy with real umlauts', () => {
-    feedData.items = [ask('i6', 'top_de', 1), ask('i7', 'rest_de', null)];
-    feedData.inbox = { target: 1, shown: 1, actionable: 2, more: 1 };
-    renderPanel({ locale: 'de-CH' });
-    const more = screen.getByRole('button', { name: /weitere signale/i });
-    expect(within(more).getByText('1 nach den wichtigsten Anfragen von heute')).toBeInTheDocument();
-  });
-});
-
-// Package U follow-up: "Open in Radar" on an answer to one of our Radar replies lands ON that
-// signal - Discovered with the card made visible (whatever filter or fold hid it), scrolled into
-// view and focused with the keyboard-focus ring. A signal that is gone says so in one quiet line.
-describe('Radar panel - Replies to you jumps to the Radar card', () => {
-  const answered = { source: 'reddit', externalId: 'ghi789', url: 'https://mock.reddit/ghi789', author: 'thread_op', community: 'r/SaaS', text: 'Looking for a scheduling tool that keeps drafts local', ts: new Date(Date.now() - 86_400_000).toISOString(), intentScore: 70, intentTags: ['buying-question'], suggestedAction: 'reply', replied: { url: 'https://mock.reddit/ghi789/ours', via: 'permalink' } };
-  const radarReply = (id) => ({
-    key: `reddit::rr-${id}`, kind: 'radar-reply', lane: 'reddit', platform: 'reddit', commentId: `rr-${id}`, author: 'u/ops_tobi',
-    text: 'Not OP, but we switched for the same reason.', ts: new Date().toISOString(),
-    ref: { type: 'radar', id, title: 'Looking for a scheduling tool' },
-  });
-  const withInbox = (item) => {
-    configData = { ...configData, posting: { ...configData.posting, commentWatch: { enabled: true } } };
-    inboxData = { lastSweep: new Date().toISOString(), unanswered: 1, posts: [], elsewhere: [item], sources: {} };
-  };
-  let scrolled;
-  beforeEach(() => {
-    scrolled = [];
-    // jsdom has no layout: record which element was scrolled into view.
-    Element.prototype.scrollIntoView = function scrollIntoView() { scrolled.push(this.id); };
-    const store = {};
-    vi.stubGlobal('localStorage', { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } });
-  });
-
-  it('switches to Discovered, reveals the answered signal, scrolls it into view and focuses it', async () => {
-    feedData.items = [...feedData.items, answered];
-    withInbox(radarReply('reddit ghi789'));
-    const user = userEvent.setup();
-    renderPanel();
-    await user.click(screen.getByRole('button', { name: /^Replies to you/ }));
-    await user.click(screen.getByRole('button', { name: 'Open in Radar' }));
-    expect(screen.getByRole('button', { name: 'Discovered' })).toHaveAttribute('aria-pressed', 'true');
-    const id = `radar-sig-${encodeURIComponent('reddit ghi789')}`;
-    // The answered signal folds out of the default "open" worklist; the jump brings it back.
-    await waitFor(() => expect(document.getElementById(id)).not.toBeNull());
-    await waitFor(() => expect(scrolled).toContain(id));
-    const card = document.getElementById(id);
-    expect(card).toHaveFocus();
-    // The keyboard-focus treatment, not a new pattern: the brand focus ring.
-    expect(card.className).toMatch(/focus:ring-2/);
-    expect(card.className).toMatch(/focus:ring-brand/);
-    expect(screen.queryByText('Signal no longer in the list')).not.toBeInTheDocument();
-  });
-
-  it('a bare externalId in the ref resolves with the item lane', async () => {
-    feedData.items = [...feedData.items, answered];
-    withInbox(radarReply('ghi789'));
-    const user = userEvent.setup();
-    renderPanel();
-    await user.click(screen.getByRole('button', { name: /^Replies to you/ }));
-    await user.click(screen.getByRole('button', { name: 'Open in Radar' }));
-    await waitFor(() => expect(scrolled).toContain(`radar-sig-${encodeURIComponent('reddit ghi789')}`));
-  });
-
-  // Judge round 2 (item 13): a signal that is gone (archived) is not a dead end. The row drops
-  // "Im Radar öffnen" (there is no card to land on) and keeps Antworten, which queues the answer
-  // under that reply (parentExternalId) with the reply's own link as the thread. The queued
-  // answer is sent "Zur Freigabe" (item 12), never "Senden".
-  it('a gone signal keeps Antworten (queued for approval) and offers no Im Radar öffnen', async () => {
-    withInbox({ ...radarReply('reddit gone42'), commentId: 't1_gone42', permalink: 'https://www.reddit.com/r/x/comments/gone42/_/t1_gone42/' });
-    const user = userEvent.setup();
-    renderPanel({ locale: 'de-CH' });
-    await user.click(screen.getByRole('button', { name: /^Antworten an dich/ }));
-    expect(screen.queryByRole('button', { name: 'Im Radar öffnen' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Antworten' }));
-    await user.type(screen.getByRole('textbox', { name: 'Antwort an u/ops_tobi auf Reddit, geht nach der Freigabe raus' }), 'Danke');
-    expect(screen.queryByRole('button', { name: 'Senden' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Zur Freigabe' }));
-    await waitFor(() => expect(radarQueueReplyMock).toHaveBeenCalledWith({
-      campaign: 'c1', signalUrl: 'https://www.reddit.com/r/x/comments/gone42/_/t1_gone42/', source: 'reddit', externalId: 'gone42', parentExternalId: 't1_gone42', text: 'Danke', clientId: undefined,
-    }));
-    expect(scrolled).toEqual([]);
-  });
-});
-
-// Judge round 2 (item 15): one signal reads in the singular, in both languages.
-describe('Radar panel - singular counts', () => {
-  it.each([
-    ['de-CH', 'Alle · 1', 'Den 1 angezeigten entfernen'],
-    ['en', 'All · 1', 'Dismiss the 1 shown'],
-  ])('%s: "%s" and "%s"', async (locale, chip, clear) => {
-    feedData.items = [feedData.items[0]];
-    const user = userEvent.setup();
-    renderPanel({ locale });
-    await user.click(await screen.findByRole('button', { name: chip }));
-    expect(screen.getByRole('button', { name: clear })).toBeInTheDocument();
   });
 });

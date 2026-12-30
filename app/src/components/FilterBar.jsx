@@ -8,8 +8,8 @@
 //          Pausiert). Single-select; "Alle" is no status filter. A count respects the platform
 //          and type filters but never the status (it says what the tab WOULD show). It replaces
 //          the Status dropdown, which hid both the choice and the numbers behind a click.
-//   Row 2: the platforms as icon-only toggles (the name rides the tooltip and the accessible
-//          name), the Type dropdown, Zurücksetzen and the "?" legend.
+//   Row 2: the platforms as icon-only toggles (the name is the accessible
+//          name only), the Type dropdown, Zurücksetzen and the "?" legend.
 // A page without status (Activity, Published, Insights, Approvals' "To review") keeps one row.
 // On Approvals, which has no header card, the first row also carries the app chrome: the
 // drawer trigger leads it and the "..." menu closes it (`lead` / `trail`).
@@ -17,7 +17,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { ChevronDown, HelpCircle } from 'lucide-react';
 import { useIsPhone } from '../lib/useIsPhone.js';
 import { PLATFORM_META, StatusLegend } from './ui.jsx';
-import { Tip } from './ui/Tooltip.jsx';
 import { Popover, PopoverTrigger, PopoverContent, PopoverClose } from './ui/Popover.jsx';
 import { MultiSelectDropdown } from './ui/MultiSelectDropdown.jsx';
 import { TAP_TARGET, TAP_TARGET_Y } from './ui/recipes.js';
@@ -26,7 +25,7 @@ import { useT } from '../lib/i18n.js';
 
 // A status tab: a selection pill (round-full = state or selection, ui/recipes.js), the word and
 // its live count. The count is a separate span so the accessible name reads "Drafts 4".
-const TAB = 'inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand';
+const TAB = 'inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-bold transition';
 const TAB_ON = 'bg-brand text-white dark:bg-brand-light dark:text-zinc-900';
 const TAB_OFF = 'text-zinc-600 hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60';
 
@@ -44,7 +43,7 @@ function Legend({ extra = null }) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <button type="button" aria-label={t('statusLegend.title')} data-filter-legend="" className={`${TAP_TARGET} shrink-0 rounded-full p-1.5 text-zinc-600 transition hover:bg-zinc-200/60 hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200`}>
+        <button type="button" aria-label={t('statusLegend.title')} data-filter-legend="" className={`${TAP_TARGET} shrink-0 rounded-full p-1.5 text-zinc-600 transition hover:bg-zinc-200/60 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200`}>
           <HelpCircle size={14} aria-hidden="true" />
         </button>
       </PopoverTrigger>
@@ -120,7 +119,7 @@ function MoreTabs({ keys, value, counts, onPick }) {
               onClick={() => onPick(key)}
               aria-pressed={value === key}
               data-status-tab={key}
-              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${value === key ? 'bg-brand/10 text-brand dark:bg-brand-light/10 dark:text-brand-light' : 'hover:bg-zinc-200/60 dark:hover:bg-zinc-800/60'}`}
+              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-bold transition ${value === key ? 'bg-brand/10 text-brand dark:bg-brand-light/10 dark:text-brand-light' : 'hover:bg-zinc-200/60 dark:hover:bg-zinc-800/60'}`}
             >
               <span>{t(`filterBar.tab.${key}`)}</span>{' '}
               <Count n={counts[key]} />
@@ -227,28 +226,27 @@ function StatusRow({ value, counts = {}, onChange, helpExtra = null, lead = null
 // keyboard focus and while the platform is the filter: the button carries the brand colour
 // (PLATFORM_META color) and the glyph's zinc gives way to it (text-inherit). Pressed never
 // rests on colour alone: a raised white disk with a 2px ring, against the flat grey disk at
-// rest, and aria-pressed carries the state; the name rides aria-label and the tooltip.
+// rest, and aria-pressed carries the state; the name is the aria-label only.
+// The logos speak for themselves, so there is no tooltip (owner, 29.12.2026).
 function PlatformToggle({ platform, active, onToggle }) {
   const meta = PLATFORM_META[platform];
   if (!meta) return null;
   const Icon = meta.Icon;
   return (
-    <Tip label={meta.label}>
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-pressed={active}
-        aria-label={meta.label}
-        data-platform-toggle={platform}
-        className={`${TAP_TARGET} group inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${meta.color} ${
-          active
-            ? 'bg-white shadow-sm ring-2 ring-brand dark:bg-zinc-800 dark:ring-brand-light'
-            : 'bg-zinc-200/50 ring-1 ring-zinc-900/5 hover:bg-zinc-200 dark:bg-zinc-800/50 dark:ring-white/10 dark:hover:bg-zinc-700/60'
-        }`}
-      >
-        <Icon size={13} className={active ? '' : 'text-zinc-500 group-hover:text-inherit group-focus-visible:text-inherit dark:text-zinc-400'} aria-hidden="true" />
-      </button>
-    </Tip>
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-pressed={active}
+      aria-label={meta.label}
+      data-platform-toggle={platform}
+      className={`${TAP_TARGET} group inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition ${meta.color} ${
+        active
+          ? 'bg-white shadow-sm ring-2 ring-brand dark:bg-zinc-800 dark:ring-brand-light'
+          : 'bg-zinc-200/50 ring-1 ring-zinc-900/5 hover:bg-zinc-200 dark:bg-zinc-800/50 dark:ring-white/10 dark:hover:bg-zinc-700/60'
+      }`}
+    >
+      <Icon size={13} className={active ? '' : 'text-zinc-500 group-hover:text-inherit group-focus-visible:text-inherit dark:text-zinc-400'} aria-hidden="true" />
+    </button>
   );
 }
 
@@ -289,7 +287,7 @@ export default function FilterBar({
         ) : null}
         {extra}
         {hasActive ? (
-          <button type="button" onClick={onReset} aria-label={t('app.filter.reset')} className={`${TAP_TARGET_Y} rounded-full px-2 py-1 text-[11px] font-bold text-zinc-600 transition hover:text-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-200`}>
+          <button type="button" onClick={onReset} aria-label={t('app.filter.reset')} className={`${TAP_TARGET_Y} rounded-full px-2 py-1 text-[11px] font-bold text-zinc-600 transition hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200`}>
             {t('app.filter.resetShort')}
           </button>
         ) : null}

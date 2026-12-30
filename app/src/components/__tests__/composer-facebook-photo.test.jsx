@@ -51,16 +51,16 @@ function renderComposer(post, locale) {
 const formatValues = () => optionValues(document.getElementById('composer-type'));
 
 describe('Composer: Facebook photo formats (issue #7)', () => {
-  it('offers Reel, Carousel and Image for a Facebook post', () => {
+  it('offers Text, Reel, Carousel and Image for a Facebook post', () => {
     renderComposer(fbPost('image'), 'en');
     const values = formatValues();
-    expect(values).toEqual(expect.arrayContaining(['reel', 'carousel', 'image']));
-    expect(values).not.toContain('text');
+    expect(values).toEqual(expect.arrayContaining(['text', 'reel', 'carousel', 'image']));
+    expect(values).not.toContain('video');
   });
 
   it('keeps the offer in de-CH', () => {
     renderComposer(fbPost('carousel', { media: { file: null, exists: true, url: null, cover: null, path: null, items: [] }, mediaItems: [{ path: '/tmp/assets/a.jpg' }, { path: '/tmp/assets/b.jpg' }], path: undefined }), 'de-CH');
-    expect(formatValues()).toEqual(expect.arrayContaining(['reel', 'carousel', 'image']));
+    expect(formatValues()).toEqual(expect.arrayContaining(['text', 'reel', 'carousel', 'image']));
     expect(screen.getByLabelText(/Format/i)).toBeInTheDocument();
   });
 });

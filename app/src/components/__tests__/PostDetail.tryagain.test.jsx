@@ -174,7 +174,7 @@ describe('PostDetail Try again on an unconfirmed Facebook publish', () => {
     await user.click(screen.getByRole('button', { name: /clear the block and publish/i }));
     const first = await screen.findByRole('dialog', { name: /try again\?/i });
     await user.click(within(first).getByRole('button', { name: /try again/i }));
-    const second = await screen.findByText(/publishes the post again without checking the Page/i);
+    const second = await screen.findByText(/publishes the post again without checking/i);
     expect(second).toBeInTheDocument();
     expect(screen.queryByText(/natively scheduled/i)).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /continue/i }));

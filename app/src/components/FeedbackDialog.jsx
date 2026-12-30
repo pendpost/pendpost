@@ -1,3 +1,4 @@
+import { isNewVersion, startUpdate } from './UpdateToast.jsx';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
@@ -22,7 +23,7 @@ import { buildFeedbackTarget, FEEDBACK_EMAIL } from '../lib/feedback.js';
 // body to the recent release notes (no second dialog on top) and back.
 
 // Mirrors the button/field tokens used across the dialogs (ui/confirm.jsx).
-const BTN = 'rounded-xl px-3 py-1.5 text-sm font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand';
+const BTN = 'rounded-xl px-3 py-1.5 text-sm font-bold transition';
 const BTN_GHOST = `${BTN} text-zinc-600 hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-700/60`;
 const BTN_BRAND = `${BTN} bg-brand text-white dark:bg-brand-light dark:text-zinc-900`;
 const BTN_DISABLED = `${BTN} cursor-not-allowed bg-zinc-200 text-zinc-500 dark:bg-zinc-700 dark:text-zinc-400`;
@@ -50,6 +51,10 @@ export default function FeedbackDialog({ onClose }) {
   // update toast's own poll (same key), without a second poll of its own.
   const { data: updateStatus } = useQuery({ queryKey: ['dashboard-update'], enabled: false });
   const commit = typeof updateStatus?.update?.running?.commit === 'string' ? updateStatus.update.running.commit.slice(0, 7) : undefined;
+  // A change of the same version shows no notice (UpdateToast). It waits here, beside the
+  // version, with a new version whose notice was closed.
+  const update = updateStatus?.update;
+  const updateWaits = Boolean(update?.available && update?.canApply && !update?.quiet && !update?.state);
   // "Show me" in the notes: close this dialog, then jump to the spot.
   const go = (key) => { onClose(); jumpToSpot(key); };
 
@@ -74,7 +79,7 @@ export default function FeedbackDialog({ onClose }) {
               type="button"
               onClick={() => setView('form')}
               aria-label={t('whatsNew.back')}
-              className="-ml-1.5 rounded-full p-1.5 text-zinc-500 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60"
+              className="-ml-1.5 rounded-full p-1.5 text-zinc-500 transition hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:bg-zinc-700/60"
             >
               <ArrowLeft size={18} aria-hidden="true" />
             </button>
@@ -144,9 +149,17 @@ export default function FeedbackDialog({ onClose }) {
           <p className="w-full text-xs text-zinc-500 sm:mr-auto sm:w-auto dark:text-zinc-400">
             <span className="tabular-nums" title={commit}>{t('whatsNew.versionLine', { version })}</span>
             {' '}
-            <button type="button" onClick={() => setView('news')} className={`rounded text-zinc-700 underline underline-offset-2 transition hover:text-zinc-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-300 dark:hover:text-white ${TAP_TARGET}`}>
+            <button type="button" onClick={() => setView('news')} className={`rounded text-zinc-700 underline underline-offset-2 transition hover:text-zinc-950 dark:text-zinc-300 dark:hover:text-white ${TAP_TARGET}`}>
               {t('whatsNew.open')}
             </button>
+            {updateWaits ? (
+              <>
+                {' · '}
+                <button type="button" onClick={() => { onClose(); startUpdate(); }} className={`rounded text-zinc-700 underline underline-offset-2 transition hover:text-zinc-950 dark:text-zinc-300 dark:hover:text-white ${TAP_TARGET}`}>
+                  {!isNewVersion(update) ? t('update.getSmall') : update.target?.version ? t('update.getVersion', { version: update.target.version }) : t('update.get')}
+                </button>
+              </>
+            ) : null}
           </p>
         ) : null}
         <button type="button" onClick={onClose} className={BTN_GHOST}>{t('feedback.cancel')}</button>

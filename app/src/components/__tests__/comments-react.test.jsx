@@ -5,6 +5,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { axeClean } from '../../test-utils/axe.js';
 import CommentsPanel from '../CommentsPanel.jsx';
 import { I18nProvider } from '../../lib/i18n.js';
+import { TooltipProvider } from '../ui/Tooltip.jsx';
+import { resetReplyDrafts } from '../../lib/replyDrafts.js';
+import { resetPendingActs } from '../../lib/pendingActs.js';
 
 // The per-row react control (spec 24) inside the spec-02 Comments panel. Spec 24 review #7
 // (the owner's net-simplify bar): a lane with SEVERAL reactions (linkedin's six, mastodon's
@@ -23,6 +26,13 @@ const reactMock = vi.fn(() => Promise.resolve({ ok: true, id: 'react-1', platfor
 
 vi.mock('../../lib/api.js', () => ({
   // R12: CommentRow now renders a HistoryChip, which reads useEngager. No record -> no chip.
+  useActiveClient: () => ({ activeClient: { id: 'alp', displayName: 'Alpenrad' }, activeClientId: 'alp' }),
+  useCommentInbox: () => ({ data: undefined }),
+  useSavedTexts: () => ({ data: { blocks: [], templates: [] } }),
+  saveSavedText: vi.fn(() => Promise.resolve({ ok: true })),
+  deleteSavedText: vi.fn(() => Promise.resolve({ ok: true })),
+  radarQueueReply: vi.fn(), replyToReview: vi.fn(), replyToInboundEvent: vi.fn(),
+  resolveInboxComment: vi.fn(() => Promise.resolve({ ok: true })), reopenInboxComment: vi.fn(() => Promise.resolve({ ok: true })),
   useEngager: () => ({ data: undefined }),
   unforgetEngager: vi.fn(() => Promise.resolve({ ok: true })),
   forgetEngager: vi.fn(() => Promise.resolve({ ok: true })),
@@ -33,6 +43,7 @@ vi.mock('../../lib/api.js', () => ({
   replyToComment: (...a) => replyMock(...a),
   moderateComment: (...a) => moderateMock(...a),
   reactToPost: (...a) => reactMock(...a),
+  lintText: () => Promise.resolve({ ok: true, clean: true, warnings: 0, findings: [] }),
 }));
 
 function renderPanel() {
@@ -42,7 +53,7 @@ function renderPanel() {
     ...render(
       <QueryClientProvider client={qc}>
         <I18nProvider locale="en">
-          <CommentsPanel campaign="c1" postId="p1" enabled />
+          <TooltipProvider><CommentsPanel campaign="c1" postId="p1" enabled /></TooltipProvider>
         </I18nProvider>
       </QueryClientProvider>,
     ),
@@ -50,6 +61,8 @@ function renderPanel() {
 }
 
 beforeEach(() => {
+  resetReplyDrafts();
+  resetPendingActs();
   refetchMock.mockClear();
   replyMock.mockClear();
   moderateMock.mockClear();
@@ -105,7 +118,7 @@ describe('CommentsPanel react control (spec 24)', () => {
     await user.click(fav);
     await waitFor(() => expect(reactMock).toHaveBeenCalledTimes(1));
     // (campaign, postId, commentId, reaction, platform, emoji, remove, authorPubkey)
-    expect(reactMock).toHaveBeenCalledWith('c1', 'p1', 'c-1', 'favourite', 'mastodon', undefined, false, 'mock_reader', undefined);
+    expect(reactMock).toHaveBeenCalledWith('c1', 'p1', 'c-1', 'favourite', 'mastodon', undefined, false, 'mock_reader', 'alp');
     expect(spy).toHaveBeenCalledWith({ queryKey: ['plans'] });
     expect(refetchMock).toHaveBeenCalled();
     // The active reaction shows the pressed state after success (the picker stays open).
@@ -121,7 +134,7 @@ describe('CommentsPanel react control (spec 24)', () => {
     // A second click on the ACTIVE reaction un-reacts (remove:true) and toggles it off.
     await user.click(screen.getByRole('button', { name: /^favourite$/i }));
     await waitFor(() => expect(reactMock).toHaveBeenCalledTimes(2));
-    expect(reactMock).toHaveBeenLastCalledWith('c1', 'p1', 'c-1', 'favourite', 'mastodon', undefined, true, 'mock_reader', undefined);
+    expect(reactMock).toHaveBeenLastCalledWith('c1', 'p1', 'c-1', 'favourite', 'mastodon', undefined, true, 'mock_reader', 'alp');
     await waitFor(() => expect(screen.getByRole('button', { name: /^favourite$/i })).toHaveAttribute('aria-pressed', 'false'));
   });
 
@@ -133,7 +146,7 @@ describe('CommentsPanel react control (spec 24)', () => {
     renderPanel();
     await user.click(screen.getByRole('button', { name: /^react$/i }));
     await waitFor(() => expect(reactMock).toHaveBeenCalledTimes(1));
-    expect(reactMock).toHaveBeenCalledWith('c1', 'p1', 'c-1', 'emoji', 'telegram', '👍', false, 'mock_reader', undefined);
+    expect(reactMock).toHaveBeenCalledWith('c1', 'p1', 'c-1', 'emoji', 'telegram', '👍', false, 'mock_reader', 'alp');
   });
 
   it('surfaces an inline error when the reaction fails (never a silent success)', async () => {

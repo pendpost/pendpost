@@ -45,14 +45,19 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveMode, isMockableCommand, platformEnabled } from '../lib/mode.mjs';
 import { enforceCeremonyClient } from '../lib/cli-client.mjs';
+import { readCounts } from '../lib/follower-count.mjs';
 import { handOffAfterCeremony } from '../lib/cli-cloud-handoff.mjs';
 import { runMockCommand } from '../lib/drivers/mock-driver.mjs';
 import { isCarouselPost, carouselItems, carouselItemKind, carouselBlocker, carouselBlockRow, carouselUnsupported } from '../lib/carousel.mjs';
 import { captionBlocker, captionBlockRow } from '../lib/caption.mjs';
 import { avSyncBlocker, avSyncBlockRow, probeMedia, findCoverSibling, cutVideo } from '../lib/assets.mjs';
 import { effectivePublicUrl, effectiveSlideUrl, classifyMediaProbe, probeMediaUrl, deadMediaUrlDiagnosis } from '../lib/public-media.mjs';
-import { recordAttempt } from '../lib/publish-hold.mjs';
-import { FACEBOOK_PHOTO_TYPES, fbPhotoFileProblem, storyLanesFor, STORY_MAX_SECONDS } from '../lib/capabilities.mjs';
+import { holdStops, recordAttempt } from '../lib/publish-hold.mjs';
+import { publishContainer } from '../lib/ig-publish.mjs';
+import { IG_NAME_REFUSED, hasIgPeople, namedContainer, readCoauthors, withIgPeople } from '../lib/ig-people.mjs';
+import { heldBetas } from '../lib/plans.mjs';
+import { betaOffMessage } from '../lib/network-betas.mjs';
+import { laneCaption, FACEBOOK_PHOTO_TYPES, fbPhotoFileProblem, storyLanesFor, STORY_MAX_SECONDS } from '../lib/capabilities.mjs';
 import { envPath, describeFetchFailure } from '../lib/util.mjs';
 import { resolveCredential } from '../lib/cli-prompt.mjs';
 
@@ -134,6 +139,19 @@ function metaRetriable(payload) {
   return typeof di?.retriable === 'boolean' ? di.retriable : undefined;
 }
 
+// A bare network throw says only "fetch failed" and keeps the reason (no name lookup, connection
+// reset) on its cause. Write the reason into the message, the way the other engines do, so a
+// post that failed because this computer was offline says so. The error stays the same object:
+// callers read its cause, and "fetch failed" still leads the message (isTransientFailure).
+async function namedFetch(url, init) {
+  try {
+    return await fetch(url, init);
+  } catch (e) {
+    if (e instanceof Error && e.message === 'fetch failed') e.message = describeFetchFailure(e);
+    throw e;
+  }
+}
+
 async function graph(method, pathname, params = {}, { base = GRAPH, form = null } = {}) {
   const url = new URL(`${base}${pathname}`);
   let body;
@@ -145,7 +163,7 @@ async function graph(method, pathname, params = {}, { base = GRAPH, form = null 
   } else {
     body = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]));
   }
-  const res = await fetch(url, { method, body });
+  const res = await namedFetch(url, { method, body });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data.error) {
     const e = data.error || {};
@@ -255,7 +273,7 @@ async function fbReelState(videoId, pageToken, pageId = readEnv('META_PAGE_ID'))
 // paths cannot drift. `label` names the step in the error ("FB reel rupload <id>").
 async function fbRuploadVideo(uploadUrl, pageToken, mediaPath, label) {
   const buf = fs.readFileSync(mediaPath);
-  const upRes = await fetch(uploadUrl, {
+  const upRes = await namedFetch(uploadUrl, {
     method: 'POST',
     headers: {
       Authorization: `OAuth ${pageToken}`,
@@ -352,6 +370,10 @@ const FB_PHOTO_MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'im
 function isFbPhotoPost(post) {
   return FACEBOOK_PHOTO_TYPES.includes(post?.type);
 }
+
+// A text post: POST /{page-id}/feed with message and, when the post has one, link. Facebook
+// builds the link card itself. Same markers, checks and fence (fbPostId) as a photo post.
+const isFbTextPost = (post) => post?.type === 'text';
 
 // Run one Graph step and name it on failure, so a failed row says WHICH step dropped
 // ("FB photo upload 2/3 (b.jpg): ..."). A Graph rejection keeps every structured field
@@ -457,7 +479,7 @@ async function runPublishingCall(step, call) {
 // it but cannot be singled out is AMBIGUOUS and never adopts (the caller parks it).
 //   - author: the Page's own posts only (GET /{page-id}/posts, plus from.id === page id);
 //   - caption: an empty caption can identify nothing, so it never adopts;
-//   - shape: a single photo is a `photo` attachment, an album an `album` with exactly the
+//   - shape: a text post has no photo, album or video; a single photo is a `photo` attachment, an album an `album` with exactly the
 //     photo count attached; a candidate whose shape cannot be read is ambiguous;
 //   - time: created at/after the attempt (minus clock skew);
 //   - count: exactly one candidate, never two.
@@ -475,8 +497,10 @@ function requireCaption(caption) {
 
 // 'match' | 'mismatch' | 'unknown' for a candidate's attachment shape.
 function photoShapeOf(post, photoCount) {
-  if (!Number.isInteger(photoCount) || photoCount < 1) return 'match';
+  if (!Number.isInteger(photoCount) || photoCount < 0) return 'match';
   const att = post && post.attachments && Array.isArray(post.attachments.data) ? post.attachments.data[0] : null;
+  // A text post carries nothing or its link card, never an uploaded photo or video.
+  if (photoCount === 0) return att && /^(photo|album|video_inline|video_autoplay|cover_photo|profile_media)$/.test(att.type) ? 'mismatch' : 'match';
   if (!att || !att.type) return 'unknown';
   if (photoCount === 1) return att.type === 'photo' ? 'match' : 'mismatch';
   if (att.type !== 'album') return 'mismatch';
@@ -644,6 +668,23 @@ export async function publishFacebookPhotos(pageId, pageToken, photoPaths, { cap
   return { postId: String(res.id), photoIds };
 }
 
+// The text twin of publishFacebookPhotos. Returns { postId }.
+export async function publishFacebookText(pageId, pageToken, { caption = '', link = '', scheduledAt = null, markIntent = async () => {} } = {}) {
+  const text = String(caption || '');
+  const url = String(link || '').trim();
+  const params = { access_token: pageToken };
+  if (text) params.message = text;
+  if (url) params.link = url;
+  if (scheduledAt) {
+    params.published = 'false';
+    params.scheduled_publish_time = unixSeconds(scheduledAt);
+    params.unpublished_content_type = 'SCHEDULED';
+  }
+  await markIntent({ at: new Date().toISOString(), kind: 'text', caption: text, photoCount: 0, ...(scheduledAt ? { scheduledAt } : {}) });
+  const res = await runPublishingCall('FB text post', () => graph('POST', `/${pageId}/feed`, params));
+  return { postId: String(res.id) };
+}
+
 // The live permalink of a Page post, read back right after publishing so the result row
 // carries it (verify re-reads it later as the authoritative record). Best-effort: null on
 // any error, the publish stands either way.
@@ -662,6 +703,12 @@ async function fbPermalink(postId, pageToken) {
 // refusal (invalid_carousel / unsupported / invalid_media) parks on the first strike since
 // only an edit fixes it; media_missing rides the normal cap (a render may still be syncing).
 function fbPhotoPreflight(plan, post) {
+  if (isFbTextPost(post)) {
+    const link = String(post.link || '').trim();
+    if (!link && !String(laneCaption(post, 'facebook')).trim()) return { block: { errorCode: 'invalid_input', errorMessage: 'Facebook needs text or a link' } };
+    if (link && !/^https?:\/\/\S+$/i.test(link)) return { block: { errorCode: 'invalid_input', errorMessage: 'the link must be a full web address (https://...)' } };
+    return { photos: [] };
+  }
   let photos;
   if (post.type === 'carousel') {
     const items = carouselItems(post);
@@ -722,7 +769,7 @@ function loadPlan(planPath) {
 
 // Engine-owned fields; everything else (caption, schedule, approval, cover)
 // belongs to the owner/pendpost and must survive concurrent edits.
-const ENGINE_OWNED_FIELDS = ['fbPostId', 'fbReelId', 'igMediaId', 'igStoryId', 'fbStoryId', 'liPostId', 'ytVideoId', 'status', 'postedAt', 'attempts', 'publishHold', 'publishRetry', 'fbPublishPending'];
+const ENGINE_OWNED_FIELDS = ['fbPostId', 'fbReelId', 'igMediaId', 'igStoryId', 'fbStoryId', 'liPostId', 'ytVideoId', 'status', 'postedAt', 'attempts', 'publishHold', 'publishRetry', 'fbPublishPending', 'igPeopleResult', 'igCoauthors'];
 
 // mkdir lockfile next to the plan: retry 5x200ms, steal when stale (>15 min).
 async function withPlanLock(abs, fn) {
@@ -1089,11 +1136,11 @@ async function scheduleFacebookPost(post, pageId, pageToken, mediaPath, dryRun, 
     console.log(`[warn] ${post.id}: scheduledAt is more than 30 days out (FB maximum) - skipping FB half.`);
     return null;
   }
-  const caption = post.caption || post.title || '';
+  const caption = laneCaption(post, 'facebook') || post.title || '';
   // Issue #7: a photo post (type=image / type=carousel) schedules natively as a feed post
   // with temporary photos attached (publishFacebookPhotos). Before this branch the old
   // path uploaded EVERY local file to /videos, so a jpg would have gone up as a video.
-  if (isFbPhotoPost(post)) {
+  if (isFbPhotoPost(post) || isFbTextPost(post)) {
     const pre = fbPhotoPreflight(plan || { folder: '' }, post);
     if (pre.block) {
       console.log(`[warn] ${post.id}: ${pre.block.errorMessage} - skipping FB half.`);
@@ -1101,7 +1148,7 @@ async function scheduleFacebookPost(post, pageId, pageToken, mediaPath, dryRun, 
       return null;
     }
     if (dryRun) {
-      console.log(`[dry] ${post.id}: would schedule a FB ${post.type === 'carousel' ? `multi-photo post of ${pre.photos.length}` : 'photo post'} for ${post.scheduledAt}`);
+      console.log(`[dry] ${post.id}: would schedule a FB ${post.type === 'carousel' ? `multi-photo post of ${pre.photos.length}` : isFbTextPost(post) ? 'text post' : 'photo post'} for ${post.scheduledAt}`);
       return null;
     }
     // C2: an earlier attempt left a marker: settle, then look for the scheduled post first.
@@ -1110,7 +1157,9 @@ async function scheduleFacebookPost(post, pageId, pageToken, mediaPath, dryRun, 
       if (r.wait) throw pendingCheckError(null, `checking the Page after ${new Date(r.at + PUBLISH_SETTLE_MS).toISOString()}`);
       if (r.adopt) return r.adopt.id;
     }
-    const { postId } = await publishFacebookPhotos(pageId, pageToken, pre.photos, { caption, altText: post.altText || '', scheduledAt: post.scheduledAt, markIntent });
+    const { postId } = isFbTextPost(post)
+      ? await publishFacebookText(pageId, pageToken, { caption: laneCaption(post, 'facebook'), link: post.link, scheduledAt: post.scheduledAt, markIntent })
+      : await publishFacebookPhotos(pageId, pageToken, pre.photos, { caption, altText: post.altText || '', scheduledAt: post.scheduledAt, markIntent });
     return postId;
   }
   if (dryRun) {
@@ -1274,7 +1323,7 @@ async function storyVideoSource(mediaPath, postId) {
 // on a long one (~35s). Returns the media id.
 const publicHttpsUrl = (v) => (typeof v === 'string' && /^https:\/\/\S+$/i.test(v.trim()) ? v.trim() : null);
 
-async function publishIgStory(post, { igUserId, pageToken, video }) {
+async function publishIgStory(abs, post, { igUserId, pageToken, video }) {
   const params = { media_type: 'STORIES', access_token: pageToken };
   let uploadPath = null;
   if (post.type === 'image') {
@@ -1288,12 +1337,14 @@ async function publishIgStory(post, { igUserId, pageToken, video }) {
     if (videoUrl) params.video_url = videoUrl;
     else { params.upload_type = 'resumable'; uploadPath = video.path; }
   }
+  const make = async () => {
   console.log(`[info] ${post.id}: creating IG STORIES container${params.image_url ? ' from the public image URL' : params.video_url ? ' (video_url)' : ' (resumable)'}...`);
   const container = await graph('POST', `/${igUserId}/media`, params);
   if (uploadPath) await igResumableUpload(container.id, uploadPath, pageToken);
   await pollContainer(container.id, pageToken, params.video_url ? 10 * 60 * 1000 : undefined);
-  const media = await graph('POST', `/${igUserId}/media_publish`, { creation_id: container.id, access_token: pageToken });
-  return media.id;
+  return container.id;
+  };
+  return (await publishContainer({ abs, post, idField: 'igStoryId', graph, igUserId, token: pageToken, story: true, make })).id;
 }
 
 // Facebook Page story. Video: POST /{page-id}/video_stories upload_phase=start -> video_id
@@ -1344,6 +1395,26 @@ async function cmdPublishDue(args) {
   const pageId = requireEnv('META_PAGE_ID');
   const pageToken = requireEnv('META_PAGE_TOKEN');
   const igUserId = requireEnv('META_IG_USER_ID');
+  let containers = 0;
+  const igMedia = (p) => { containers += 1; return graph('POST', `/${igUserId}/media`, p); };
+  // People on Instagram (lib/ig-people.mjs, beta). What Instagram said about them goes on the post
+  // with the next savePlan, like the media id.
+  const sendWithPeople = async (post, run) => {
+    if (hasIgPeople(post) && !heldBetas(post).includes('instagramPeople')) throw Object.assign(new Error(betaOffMessage('instagramPeople')), { fbCode: 'unsupported' });
+    const before = containers;
+    // Who is left out is in the plan before the post is public: the answer can get lost.
+    const onDrop = async (names) => { post.igPeopleResult = { at: new Date().toISOString(), without: [...names] }; await savePlan(abs, plan, [post.id]); };
+    try {
+      const { media, without } = await withIgPeople({ post, drop: loadClientConfig().igNameRefused === 'drop', run, onDrop });
+      // No new container: an earlier one went out, with the people it was made for.
+      if (without.length || (post.igPeopleResult && containers > before)) post.igPeopleResult = without.length ? { at: new Date().toISOString(), without } : null;
+      if (without.length) console.log(`[warn] ${post.id}: Instagram did not accept ${without.map((n) => `@${n}`).join(', ')}; the post went out without (posting.igNameRefused is "drop").`);
+      return media;
+    } catch (err) {
+      if (err.fbCode === IG_NAME_REFUSED) post.igPeopleResult = { at: new Date().toISOString(), refused: err.names };
+      throw err;
+    }
+  };
   const fbEnabled = facebookPublishingEnabled();
   const now = Date.now();
   let published = 0;
@@ -1360,7 +1431,7 @@ async function cmdPublishDue(args) {
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI/cloud-dispatched runs; the scheduler's lanesOwed
     // already drops a held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'meta')) {
       console.log(`[skip] ${post.id}: publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry.`);
       continue;
     }
@@ -1375,7 +1446,7 @@ async function cmdPublishDue(args) {
     // when the main type would not publish on Facebook (a type=video post), but only
     // with facebook in platforms and the platform policy allowing it.
     const storyLanes = storyLanesFor(post);
-    const fbMainTargeted = platforms.includes('facebook') && (post.type === 'reel' || isFbPhotoPost(post));
+    const fbMainTargeted = platforms.includes('facebook') && (post.type === 'reel' || isFbPhotoPost(post) || isFbTextPost(post));
     const fbStoryTargeted = platforms.includes('facebook') && storyLanes.includes('facebook');
     const fbTargeted = fbMainTargeted || fbStoryTargeted;
     if (fbTargeted && !fbEnabled) console.log(`[skip] ${post.id}: facebook publishing is disabled by platform policy (instagram unaffected).`);
@@ -1392,8 +1463,8 @@ async function cmdPublishDue(args) {
     // a later edit. Refuse an over-cap caption per targeted lane BEFORE any Graph call so
     // the platform never rejects it for us (IG 2200, FB 63206 - lib/caption.mjs). Skip
     // only the over-cap lane; the other half may still be within its own cap.
-    const igCapBlock = wantsIg ? captionBlocker(post.caption, 'instagram') : null;
-    const fbCapBlock = wantsFb ? captionBlocker(post.caption, 'facebook') : null;
+    const igCapBlock = wantsIg ? captionBlocker(laneCaption(post, 'instagram'), 'instagram') : null;
+    const fbCapBlock = wantsFb ? captionBlocker(laneCaption(post, 'facebook'), 'facebook') : null;
     if (igCapBlock || fbCapBlock) {
       if (igCapBlock) { console.log(`[warn] ${post.id}: ${igCapBlock} - skipping IG.`); RUN.results.push(captionBlockRow(post, 'instagram', igCapBlock)); }
       if (fbCapBlock) { console.log(`[warn] ${post.id}: ${fbCapBlock} - skipping FB.`); RUN.results.push(captionBlockRow(post, 'facebook', fbCapBlock)); }
@@ -1424,13 +1495,13 @@ async function cmdPublishDue(args) {
     // Issue #7: the Facebook photo half (type=image single photo / type=carousel
     // multi-photo), from the LOCAL render bytes. Runs before the IG half so a mixed post's
     // FB outcome never depends on IG's. Idempotent via fbPostId.
-    if (wantsFb && !fbCapBlock && isFbPhotoPost(post) && !post.fbPostId) {
+    if (wantsFb && !fbCapBlock && (isFbPhotoPost(post) || isFbTextPost(post)) && !post.fbPostId) {
       const pre = fbPhotoPreflight(plan, post);
-      const action = post.type === 'carousel' ? 'publish-carousel' : 'publish-photo';
+      const action = post.type === 'carousel' ? 'publish-carousel' : isFbTextPost(post) ? 'publish-text' : 'publish-photo';
       // C1: the intent marker, persisted before the publishing call leaves.
       const markIntent = async (marker) => { post.fbPublishPending = marker; await savePlan(abs, plan, [post.id]); };
       if (args['dry-run']) {
-        console.log(`[dry] ${post.id}: would ${post.fbPublishPending ? 'check the Page for an unconfirmed FB publish, then maybe ' : ''}publish a FB ${post.type === 'carousel' ? `multi-photo post of ${(pre.photos || []).length}` : 'single-photo post'}`);
+        console.log(`[dry] ${post.id}: would ${post.fbPublishPending ? 'check the Page for an unconfirmed FB publish, then maybe ' : ''}publish a FB ${post.type === 'carousel' ? `multi-photo post of ${(pre.photos || []).length}` : isFbTextPost(post) ? 'text post' : 'single-photo post'}`);
       } else {
         try {
           // C2: an earlier attempt left a marker. Settle, check the Page against the MARKER,
@@ -1446,8 +1517,9 @@ async function cmdPublishDue(args) {
             RUN.results.push({ postId: post.id, platform: 'facebook', action: 'publish', ok: false, ...pre.block });
           } else {
             if (!result) {
-              console.log(`[info] ${post.id}: publishing FB ${post.type === 'carousel' ? `multi-photo post (${pre.photos.length} photos)` : 'photo post'}...`);
-              result = await publishFacebookPhotos(pageId, pageToken, pre.photos, { caption: post.caption || '', altText: post.altText || '', markIntent });
+              console.log(`[info] ${post.id}: publishing FB ${post.type === 'carousel' ? `multi-photo post (${pre.photos.length} photos)` : isFbTextPost(post) ? 'text post' : 'photo post'}...`);
+              if (isFbTextPost(post)) result = await publishFacebookText(pageId, pageToken, { caption: laneCaption(post, 'facebook'), link: post.link, markIntent });
+              else result = await publishFacebookPhotos(pageId, pageToken, pre.photos, { caption: laneCaption(post, 'facebook'), altText: post.altText || '', markIntent });
             }
             const postId = result.postId;
             post.fbPostId = postId;
@@ -1467,7 +1539,7 @@ async function cmdPublishDue(args) {
           appendAttempt(post, { ts: new Date().toISOString(), platform: 'facebook', action, ok: false, errorCode: err.fbCode || 'engine_failure', errorMessage: err.message.slice(0, 300), lateMin, actor: ACTOR });
           await savePlan(abs, plan, [post.id]);
           RUN.results.push({ postId: post.id, platform: 'facebook', action, ok: false, errorCode: err.fbCode || 'engine_failure', errorMessage: err.message.slice(0, 300), retriable: err.retriable, ...(post.fbPublishPending ? { fbPublishPending: post.fbPublishPending } : {}) });
-          console.error(`[err] ${post.id}: FB photo post failed - ${err.message}`);
+          console.error(`[err] ${post.id}: FB ${isFbTextPost(post) ? 'text' : 'photo'} post failed - ${err.message}`);
           if (err.fbCode === 368) {
             RUN.blocked368 = true;
             await reportMetaBlock(err);
@@ -1476,6 +1548,9 @@ async function cmdPublishDue(args) {
         }
       }
     }
+
+    // A text post has no media and no Instagram half: Facebook was all of it.
+    if (isFbTextPost(post) && wantsFb) { await markPostedIfDone(); continue; }
 
     // Spec 05 + 39: a native Instagram carousel (media_type=CAROUSEL) - 2..20 child
     // containers. The FB multi-photo half ran above (issue #7); this is the IG half.
@@ -1527,12 +1602,14 @@ async function cmdPublishDue(args) {
       }
       console.log(`[info] ${post.id}: assembling IG carousel (${slides.length} children)...`);
       try {
+        const make = async (who) => {
         const childIds = [];
-        for (const slide of slides) {
+        for (const [i, slide] of slides.entries()) {
           if (carouselItemKind({ path: slide.path }) === 'image') {
+            const named = slides.findIndex((s) => path.basename(s.path) === path.basename(slide.path)) === i; // two files of one name: the first
             // Spec 39 §4c: an IMAGE child is a plain image_url container (no
             // media_type param; IMAGE is the Graph default), fetched by Meta.
-            const child = await graph('POST', `/${igUserId}/media`, { image_url: slide.url, is_carousel_item: 'true', access_token: pageToken });
+            const child = await namedContainer(igMedia, { image_url: slide.url, is_carousel_item: 'true', ...((post.altText || '').trim() ? { alt_text: post.altText.trim() } : {}), access_token: pageToken }, { tags: named ? who.tags.filter((t) => t.file === path.basename(slide.path)) : [] });
             await pollContainer(child.id, pageToken);
             childIds.push(child.id);
             continue;
@@ -1542,9 +1619,11 @@ async function cmdPublishDue(args) {
           await pollContainer(child.id, pageToken);
           childIds.push(child.id);
         }
-        const parent = await graph('POST', `/${igUserId}/media`, { media_type: 'CAROUSEL', caption: post.caption || '', children: childIds.join(','), access_token: pageToken });
+        const parent = await namedContainer(igMedia, { media_type: 'CAROUSEL', caption: laneCaption(post, 'instagram'), children: childIds.join(','), access_token: pageToken }, { coauthors: who.coauthors });
         await pollContainer(parent.id, pageToken);
-        const media = await graph('POST', `/${igUserId}/media_publish`, { creation_id: parent.id, access_token: pageToken });
+        return parent.id;
+        };
+        const media = await sendWithPeople(post, (who) => publishContainer({ abs, post, idField: 'igMediaId', graph, igUserId, token: pageToken, caption: laneCaption(post, 'instagram'), make: () => make(who) }));
         post.igMediaId = media.id;
         appendAttempt(post, { ts: new Date().toISOString(), platform: 'instagram', action: 'publish-carousel', ok: true, errorCode: null, errorMessage: null, lateMin, actor: ACTOR });
         await savePlan(abs, plan, [post.id]);
@@ -1623,13 +1702,13 @@ async function cmdPublishDue(args) {
             // C3 revised: the same video, finished again (a fresh marker first).
             const markIntent = async (marker) => { post.fbPublishPending = marker; await savePlan(abs, plan, [post.id]); };
             console.log(`[info] ${post.id}: FB reel ${r.refinish.videoId} is still a draft after an unconfirmed finish: finishing the same video again.`);
-            await finishFacebookReel(pageId, pageToken, r.refinish.videoId, { caption: post.caption || '', markIntent });
+            await finishFacebookReel(pageId, pageToken, r.refinish.videoId, { caption: laneCaption(post, 'facebook'), markIntent });
             vid = r.refinish.videoId;
           }
         }
         if (!vid) {
           const markIntent = async (marker) => { post.fbPublishPending = marker; await savePlan(abs, plan, [post.id]); };
-          ({ videoId: vid } = await publishFacebookReel(pageId, pageToken, mediaPath, { caption: post.caption || '', videoState: 'PUBLISHED', markIntent }));
+          ({ videoId: vid } = await publishFacebookReel(pageId, pageToken, mediaPath, { caption: laneCaption(post, 'facebook'), videoState: 'PUBLISHED', markIntent }));
         }
         // An adopted reel is accepted and may still be processing (C3): no wait for it here.
         if (!adoptedReel) await pollVideoReady(vid, pageToken);
@@ -1693,12 +1772,15 @@ async function cmdPublishDue(args) {
         continue;
       }
       try {
+        const make = async (who) => {
         console.log(`[info] ${post.id}: creating IG IMAGE container from ${publicUrl}...`);
-        const containerParams = { image_url: publicUrl, caption: post.caption || '', access_token: pageToken };
+        const containerParams = { image_url: publicUrl, caption: laneCaption(post, 'instagram'), access_token: pageToken };
         if ((post.altText || '').trim()) containerParams.alt_text = post.altText.trim();
-        const container = await graph('POST', `/${igUserId}/media`, containerParams);
+        const container = await namedContainer(igMedia, containerParams, who);
         await pollContainer(container.id, pageToken);
-        const media = await graph('POST', `/${igUserId}/media_publish`, { creation_id: container.id, access_token: pageToken });
+        return container.id;
+        };
+        const media = await sendWithPeople(post, (who) => publishContainer({ abs, post, idField: 'igMediaId', graph, igUserId, token: pageToken, caption: laneCaption(post, 'instagram'), make: () => make(who) }));
         post.igMediaId = media.id;
         appendAttempt(post, { ts: new Date().toISOString(), platform: 'instagram', action: 'publish-image', ok: true, errorCode: null, errorMessage: null, lateMin, actor: ACTOR });
         await savePlan(abs, plan, [post.id]);
@@ -1733,6 +1815,8 @@ async function cmdPublishDue(args) {
     if (wantsIg && !post.igMediaId && post.type !== 'image') {
       const isStory = post.type === 'story';
       try {
+        const make = async (who) => {
+        const people = { ...who, video: true, story: isStory };
         // Two ways to hand IG the bytes. rupload processes the video INSIDE the upload request
         // and gives up after ~35s with HTTP 400 ProcessingFailedError (measured 2026-10-22: every
         // pass returned in <=26s, every failure at 35-37s regardless of file size; a 70s reel
@@ -1746,7 +1830,7 @@ async function cmdPublishDue(args) {
         if (videoUrl) containerParams.video_url = videoUrl;
         else containerParams.upload_type = 'resumable';
         if (!isStory) {
-          containerParams.caption = post.caption || '';
+          containerParams.caption = laneCaption(post, 'instagram');
           containerParams.share_to_feed = 'true';
           // IG cover control exists ONLY at container creation. Two forms:
           //  - cover_url: a PUBLIC image URL (set_cover coverUrl mode) - lets a
@@ -1775,15 +1859,15 @@ async function cmdPublishDue(args) {
         }
         let container;
         try {
-          container = await graph('POST', `/${igUserId}/media`, containerParams);
+          container = await namedContainer(igMedia, containerParams, people);
         } catch (coverErr) {
           // A rejected cover_url must never sink a publish: drop it, fall back to a
           // frame, and retry once. Any non-cover error rethrows unchanged.
-          if (containerParams.cover_url) {
+          if (containerParams.cover_url && coverErr.fbCode !== IG_NAME_REFUSED) {
             console.log(`[warn] ${post.id}: IG rejected cover_url (${coverErr.message}) - retrying with a frame cover.`);
             delete containerParams.cover_url;
             containerParams.thumb_offset = containerParams.thumb_offset || '0';
-            container = await graph('POST', `/${igUserId}/media`, containerParams);
+            container = await namedContainer(igMedia, containerParams, people);
           } else {
             throw coverErr;
           }
@@ -1796,7 +1880,9 @@ async function cmdPublishDue(args) {
         }
         // Async processing of a ~70s reel took 64s; allow long reels room.
         await pollContainer(container.id, pageToken, videoUrl ? 10 * 60 * 1000 : undefined);
-        const media = await graph('POST', `/${igUserId}/media_publish`, { creation_id: container.id, access_token: pageToken });
+        return container.id;
+        };
+        const media = await sendWithPeople(post, (who) => publishContainer({ abs, post, idField: 'igMediaId', graph, igUserId, token: pageToken, story: isStory, caption: laneCaption(post, 'instagram'), make: () => make(who) }));
         post.igMediaId = media.id;
         appendAttempt(post, { ts: new Date().toISOString(), platform: 'instagram', action: isStory ? 'publish-story' : 'publish-reel', ok: true, errorCode: null, errorMessage: null, lateMin, actor: ACTOR });
         await savePlan(abs, plan, [post.id]);
@@ -1840,7 +1926,7 @@ async function cmdPublishDue(args) {
           let adopted = false;
           try {
             let id = null;
-            if (lane === 'instagram') id = await publishIgStory(post, { igUserId, pageToken, video });
+            if (lane === 'instagram') id = await publishIgStory(abs, post, { igUserId, pageToken, video });
             else {
               // C1/C3s: the same unconfirmed-publish contract as the FB reel and photo halves.
               // The story runs only once the main FB half has its id (fbDone), so any marker
@@ -1989,7 +2075,7 @@ async function cmdFbReel(args) {
       process.exit(1);
     }
     mediaPath = resolveMediaPath(plan, post);
-    caption = post.caption || '';
+    caption = laneCaption(post, 'facebook');
     scheduledAt = post.scheduledAt;
   }
   if (!mediaPath || !fs.existsSync(mediaPath)) { console.error(`[err] media not found: ${mediaPath}`); process.exit(1); }
@@ -2147,7 +2233,7 @@ async function fetchFbPostInsights(postId, token) {
 }
 
 async function cmdInsights(args) {
-  const { plan } = loadPlan(args.plan);
+  const { abs, plan } = loadPlan(args.plan);
   const pageToken = requireEnv('META_PAGE_TOKEN');
   // A permission (#10/#200) or token (#190) refusal is the same for every post: the
   // FIRST one ends the loop with one row, instead of failing every post the same way.
@@ -2177,6 +2263,11 @@ async function cmdInsights(args) {
         const metrics = await fetchIgInsights(post.igMediaId, pageToken);
         RUN.results.push({ postId: post.id, platform: 'instagram', action: 'insights', ok: true, id: post.igMediaId, metrics });
         console.log(`[ok] ${post.id}: IG ${JSON.stringify(metrics)}`);
+        // Its own try: numbers count without it, and the login may lack the right.
+        try {
+          const answers = await readCoauthors({ graph, id: post.igMediaId, token: pageToken, post });
+          if (answers) { post.igCoauthors = answers; await savePlan(abs, plan, [post.id]); }
+        } catch (err) { console.log(`[warn] ${post.id}: the co-authors' answers could not be read - ${err.message}`); }
       } catch (err) {
         if (metaPostGone(err)) goneRow(post, 'instagram', post.igMediaId, err);
         else if (failRow(post, 'instagram', err)) break;
@@ -2431,6 +2522,17 @@ async function cmdModerate(args) {
   Object.assign(RUN, await runLaneModerate('meta', args));
 }
 
+// How many follow this account now (lib/follower-count.mjs). Takes no --plan.
+async function cmdFollowers() {
+  const token = readEnv('META_PAGE_TOKEN');
+  const of = (id) => async () => (await graph('GET', `/${id}`, { fields: 'followers_count', access_token: token })).followers_count;
+  const ig = token && readEnv('META_IG_USER_ID'); const page = token && facebookPublishingEnabled() && readEnv('META_PAGE_ID');
+  await readCounts(RUN, [
+    { platform: 'instagram', id: ig, scope: 'instagram_basic', count: of(ig) },
+    { platform: 'facebook', id: page, scope: 'pages_read_engagement', count: of(page) },
+  ]);
+}
+
 const COMMANDS = {
   setup: cmdSetup,
   'setup-system-user': cmdSetupSystemUser,
@@ -2445,6 +2547,7 @@ const COMMANDS = {
   fbreel: cmdFbReel,
   'set-thumbnail': cmdSetThumbnail,
   insights: cmdInsights,
+  followers: cmdFollowers,
   demographics: cmdDemographics,
   probe: cmdProbe,
 };
@@ -2522,4 +2625,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 // Test-only export: cmdDelete + RUN are exported so a delete-idempotency test can
 // drive the real 100/33-swallow logic in-process against a stubbed global.fetch,
 // with no network/credentials/subprocess - mirrors yt-social.mjs's cmdDelete export.
-export { cmdDelete, cmdInsights, cmdPublishDue, cmdSchedule, cmdVerify, RUN, igResumableUpload };
+export { cmdDelete, cmdInsights, cmdPublishDue, cmdSchedule, cmdVerify, RUN, graph, igResumableUpload };

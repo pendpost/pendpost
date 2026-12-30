@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import LaneReadinessLine from '../radar/LaneReadinessLine.jsx';
 import { I18nProvider } from '../../lib/i18n.js';
 import { TooltipProvider } from '../ui/Tooltip.jsx';
+import { ConfirmProvider } from '../ui/confirm.jsx';
 import { recheckTiming, MIN_BUSY_MS } from '../../lib/useRecheck.js';
 
 // "Check again" on a not-logged-in / wrong-account lane: the state word does not change while
@@ -26,7 +27,9 @@ function renderLine() {
   return render(
     <I18nProvider locale="en">
       <TooltipProvider>
-        <LaneReadinessLine lane="linkedin" label="LinkedIn" clientName="Acme" runtime={{ reason: 'not_logged_in' }} onRefresh={() => {}} />
+        <ConfirmProvider>
+          <LaneReadinessLine lane="linkedin" label="LinkedIn" clientName="Acme" runtime={{ reason: 'not_logged_in' }} onRefresh={() => {}} />
+        </ConfirmProvider>
       </TooltipProvider>
     </I18nProvider>,
   );

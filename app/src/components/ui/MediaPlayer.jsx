@@ -199,7 +199,7 @@ export function MediaPlayer({ src, poster, aspect = '', videoRef, fullscreen = f
     reveal();
   };
 
-  const BTN = 'grid h-6 w-6 shrink-0 place-items-center rounded-full text-white/85 transition hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60';
+  const BTN = 'grid h-6 w-6 shrink-0 place-items-center rounded-full text-white/85 transition hover:bg-white/15 hover:text-white';
 
   return (
     <div

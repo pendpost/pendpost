@@ -64,14 +64,14 @@ const basePost = {
   media: { file: 'reel.mp4', exists: true, bytes: 1000, url: '/media?p=reel.mp4', cover: '/media?p=reel.jpg', path: 'reel.mp4' },
 };
 
-function renderDetail({ post = basePost, locale = 'en' } = {}) {
+function renderDetail({ post = basePost, locale = 'en', onDuplicate = () => {} } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
       <I18nProvider locale={locale}>
         <TooltipProvider>
           <ConfirmProvider>
-            <PostDetail post={post} onClose={() => {}} onEdit={() => {}} />
+            <PostDetail post={post} onClose={() => {}} onEdit={() => {}} onDuplicate={onDuplicate} />
           </ConfirmProvider>
         </TooltipProvider>
       </I18nProvider>
@@ -105,6 +105,16 @@ describe('PostDetail i18n migration (en)', () => {
     await user.click(screen.getByRole('button', { name: /more actions/i }));
     expect(screen.getByRole('button', { name: /reject/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /delete post/i })).toBeInTheDocument();
+  });
+
+  it('offers Duplicate on any post, posted ones too', async () => {
+    const user = userEvent.setup();
+    const onDuplicate = vi.fn();
+    const post = { ...basePost, derivedState: 'posted', status: 'posted' };
+    renderDetail({ post, onDuplicate });
+    await user.click(screen.getByRole('button', { name: /more actions/i }));
+    await user.click(screen.getByRole('button', { name: 'Duplicate' }));
+    expect(onDuplicate).toHaveBeenCalledWith(post);
   });
 
   it('renders the per-client band naming the active client in the SlideOver header (B4)', () => {

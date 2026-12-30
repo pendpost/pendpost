@@ -80,7 +80,8 @@ import { fileURLToPath } from 'node:url';
 import { resolveMode, isMockableCommand } from '../lib/mode.mjs';
 import { enforceCeremonyClient } from '../lib/cli-client.mjs';
 import { resolveCredential } from '../lib/cli-prompt.mjs';
-import { recordAttempt } from '../lib/publish-hold.mjs';
+import { holdStops, recordAttempt } from '../lib/publish-hold.mjs';
+import { sendBlind } from '../lib/lost-answer.mjs';
 import { runMockCommand } from '../lib/drivers/mock-driver.mjs';
 import { envPath, describeFetchFailure, isFetchFailure } from '../lib/util.mjs';
 import { activeRoot } from '../lib/context.mjs';
@@ -229,7 +230,7 @@ async function ensureFreshToken({ force = false } = {}) {
   const token = readEnv('GBP_ACCESS_TOKEN');
   const expiresAt = Number(readEnv('GBP_TOKEN_EXPIRES_AT') || 0);
   if (!token && !readEnv('GBP_REFRESH_TOKEN')) {
-    throw new Error("No GBP_ACCESS_TOKEN/GBP_REFRESH_TOKEN - run 'node scripts/gbp-social.mjs auth' first.");
+    throw Object.assign(new Error("No GBP_ACCESS_TOKEN/GBP_REFRESH_TOKEN - run 'node scripts/gbp-social.mjs auth' first."), { code: 'not_configured' });
   }
   if (token && !force && expiresAt - Date.now() > REFRESH_BUFFER_MS) return token;
 
@@ -592,10 +593,11 @@ async function cmdPublishDue(args) {
     if (!isGbp(post)) continue;
     if (post.executionMode !== 'fully-scheduled') continue;
     if (post.status !== 'planned') continue;
+    if (post.gbpPostId) continue; // out already; the post is still open for another network
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI runs; the scheduler's lanesOwed already drops a
     // held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'gbp')) {
       console.log(`[skip] ${post.id}: publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry.`);
       continue;
     }
@@ -634,7 +636,7 @@ async function cmdPublishDue(args) {
 
     console.log(`[info] ${post.id}: creating GBP ${topic.toUpperCase()} local post on ${parent}...`);
     try {
-      const result = await api('POST', `${API}/${parent}/localPosts`, { body: buildLocalPost(post), token });
+      const result = await sendBlind({ abs, post, lane: 'gbp', idField: 'gbpPostId', idOf: (r) => r?.name, call: () => api('POST', `${API}/${parent}/localPosts`, { body: buildLocalPost(post), token }) });
       const name = result?.name;
       if (!name) throw new Error(`create-localPost returned no name: ${JSON.stringify(result).slice(0, 200)}`);
 
@@ -650,9 +652,9 @@ async function cmdPublishDue(args) {
       if (result.searchUrl) console.log(`[ok] ${post.id}: live at ${result.searchUrl}`);
       published += 1;
     } catch (err) {
-      appendAttempt(post, { ts: new Date().toISOString(), platform: 'gbp', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
+      appendAttempt(post, { ts: new Date().toISOString(), platform: 'gbp', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
-      RUN.results.push({ postId: post.id, platform: 'gbp', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300) });
+      RUN.results.push({ postId: post.id, platform: 'gbp', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300) });
       console.error(`[err] ${post.id}: GBP publish failed - ${err.message}`);
       continue;
     }
@@ -699,14 +701,19 @@ async function cmdVerify(args) {
 
 // Per-post metrics via the v4 reportInsights batch endpoint: search views + CTA
 // clicks over the last 30 days. Best-effort - the endpoint 403s until the project
-// is allowlisted, so failures degrade to an honest [warn] rather than fabricating.
+// is allowlisted. One call covers every post, so a failure is ONE row for the lane (no postId):
+// the sweep then says that Google's numbers did not refresh, instead of counting it as read.
 async function cmdInsights(args) {
   const { plan } = loadPlan(args.plan);
   if (!accountId() || !locationId()) { console.log('[warn] insights: GBP_ACCOUNT_ID / GBP_LOCATION_ID are not set.'); return; }
   let token = null;
-  try { token = await ensureFreshToken(); } catch (err) { console.log(`[warn] insights: ${err.message}`); return; }
   const targets = (plan.posts || []).filter((p) => isGbp(p) && (!args.only || p.id === args.only) && p.gbpPostId);
   if (!targets.length) return;
+  const laneFailed = (err, extra = {}) => {
+    RUN.results.push({ postId: null, platform: 'gbp', action: 'insights', ok: false, errorCode: err.code === 'not_configured' ? 'not_configured' : 'engine_failure', ...extra, errorMessage: describeFetchFailure(err).slice(0, 300) });
+    console.log(`[warn] insights failed: ${String(err.message || err).slice(0, 200)}`);
+  };
+  try { token = await ensureFreshToken(); } catch (err) { laneFailed(err); return; }
   try {
     const end = new Date();
     const start = new Date(end.getTime() - 30 * 24 * 60 * 60 * 1000);
@@ -723,15 +730,17 @@ async function cmdInsights(args) {
     const rows = data.localPostMetrics || [];
     for (const post of targets) {
       const row = rows.find((r) => r.localPostName === post.gbpPostId);
+      // No row for this post: Google has no numbers for it, which is not the same as 0.
+      if (!row) { RUN.results.push({ postId: post.id, platform: 'gbp', action: 'insights', ok: true, noData: true, metrics: {}, id: post.gbpPostId }); continue; }
       const value = (metric) => {
-        const mv = (row?.metricValues || []).find((m) => m.metric === metric);
-        return Number(mv?.totalValue?.value ?? 0);
+        const mv = (row.metricValues || []).find((m) => m.metric === metric);
+        return mv ? Number(mv.totalValue?.value ?? 0) : null; // an empty value is Google's way to write 0
       };
       RUN.results.push({ postId: post.id, platform: 'gbp', action: 'insights', ok: true, metrics: { views: value('LOCAL_POST_VIEWS_SEARCH'), ctaClicks: value('LOCAL_POST_ACTIONS_CALL_TO_ACTION') }, id: post.gbpPostId });
     }
   } catch (err) {
-    if (err.status === 403) console.log('[warn] insights: Business Profile API access pending Google approval - no metrics available yet.');
-    else console.log(`[warn] insights failed: ${String(err.message || err).slice(0, 200)}`);
+    // 403: the project is not yet allowed to use the Business Profile APIs.
+    laneFailed(err, err.status === 403 ? { error: 'needs_scope' } : {});
   }
 }
 
@@ -837,7 +846,7 @@ async function doReplyToReview(args) {
   } catch (err) {
     if (err.status === 403) return { ok: false, error: 'needs_scope', scope: 'business.manage', detail: 'Business Profile API pending approval', results: [] };
     if (err.status === 404) return { ok: false, error: 'review_missing', code: 'review_missing', results: [] };
-    return { ok: false, error: String(err.message || err).slice(0, 200), code: 'engine_failure', results: [] };
+    return { ok: false, error: describeFetchFailure(err).slice(0, 200), code: 'engine_failure', results: [] };
   }
 }
 

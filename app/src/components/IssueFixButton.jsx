@@ -16,12 +16,11 @@
 //   - resume / cloud / manual / discard: the PostDetail banner's existing actions.
 // In all-projects mode the ceremony targets issue.clientId, never silently the active project.
 // A failure says its reason inline, beside the same button (never a toast-only error).
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Bot, CheckCheck, ClipboardCopy, Cloud as CloudIcon, Loader2, Pencil, PlugZap, Trash2 } from 'lucide-react';
 import { usePendpostHealth, agentFixPost, resumeLane, recheckHealth, markPosted, deletePost } from '../lib/api.js';
-import { CONNECT_FIELDS, IN_PLACE_RECONNECT_LANES, ConnectPanel } from './ConnectPanel.jsx';
-import { Modal, CloseButton } from './ui.jsx';
+import { CONNECT_FIELDS, IN_PLACE_RECONNECT_LANES, ConnectModal } from './ConnectPanel.jsx';
 import { Button } from './ui/Button.jsx';
 import ActionButton from './ui/ActionButton.jsx';
 import ActionError from './ui/ActionError.jsx';
@@ -80,45 +79,6 @@ const AGENT_REFUSALS = {
 };
 
 const ICONS = { connect: PlugZap, reconnect: PlugZap, edit: Pencil, resume: PlugZap, cloud: CloudIcon, manual: ClipboardCopy, discard: Trash2 };
-
-// The connect modal: the Setup ConnectPanel, scoped to the post's project. Escape closes THIS
-// modal only (a capture listener stops it before the post detail's own Escape closes that).
-function ConnectModal({ lane, clientId, onClose, onConnected }) {
-  const t = useT();
-  useEffect(() => {
-    const onKey = (e) => {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation();
-      onClose();
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
-  const name = laneLabel(lane);
-  const def = CONNECT_FIELDS[lane];
-  return (
-    <Modal onClose={onClose} label={t('issue.connect.title', { lane: name })} width="max-w-md">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1">
-          <h2 className="text-base font-bold tracking-tight">{t('issue.connect.title', { lane: name })}</h2>
-          <p className="text-xs text-zinc-600 dark:text-zinc-300">
-            {lane === 'bluesky' ? t('issue.connect.blueskyHint') : t('issue.connect.hint')}
-          </p>
-        </div>
-        <CloseButton onClose={onClose} label={t('issue.connect.close')} />
-      </div>
-      <ConnectPanel
-        platform={lane}
-        fields={def.fields}
-        interactive={def.interactive}
-        submitLabel={t('issue.fix.connect')}
-        autoFocus
-        clientId={clientId}
-        onConnected={onConnected}
-      />
-    </Modal>
-  );
-}
 
 export default function IssueFixButton({
   issue, post, onNavigate, onEdit, size = 'md', variant = 'solid', className = '',
@@ -337,7 +297,7 @@ export default function IssueFixButton({
             disabled={disabled}
             aria-busy={busy || undefined}
             aria-label={tip}
-            className={`inline-flex h-10 shrink-0 items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50 ${pill
+            className={`inline-flex h-10 shrink-0 items-center justify-center transition disabled:opacity-50 ${pill
               ? 'min-w-10 rounded-lg border border-zinc-900/15 bg-white/60 px-2 text-zinc-700 hover:border-brand/50 hover:bg-brand/10 dark:border-white/15 dark:bg-white/5 dark:text-zinc-200 dark:hover:border-brand-light/50 dark:hover:bg-brand-light/10'
               : 'w-10 rounded-xl text-zinc-600 hover:bg-zinc-900/5 hover:text-brand dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-brand-light'} ${className}`}
           >

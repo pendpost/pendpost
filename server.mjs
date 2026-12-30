@@ -30,9 +30,11 @@ import { initMultiClient } from './lib/multi-client.mjs';
 import { seedSeen } from './lib/whats-new.mjs';
 import { bootInstallPing } from './lib/install-ping.mjs';
 import { bootScheduler } from './lib/scheduler.mjs';
-import { bootCoverBackfill, bootScheduleBackfill } from './lib/writes.mjs';
+import { startFresh } from './lib/agent-permission-api.mjs';
+import { backfillClientIds, bootCoverBackfill, bootScheduleBackfill } from './lib/writes.mjs';
+import { bootChangeHeal } from './lib/bulk-edit.mjs';
 import { bootDemoPark } from './lib/demo.mjs';
-import { bootApprovalNotifier } from './lib/notify.mjs';
+import { bootNotifier } from './lib/notify.mjs';
 import { bootReviewServer } from './lib/review-server.mjs';
 import { healConnection, resealChangedBrands } from './lib/cloud-client.mjs';
 import { startHealthSchedule } from './lib/health.mjs';
@@ -218,6 +220,8 @@ server.listen(PORT, HOST, () => {
   // existing one BEFORE initMultiClient creates data/clients.json. Best-effort.
   try { seedSeen(); } catch (err) { logLine('warn', `could not seed the what's new marker: ${err.message}`); }
   initMultiClient();
+  // A fresh installation starts "within limits"; every other one keeps what it has.
+  try { startFresh(); } catch (e) { logLine('warn', `agent permission: ${e.message}`); }
   // Spec 56: the owner's CLI/curl path to the per-process Studio token (~/.pendpost/studio-token,
   // 0600, overwritten on every boot, outside the served workspace). Best-effort: without the file the Studio still works, only hand-run owner
   // calls lose their token source, so a write failure is logged, never fatal.
@@ -226,7 +230,7 @@ server.listen(PORT, HOST, () => {
   }
   absorbMetaBlockSentinel();
   bootScheduler();
-  bootApprovalNotifier();
+  bootNotifier();
   // Spec 48 (R10): the client review link listener. A SEPARATE http.createServer
   // (its own host/port from PENDPOST_REVIEW_HOST/PORT, /review/* only, never a path
   // to /api or /mcp), fail-closed: it runs only while an active reviewer exists.
@@ -247,6 +251,8 @@ server.listen(PORT, HOST, () => {
   // forever, so heal it here. Same posture as the cover backfill - fire-and-forget,
   // idempotent, a near-no-op once clean - but refuses in dev:live (schedule state).
   bootScheduleBackfill();
+  // A change of many posts that a stopped engine broke off: into Activity, with its undo.
+  bootChangeHeal(backfillClientIds());
   // Demo safety (lib/demo.mjs): an install from before 2.13.1 may still hold the example
   // campaign with its pre-approved Instagram teaser. Set that unmodified post back to draft
   // and mark it demo, so it never publishes to a real account. The publish gate already

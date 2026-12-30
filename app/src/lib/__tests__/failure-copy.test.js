@@ -214,8 +214,8 @@ describe('failureCopy', () => {
     expect(humanizeConnect({ message: 'telegram: getMe: HTTP 401 - Unauthorized', lane: 'telegram' }, de).text).toBe('Telegram hat diese Angaben nicht angenommen. Prüf sie und versuch es erneut.');
     expect(humanizeConnect({ message: 'fetch failed', lane: 'mastodon' }, de).text).toBe('Mastodon war nicht erreichbar.');
     const odd = humanizeConnect({ message: 'listen EADDRINUSE :::8088', lane: 'youtube' }, en);
-    expect(odd).toEqual({ text: 'Connection failed. Try again, or connect from your terminal below.', raw: 'listen EADDRINUSE :::8088', known: false });
-    expect(humanizeConnect({ message: null, lane: 'x' }, de)).toEqual({ text: 'Verbindung fehlgeschlagen. Versuch es erneut oder verbinde über dein Terminal weiter unten.', raw: null, known: false });
+    expect(odd).toEqual({ text: 'Connection failed. Check what you entered and try again.', raw: 'listen EADDRINUSE :::8088', known: false });
+    expect(humanizeConnect({ message: null, lane: 'x' }, de)).toEqual({ text: 'Verbindung fehlgeschlagen. Prüf deine Angaben und versuch es erneut.', raw: null, known: false });
   });
 
   it('humanizeAction: a lane-less local write says the caller\'s own sentence; the raw line only rides `raw`', () => {
@@ -342,5 +342,11 @@ describe('failureCopy', () => {
       expect(s, key).not.toBe(key);
       expect(s, key).not.toMatch(/[–—ß]| - /);
     }
+  });
+
+  it('a disabled account names the appeal, not a permission or an old login', () => {
+    const message = 'Mastodon GET /api/v1/accounts/verify_credentials: HTTP 403 - Your login is currently disabled';
+    expect(failureKey({ message })).toBe('failure.accountDisabled');
+    expect(failureKey({ message, code: 'needs_scope' })).toBe('failure.accountDisabled');
   });
 });

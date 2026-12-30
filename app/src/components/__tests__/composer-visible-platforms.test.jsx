@@ -58,8 +58,8 @@ function formatOptions() {
 
 // The post id is generated and never shown (owner decision 9, Nov 2026), so saving needs a date only.
 async function fillAndSave(user) {
-  await user.click(screen.getByRole('button', { name: 'Pick a date' }));
-  await user.click(document.querySelector('button[aria-current="date"]'));
+  await user.click(screen.getByRole('button', { name: 'Pick a time' }));
+  await user.click(screen.getByRole('button', { name: 'Use this time' }));
   await user.click(screen.getByRole('button', { name: 'Create draft' }));
 }
 
@@ -221,9 +221,9 @@ describe('Composer chrome', () => {
     expect(screen.getByRole('heading', { name: 'New post' })).toBeInTheDocument();
   });
 
-  it('one campaign is simply where the post goes; with two the select appears', () => {
+  it('one campaign is simply where the post goes; the field stays, a new campaign starts there', () => {
     const { unmount } = renderComposer({ accounts: { meta: { configured: true } } });
-    expect(screen.queryByLabelText('Campaign')).toBeNull();
+    expect(screen.getByLabelText('Campaign')).toHaveAttribute('data-value', 'launch');
     unmount();
     renderComposer({ accounts: { meta: { configured: true } }, campaigns: [...CAMPAIGNS, { id: 'autumn', active: true, posts: [] }] });
     expect(screen.getByLabelText('Campaign')).toHaveAttribute('data-value', 'launch');

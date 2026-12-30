@@ -199,6 +199,30 @@ try {
   await cloud.remediateCloudFailures(rec5.failed, { now: Date.now() });
   ok(!retriggered.includes(jobId('held')), '2: a post parked publish_unconfirmed is not retriggered either');
 
+  // The other networks (lib/lost-answer.mjs): the cloud lost the answer, and its mark stayed there.
+  const { setConfig, getConfig } = await import('../lib/config.mjs');
+  setConfig({ ifRev: getConfig().rev, actor: 'owner', set: { posting: { platforms: { x: true } } } });
+  const tweet = (id) => ({ id, type: 'text', platforms: ['x'], caption: id });
+  await mk(tweet('t1'));
+  const xJob = (postId, errorCode) => [{ ...resultsPayload[0], jobId: `${CLIENT}:${CAMP}:${postId}:x`, postId, lane: 'x', errorCode, firedAt: new Date().toISOString(), results: [{ platform: 'x', id: null, action: 'publish', ok: false, errorCode }] }];
+  resultsPayload = xJob('t1', 'publish_unconfirmed');
+  const rec6 = await cloud.reconcileCloudResults();
+  retriggered.length = 0;
+  await cloud.remediateCloudFailures(rec6.failed, { now: Date.now() + 3_600_000 });
+  ok(readPost('t1').publishHold?.lane === 'x' && / on X,/.test(readPost('t1').publishHold.message) && !lanesOwed(norm('t1')).length && !retriggered.length, `3: X did not confirm to the cloud, the owner is asked about X and nothing sends it again (${JSON.stringify(readPost('t1').publishHold)})`);
+  // The owner looked and released it: the old report does not park it again.
+  writeRaw('t1', { publishHold: undefined, publishCheckedAt: { x: new Date(Date.now() + 1000).toISOString() } });
+  await cloud.reconcileCloudResults();
+  ok(!readPost('t1').publishHold, '3: after the owner released it, the same report parks nothing');
+  // Lost here, on this computer: a parked or failed cloud job is never set off again.
+  await mk(tweet('t2'));
+  writeRaw('t2', { publishSent: { xPostId: { lane: 'x', at: new Date().toISOString() } } });
+  resultsPayload = xJob('t2', 'engine_failure');
+  const rec7 = await cloud.reconcileCloudResults();
+  await cloud.remediateCloudFailures(rec7.failed, { now: Date.now() + 3_600_000 });
+  await cloud.retriggerHeldJobs([{ jobId: `${CLIENT}:${CAMP}:t2:x`, campaign: CAMP, postId: 't2', lane: 'x' }]);
+  ok(!retriggered.length, '3: a post this computer sent without an answer is not handed to the cloud again');
+
   console.log(`\n[cloud-reconcile-fb-crash] OK (${pass} assertions).`);
 } finally {
   fs.rmSync(WS, { recursive: true, force: true });

@@ -23,6 +23,7 @@ vi.mock('../../lib/api.js', () => ({
     activeClientId: clientsState.activeClientId,
   }),
   useSetActiveClient: () => setActive,
+  useClientsOverview: () => ({ data: undefined }),
 }));
 
 function renderSwitcher(props = {}) {
@@ -244,6 +245,18 @@ describe('ClientSwitcher', () => {
 });
 
 describe('ClientAvatar', () => {
+  it('shows a logo from the media folder of its own project, whole, and tries a new one after a dead one', () => {
+    const { container, rerender } = render(<ClientAvatar client={{ id: 'acme', displayName: 'Acme Retail', logo: { path: 'wide logo.png', url: '/media/wide logo.png' } }} size={28} />);
+    const img = container.querySelector('img');
+    expect(img.getAttribute('src')).toBe('/media?p=data%2Fmedia%2Fwide%20logo.png&clientId=acme');
+    expect(img.className).toContain('object-contain');
+    expect(img.className).not.toContain('object-cover');
+    fireEvent.error(img);
+    expect(container.querySelector('img')).toBeNull();
+    rerender(<ClientAvatar client={{ id: 'acme', displayName: 'Acme Retail', logo: { path: 'new.png' } }} size={28} />);
+    expect(container.querySelector('img').getAttribute('src')).toContain('new.png');
+  });
+
   it('degrades a dead logo URL to the monogram fallback instead of a broken-image glyph', () => {
     const client = { displayName: 'Acme Retail', logo: { url: 'https://example.test/dead.png' } };
     const { container } = render(<ClientAvatar client={client} />);

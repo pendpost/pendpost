@@ -92,7 +92,7 @@ export default function SidebarResizer() {
       onPointerCancel={endDrag}
       onDoubleClick={() => commit(SIDEBAR_WIDTH_DEFAULT)}
       onKeyDown={onKeyDown}
-      className="group -mx-2 hidden w-2 shrink-0 cursor-col-resize touch-none select-none items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-brand lg:flex"
+      className="group -mx-2 hidden w-2 shrink-0 cursor-col-resize touch-none select-none items-center justify-center rounded-full lg:flex"
     >
       {/* A short centered grip rather than a full-height rule: a hairline in this gap
           is invisible against the aurora background, and a full-height line competes

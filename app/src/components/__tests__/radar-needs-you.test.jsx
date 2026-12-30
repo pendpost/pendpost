@@ -6,6 +6,7 @@ import { axeClean } from '../../test-utils/axe.js';
 import NeedsYou from '../radar/NeedsYou.jsx';
 import { I18nProvider, useT } from '../../lib/i18n.js';
 import { TooltipProvider } from '../ui/Tooltip.jsx';
+import { ConfirmProvider } from '../ui/confirm.jsx';
 import { TAP_TARGET } from '../ui/recipes.js';
 
 // The "Needs you" strip (spec 50 S3 + S4, P5a). What is on trial is the promise the whole
@@ -71,7 +72,9 @@ function renderStrip({ locale = 'en' } = {}) {
     <QueryClientProvider client={qc}>
       <I18nProvider locale={locale}>
         <TooltipProvider>
-          <Harness />
+          <ConfirmProvider>
+            <Harness />
+          </ConfirmProvider>
         </TooltipProvider>
       </I18nProvider>
     </QueryClientProvider>,
@@ -249,7 +252,7 @@ describe('Ask row (spec 50 S4)', () => {
     const row = screen.getByRole('listitem');
     // Word for word the ledger's own state line (autonomy.engage.lane.notLoggedIn): the strip
     // that interrupts you must not say less than the surface you go looking for.
-    expect(within(row).getByText('Not logged in · Log in to LinkedIn in Chrome, then')).toBeInTheDocument();
+    expect(within(row).getByText('Not signed in')).toBeInTheDocument();
     await userEvent.click(within(row).getByRole('button', { name: 'Check again' }));
     expect(probeMock).toHaveBeenCalledWith('linkedin');
     await waitFor(() => expect(within(row).getByRole('alert')).toHaveTextContent('Still not logged in.'));
@@ -257,10 +260,11 @@ describe('Ask row (spec 50 S4)', () => {
     expect(screen.queryByText('Sent')).toBeNull();
   });
 
-  it('names the other account AND the fix on a switchAccount ask, in the ledger\'s words', () => {
+  it('names the other account and offers Sign in on a switchAccount ask, in the ledger\'s words', () => {
     asksData = { ok: true, asks: [ask({ id: 's1', kind: 'switchAccount', lane: 'x', question: '', draft: '', reasonLine: 'other_brand', signal: null })] };
     renderStrip();
-    expect(screen.getByText('Logged in as @other_brand · Switch X to the Acme account in Chrome, then')).toBeInTheDocument();
+    expect(screen.getByText('Signed in as @other_brand, not as Acme')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
   });
 
   it('puts Skip in the overflow, never beside the primary', async () => {
@@ -293,5 +297,18 @@ describe('Ask row (spec 50 S4)', () => {
     expect(screen.getByRole('heading', { name: 'Braucht dich (2)' })).toBeInTheDocument();
     expect(screen.getByText('Vor dem Posten geprüft: Preise')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Senden' })).toHaveLength(1);
+  });
+
+  it('a thread that left the feed: the question stays readable, no button that can only fail', async () => {
+    const user = userEvent.setup();
+    asksData = { ok: true, asks: [ask({ kind: 'confirm', finalText: 'Fair to be cautious.', reasonLine: 'a promise', signal: null, gone: true, about: { source: 'reddit', author: 'sam_builds', community: '', text: 'Is the core open source?', url: 'https://example.test/e1' } })] };
+    renderStrip();
+    expect(screen.getByText('Is the core open source?')).toBeInTheDocument();
+    expect(screen.getByText('This post is no longer in Radar, so this answer cannot be sent any more.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Post' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Take off the list' }));
+    expect(dismissMock).toHaveBeenCalledWith('ask-1');
+    expect(confirmMock).not.toHaveBeenCalled();
+    expect(await screen.findByText('Taken off the list')).toBeInTheDocument();
   });
 });

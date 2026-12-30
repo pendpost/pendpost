@@ -73,19 +73,23 @@ live-but-unauthenticated and waits to be connected rather than publishing.
 - Or run \`npx -y pendpost --stdio\` and point any stdio MCP client at it.
 - Dev / Claude Code over HTTP (the server must already be running via
   \`npx pendpost\`): \`claude mcp add --transport http pendpost http://127.0.0.1:8090/mcp\`.
+- With a key pendpost knows which agent is calling, also when several are connected. The owner
+  makes one in the dashboard, Setup, "Your agent". Send it as the header
+  \`X-Pendpost-Agent-Key\` over HTTP, or as \`PENDPOST_AGENT_KEY\` in the \`env\` block over stdio.
+  A connection without a key keeps working; all of them together count as one agent.
 
 ## The approval gate (non-negotiable)
 
 - Every post carries an approval state; a missing or \`draft\` state means it will
   NOT publish.
-- An actor can never approve its own post (no self-approval): the actor passed to
-  \`plan_create_post\` cannot later \`approve_post\` it. Only \`actor:"owner"\` is exempt,
-  as the approval authority; an agent approves ONLY on the owner's explicit
-  instruction. \`plan_update_post\` can never touch approval.
-- Auto-approve (the progressive-autonomy policy) is OWNER-ONLY: only \`actor:"owner"\`
-  can enable it via \`config_set\` \`set.posting.autoApprove\` - an agent can never turn
-  it on for itself. When enabled it approves under a distinct policy actor, never the
-  post's creator, so the no-self-approval rule still holds. Its platforms scope is
+- An agent can never approve its own post (no self-approval), and typing another name in
+  \`actor\` does not change who is calling: a connection without a key approves only what the
+  owner wrote, one with its own key also what another key wrote. Typing \`actor:"owner"\` is
+  never accepted. An agent approves ONLY on the owner's explicit instruction.
+  \`plan_update_post\` can never touch approval.
+- Auto-approve (the progressive-autonomy policy) is OWNER-ONLY: the owner turns
+  it on in the dashboard (\`posting.autoApprove\`) - an agent can never turn it on for
+  itself. When enabled it approves under a distinct policy actor, never the post's creator, so the no-self-approval rule still holds. Its platforms scope is
   fail-closed: an empty \`platforms\` list approves NOTHING (the owner must trust at
   least one platform), while empty \`campaigns\`/\`types\` lists mean no constraint on
   that axis.
@@ -96,8 +100,7 @@ live-but-unauthenticated and waits to be connected rather than publishing.
 
 You NEVER read, type, paste, or write a raw secret or token. \`config_set\` can
 set non-secret identifiers only, never a secret. Secrets are entered ONLY by the
-owner, in a local ceremony the owner runs themselves - the per-engine CLI or the
-dashboard Setup page - which writes \`.env\` at mode 0600; the token never passes
+owner, on the dashboard's Setup page (or, for developers, with the per-engine CLI), which writes \`.env\` at mode 0600; the token never passes
 through the agent or the chat.
 
 ## Per-platform setup loop
@@ -110,9 +113,10 @@ For each platform that is not validated-live or skipped:
    scopes, and work \`playbook.steps\` in order. For each step, name the exact env
    var / identifier it sets (\`step.env\` / \`step.field\`).
 3. A missing IDENTIFIER (\`kind:"identifier"\`): ask the owner and write it with
-   \`config_set\` (\`set.identifiers\`). A missing SECRET (\`kind:"secret"\`): give the
-   owner the exact CLI to run (the step's \`cli\` / the \`connectAction\`); the owner
-   runs it and the localhost callback writes \`.env\`. On a multi-client workspace the
+   \`config_set\` (\`set.identifiers\`). A missing SECRET (\`kind:"secret"\`): send the
+   owner to the Studio - Setup, choose the platform, fill in the form, press Connect.
+   Never ask an owner to run a terminal command unless they say they want one. Then the
+   command is the step's \`cli\` / the \`connectAction\`. On a multi-client workspace the
    command must carry \`--client <client-id>\` so the ceremony targets the right client
    - \`connectAction\` from \`pendpost_health\` already fills it in; the playbook prose
    shows it as a \`<client-id>\` placeholder (single-client installs omit the flag). The

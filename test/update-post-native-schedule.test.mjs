@@ -95,6 +95,10 @@ try {
     ok((await call('plain', { executionMode: 'parked' })).ok === true && (await call('plain', { executionMode: 'fully-scheduled' })).ok === true, `${face}: and can be parked and resumed`);
   }
 
+  // The edits above took the publish time off the video; the new Yes puts it back, in place.
+  const again = await asClient(() => approvePost({ campaign: 'c', postId: 'yt', actor: 'owner' }));
+  ok(again.ok === true && again.native?.[0]?.outcome === 'updated' && postOf('yt').status === 'scheduled', 'approving the edited video again puts it back on the schedule');
+
   // --- parking: the platform would publish anyway ---
   for (const [face, call] of Object.entries(faces)) {
     const r = await call('yt', { executionMode: 'parked' });

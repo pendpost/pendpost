@@ -14,6 +14,16 @@ GO-LIVE-OWNER-STEPS.md
 # runtime state (quarantine copies too)
 state.json
 state.json.corrupt-*
+# numbers kept for good (lib/numbers-store.mjs)
+numbers.json
+numbers.json.*
+# what each user wants to see on a page (lib/view-settings.mjs)
+view-settings.json
+view-settings.json.*
+# what was answered, and the locks beside it (lib/answer-ledger.mjs)
+answers.json
+answers.json.*
+answers.*.lock
 *.log
 
 # dependencies + build output
@@ -50,6 +60,8 @@ covers/
 # + tails. Path-anywhere so it is ignored inside EVERY client subtree, including
 # the tracked data/clients/default/ (the negation above would otherwise expose it).
 reviewers.json
+# The project's saved blocks and templates (lib/saved-texts.mjs).
+saved-texts.json
 
 # Spec 51: the per-client ed25519 signing key (private half). Path-anywhere so it is
 # ignored inside EVERY client subtree, including the tracked data/clients/default/

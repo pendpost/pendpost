@@ -130,10 +130,10 @@ function controls(text) {
 }
 
 describe('the 44px floor on the spec 50 surfaces', () => {
-  for (const [file, name] of [['AutonomyLedger.jsx', 'the autonomy ledger'], ['radar/NeedsYou.jsx', 'the "Needs you" strip']]) {
+  for (const [file, name, least] of [['radar/RespondSettings.jsx', 'the networks of "Respond for me"', 2], ['radar/NeedsYou.jsx', 'the "Needs you" strip', 5]]) {
     it(`${name}: every button and link carries TAP_TARGET`, () => {
       const found = controls(src(file));
-      expect(found.length).toBeGreaterThanOrEqual(5);
+      expect(found.length).toBeGreaterThanOrEqual(least);
       const bare = found.filter((c) => !c.includes('TAP_TARGET'));
       // The row-header disclosures are the exception, and a measured one: they are full-width
       // rows about 58px tall, so the floor is already painted rather than hidden.

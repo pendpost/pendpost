@@ -3,9 +3,8 @@
 // has passed is a decision, never a silent late send. On 19.11.2026 d00-li-de went out
 // 3 h 47 min late, 44 s after it was approved. Proves:
 //   1. the pure helpers (lib/late-approval.mjs): the one-minute tolerance, the exemptions
-//      (Radar reply, parked, posted), resolveLateChoice for every setting x caller, the
-//      zone math, and nextFreeSlot from the campaign's cadence (taken slots, weekdays,
-//      the 15-minute lead, a one-post campaign);
+//      (Radar reply, parked, posted) and resolveLateChoice for every setting x caller (the
+//      slot itself: test/slots.test.mjs);
 //   2. setApproval with posting.lateApproval 'ask' (the default): an owner or agent approve
 //      of a late post is refused with late_choice + nextSlot and writes NOTHING;
 //      late:'now' approves and keeps the slot; late:'next-slot' approves and moves it;
@@ -47,15 +46,20 @@ async function rpc(handleMcp, msg) {
 }
 let nextId = 100;
 async function mcpCall(handleMcp, name, args) {
-  const reply = await rpc(handleMcp, { jsonrpc: '2.0', id: (nextId += 1), method: 'tools/call', params: { name, arguments: args } });
+  // The owner's side of a tool is not reachable over /mcp (test/agent-key.test.mjs), so it is called in-process.
+  const { handleRpc } = await import('../lib/mcp.mjs');
+  const { OWNER_CALLER } = await import('../lib/caller.mjs');
+  const msg = { jsonrpc: '2.0', id: (nextId += 1), method: 'tools/call', params: { name, arguments: args } };
+  const reply = args.actor === 'owner' ? await handleRpc(msg, { caller: OWNER_CALLER }) : await rpc(handleMcp, msg);
   const result = reply && reply.result;
   const payload = result && result.content && result.content[0] ? JSON.parse(result.content[0].text) : null;
   return { isError: Boolean(result && result.isError), payload };
 }
+const { studioToken, STUDIO_TOKEN_HEADER } = await import('../lib/studio-token.mjs');
 function mockReq(body) {
   const req = Readable.from([Buffer.from(JSON.stringify(body))]);
   req.method = 'POST';
-  req.headers = { 'content-type': 'application/json', host: '127.0.0.1' };
+  req.headers = { 'content-type': 'application/json', host: '127.0.0.1', [STUDIO_TOKEN_HEADER]: studioToken() };
   req.socket = { remoteAddress: '127.0.0.1' };
   return req;
 }
@@ -82,43 +86,6 @@ try {
   ok(L.resolveLateChoice({ setting: 'ask', interactive: false }) === 'next-slot', 'a caller that cannot answer never sends late: ask resolves to next-slot');
   ok(L.resolveLateChoice({ setting: 'now', interactive: false }) === 'now', 'the owner\'s "now" setting still applies to a non-interactive caller');
   ok(L.resolveLateChoice({ setting: 'bogus' }) === 'ask', 'a bad stored setting falls back to ask');
-
-  const zurich = L.zonedInstant({ y: 2026, m: 11, d: 20, hh: 9, mm: 0 }, 'Europe/Zurich');
-  ok(iso(zurich) === '2026-11-20T08:00:00.000Z', `09:00 in Zurich in November is 08:00Z (got ${iso(zurich)})`);
-  const summer = L.zonedInstant({ y: 2026, m: 7, d: 1, hh: 9, mm: 0 }, 'Europe/Zurich');
-  ok(iso(summer) === '2026-07-01T07:00:00.000Z', `09:00 in Zurich in July is 07:00Z (got ${iso(summer)})`);
-  const w = L.wallClock(Date.parse('2026-11-20T08:00:00Z'), 'Europe/Zurich');
-  ok(w.hh === 9 && w.mm === 0 && w.wd === 5, 'wallClock reads 09:00 Friday back');
-
-  // A campaign posting at 09:00 and 17:00 Zurich. It is 12:00Z (13:00 Zurich) on Thursday.
-  const zone = 'Europe/Zurich';
-  const at = (d, hh) => iso(L.zonedInstant({ y: 2026, m: 11, d, hh, mm: 0 }, zone));
-  const late = { id: 'late', platforms: ['linkedin'], scheduledAt: at(19, 9) };
-  const posts = [
-    late,
-    { id: 'a', platforms: ['linkedin'], scheduledAt: at(19, 17), approval: 'approved' },
-    { id: 'b', platforms: ['x'], scheduledAt: at(20, 9) },
-    { id: 'c', platforms: ['linkedin'], scheduledAt: at(20, 9) },
-  ];
-  // 17:00 today is taken on linkedin by 'a'; 09:00 tomorrow by 'c' -> 17:00 tomorrow.
-  ok(L.nextFreeSlot({ post: late, posts, now, timeZone: zone }) === at(20, 17), 'next free slot skips cadence times taken on a shared platform');
-  // On x, 17:00 today is free ('a' is linkedin only).
-  const lateX = { ...late, id: 'lx', platforms: ['x'] };
-  ok(L.nextFreeSlot({ post: lateX, posts: [...posts, lateX], now, timeZone: zone }) === at(19, 17), 'a slot taken only on another platform is free for this one');
-  // A rejected or posted neighbour does not hold its slot.
-  const freed = posts.map((p) => (p.id === 'a' ? { ...p, approval: 'rejected' } : p));
-  ok(L.nextFreeSlot({ post: late, posts: freed, now, timeZone: zone }) === at(19, 17), 'a rejected post does not hold its slot');
-  // The 15-minute lead: at 16:50 Zurich the 17:00 slot is too close.
-  const near = Date.parse(at(19, 17)) - 10 * 60_000;
-  ok(L.nextFreeSlot({ post: late, posts: freed, now: near, timeZone: zone }) === at(20, 17), 'a slot less than 15 minutes away is skipped');
-  // One-post campaign: its own time, next day.
-  ok(L.nextFreeSlot({ post: late, posts: [late], now, timeZone: zone }) === at(20, 9), 'a one-post campaign keeps its own time of day, next day');
-  // Weekdays: a Mon-Fri campaign over two weeks never moves a post onto the weekend.
-  const weekdays = [];
-  for (const d of [9, 10, 11, 12, 13, 16, 17, 18, 19]) weekdays.push({ id: `w${d}`, platforms: ['linkedin'], scheduledAt: at(d, 9), status: d < 19 ? 'posted' : undefined });
-  const fri = Date.parse(at(20, 12));
-  const wlate = { id: 'wl', platforms: ['linkedin'], scheduledAt: at(20, 9) };
-  ok(L.nextFreeSlot({ post: wlate, posts: [...weekdays, wlate], now: fri, timeZone: zone }) === at(23, 9), 'a Mon-Fri campaign moves a Friday post to Monday, not Saturday');
 
   // ===== (2..5) setApproval end to end =====
   const { initMultiClient } = await import('../lib/multi-client.mjs');
@@ -239,7 +206,7 @@ try {
   for (const [i, id] of ['heldapi', 'heldset', 'heldnow'].entries()) await mk(id, iso(cadence - (540 + i * 60) * 1000));
   await hold('heldapi', { ytVideoId: 'v1' });
   await hold('heldset', { fbPostId: 'f1' });
-  await hold('heldnow', { ytVideoId: 'v1' });
+  await hold('heldnow', { ytVideoId: 'v1', type: 'video', platforms: ['youtube'] }); // a network the post no longer names would be taken off
   const viaApi = async (id, late) => { const r = mockRes(); await handleApi(mockReq({ actor: 'owner', ...(late ? { late } : {}) }), r, new URL(`http://127.0.0.1/api/plans/c1/posts/${id}/approve`)); return JSON.parse(r.body); };
   const viaMcp = async (id, late) => (await mcpCall(handleMcp, 'approve_post', { campaign: 'c1', postId: id, actor: 'owner', ...(late ? { late } : {}) })).payload;
   for (const late of [undefined, 'next-slot']) {

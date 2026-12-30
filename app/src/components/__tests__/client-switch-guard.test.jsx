@@ -33,6 +33,7 @@ vi.mock('../../lib/api.js', () => ({
     activeClientId: clientsState?.activeClientId || null,
   }),
   useSetActiveClient: () => setActive,
+  useClientsOverview: () => ({ data: undefined }),
   useAssets: () => ({ data: { assets: [], dir: '/tmp/assets' } }),
   useConfig: () => ({ data: { posting: { hashtagPresets: [] } } }),
   usePlatformValidate: () => ({ data: undefined }),
@@ -132,7 +133,7 @@ describe('ClientSwitcher goes through the guard (onBeforeSwitch)', () => {
 const campaigns = [{ id: 'launch-2026-07', active: true, posts: [] }];
 
 describe('Composer reports dirtiness upward (onDirtyChange)', () => {
-  it('starts clean, flips to dirty after typing', async () => {
+  it('starts clean, reports kept text after typing', async () => {
     const user = userEvent.setup();
     const onDirtyChange = vi.fn();
     wrap(
@@ -149,7 +150,7 @@ describe('Composer reports dirtiness upward (onDirtyChange)', () => {
     expect(onDirtyChange).toHaveBeenCalledWith(false);
     expect(onDirtyChange).not.toHaveBeenCalledWith(true);
     await user.type(screen.getByRole('textbox', { name: /post text/i }), 'hello');
-    await waitFor(() => expect(onDirtyChange).toHaveBeenCalledWith(true));
+    await waitFor(() => expect(onDirtyChange).toHaveBeenCalledWith('kept'));
   });
 });
 
@@ -168,6 +169,6 @@ describe('ThreadComposer reports dirtiness upward (onDirtyChange)', () => {
     expect(onDirtyChange).toHaveBeenCalledWith(false);
     expect(onDirtyChange).not.toHaveBeenCalledWith(true);
     await user.type(screen.getAllByRole('textbox')[0], 'thread opener');
-    await waitFor(() => expect(onDirtyChange).toHaveBeenCalledWith(true));
+    await waitFor(() => expect(onDirtyChange).toHaveBeenCalledWith('kept'));
   });
 });

@@ -1,7 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi } from 'vitest';
-import Insights from '../Insights.jsx';
 import ActivityView from '../Activity.jsx';
 import { TooltipProvider } from '../ui/Tooltip.jsx';
 import { ConfirmProvider } from '../ui/confirm.jsx';
@@ -38,16 +37,6 @@ function wrap(node, locale = 'en') {
 }
 
 describe('stale insights lanes', () => {
-  it('the Insights page names the stale lane and the date it stopped', () => {
-    wrap(<Insights active platformFilter={[]} campaignFilter="all" />);
-    expect(screen.getByTestId('insights-stale').textContent).toMatch(/Not refreshed for more than 2 days: LinkedIn since .*2026/);
-  });
-
-  it('de-CH reads in German', () => {
-    wrap(<Insights active platformFilter={[]} campaignFilter="all" />, 'de-CH');
-    expect(screen.getByTestId('insights-stale').textContent).toMatch(/Seit mehr als 2 Tagen nicht aktualisiert: LinkedIn seit /);
-  });
-
   it('the nightly summary row says which lane is stale and since when, and offline in plain words', () => {
     wrap(<ActivityView active platformFilter={[]} failuresOnly={false} actionGroups={['system']} onOpenPost={() => {}} />);
     expect(screen.getByText(/Statistics have not refreshed for more than 2 days: LinkedIn since .*2026/)).toBeTruthy();

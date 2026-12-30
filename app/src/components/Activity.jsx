@@ -10,6 +10,8 @@ import { PROJECT_CHIP, STATUS_INK } from './ui/recipes.js';
 import { ClientAvatar } from './ClientSwitcher.jsx';
 import { dayKey, fmtTime, dateLocale, X_PORTAL_URL, GCP_APIS_CONSOLE_URL, isAbsoluteHttpUrl, prettyCampaign } from '../lib/format.js';
 import InfoTip from './ui/InfoTip.jsx';
+import { isBulkRow, mergeBulk } from '../lib/bulkLog.js';
+import ActivityBulk from './bulk/ActivityBulk.jsx';
 import { humanizeCheck, humanizeFailure, laneLabel } from '../lib/failureCopy.js';
 
 // Map a FAILED activity entry to a one-click fix (data, not UI - like ACTION_LABEL
@@ -72,7 +74,19 @@ function resolveRemediation(entry) {
 // Maps an action id (data, not UI text) to its i18n key. The English values
 // live in en.json under activity.action.*; resolved through t() at render time
 // (this object is module-scope, so it cannot call the hook directly).
-const ACTION_LABEL = {
+export const ACTION_LABEL = {
+  // The owner's switches for his agents (lib/agent-permission-api.mjs).
+  'agent-full-on': 'activity.action.agentFullOn',
+  'agent-full-off': 'activity.action.agentFullOff',
+  'agent-full-over': 'activity.action.agentFullOver',
+  'agent-kind-on': 'activity.action.agentKindOn',
+  'agent-kind-off': 'activity.action.agentKindOff',
+  'agent-network-yes': 'activity.action.agentNetworkYes',
+  'agent-network-no': 'activity.action.agentNetworkNo',
+  'agent-request-once': 'activity.action.agentRequestOnce',
+  'agent-request-always': 'activity.action.agentRequestAlways',
+  'agent-request-no': 'activity.action.agentRequestNo',
+  'agent-approval-return': 'activity.action.agentApprovalReturn',
   'publish-reel': 'activity.action.publishReel',
   'publish-story': 'activity.action.publishStory',
   publish: 'activity.action.publish',
@@ -90,6 +104,11 @@ const ACTION_LABEL = {
   'post-delete': 'activity.action.postDelete',
   // Planner-bulk package T: a deleted post put back from the campaign trash (Undo).
   'post-restore': 'activity.action.postRestore',
+  // Many posts at once (lib/import-posts.mjs, lib/bulk-edit.mjs): one row per import or change.
+  import: 'activity.action.import',
+  'import-undo': 'activity.action.importUndo',
+  'text-change': 'activity.action.textChange',
+  'text-change-undo': 'activity.action.textChangeUndo',
   'meta-block': 'activity.action.metaBlock',
   'meta-unblock': 'activity.action.metaUnblock',
   // The generic lane breaker's resume (lib/writes.mjs resumeLane): the owner
@@ -183,11 +202,17 @@ const ACTION_LABEL = {
   // like the radar rows they carry NO ACTION_NOTE - the raw message renders.
   'approval-expired': 'activity.action.approvalExpired',
   'slot-slip': 'activity.action.slotSlip',
+  // An approved post that could not go out at its time (lib/writes.mjs holdLateApproved): held for
+  // the owner's answer, or moved to the next free slot. The message carries the minutes, no note.
+  'late-held': 'activity.action.lateHeld',
+  'late-moved': 'activity.action.lateMoved',
   // R2 digest v2 autonomy report (ux-audit 2026-08-04, dim-5 AU3): the auto-approve
   // policy declined to auto-approve a post at a gate seam (brand-lint / foreign-link),
   // so it stays for manual review instead. A fail-closed row - autonomy stepped back,
   // it never published. errorMessage carries the dynamic reason class, so NO ACTION_NOTE.
   'auto-approve-refused': 'activity.action.autoApproveRefused',
+  // An agent typed actor "owner" for something only the owner does (lib/owner-word.mjs).
+  'owner-word-refused': 'activity.action.ownerWordRefused',
   // R7 revocation-that-unwinds (ux-audit 2026-08-04, dim-5 AU4): the owner disabled a
   // policy and returned a not-yet-published auto-approval to review. A de-escalation
   // row - autonomy was withdrawn, nothing published - filed with the approval decisions.
@@ -210,6 +235,8 @@ const ACTION_LABEL = {
   // messages are dynamic (the files and sizes), so NO ACTION_NOTE - the raw message renders.
   'media-cleanup': 'activity.action.mediaCleanup',
   'media-restore': 'activity.action.mediaRestore',
+  // An agent made the PDF for a client (lib/report-file.mjs); the note is the file in Downloads.
+  'report-made': 'activity.action.reportMade',
 };
 
 // Maps an action id to the i18n key for its NOTE body (data, not UI text), so a
@@ -305,6 +332,7 @@ function insightsSummaryNote(entry, t) {
 }
 
 function rowNote(entry, t) {
+  if (entry.action === 'report-made' && entry.file) return { text: entry.file, raw: null };
   if (entry.action === 'insights-fetch' && !entry.platform) {
     const text = insightsSummaryNote(entry, t);
     if (text) return { text, raw: entry.errorMessage && entry.errorMessage !== text ? entry.errorMessage : null };
@@ -353,10 +381,10 @@ export const ACTION_GROUPS = [
   // 'slot-slip' (R6a) is a machine-initiated reschedule of an unapproved post, so
   // it files with the schedule moves and rides the default feed - the operator must
   // see that the slot moved (and can approve earlier to publish earlier).
-  { key: 'schedule', label: 'activity.action.group.schedule', actions: ['schedule-native', 'reschedule', 'unschedule', 'slot-slip'] },
+  { key: 'schedule', label: 'activity.action.group.schedule', actions: ['schedule-native', 'reschedule', 'unschedule', 'slot-slip', 'late-moved'] },
   // 'approval-expired' (R6a) sends an aged approval back to review, so it files with
   // the approval decisions - the same bucket as approve/reject.
-  { key: 'approval', label: 'activity.action.group.approval', actions: ['approve', 'reject', 'approval-expired', 'auto-approve-revoke'] },
+  { key: 'approval', label: 'activity.action.group.approval', actions: ['approve', 'reject', 'approval-expired', 'late-held', 'auto-approve-revoke'] },
   // The SYSTEM group: bookkeeping the machine does for itself (scheduler ticks,
   // liveness probes, token refreshes, metrics sweeps, cloud reconciliation). These
   // are audit, not content events - the default feed HIDES their successes (a
@@ -396,7 +424,7 @@ export function actionGroupOf(action) {
 // clientId is part of the identity so two projects' identical actions never fold
 // into one ×N row in the all-projects overview (undefined single-client, a no-op).
 function collapseKey(e) {
-  return `${e.clientId ?? ''}|${e.action}|${e.campaign ?? ''}|${e.postId ?? ''}|${e.ok ? 1 : 0}|${e.errorMessage ?? ''}`;
+  return `${e.clientId ?? ''}|${e.action}|${e.campaign ?? ''}|${e.postId ?? ''}|${e.ok ? 1 : 0}|${e.errorMessage ?? ''}|${e.bulkId ?? ''}`;
 }
 
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -455,7 +483,7 @@ function Row({ entry, onOpenPost, onNavigate, postTitle = null }) {
   // Consecutive identical entries are folded into one row carrying a count + a
   // time range (set in the grouping step); show "×N" and "from–to" when n>1.
   const count = entry.count || 1;
-  const cls = `flex w-full items-start gap-3 rounded-xl bg-white/45 px-3 py-2 text-left ring-1 ring-zinc-900/[0.06] dark:bg-zinc-800/40 dark:ring-white/10${openable ? ' group transition hover:ring-brand/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand' : ''}`;
+  const cls = `flex w-full items-start gap-3 rounded-xl bg-white/45 px-3 py-2 text-left ring-1 ring-zinc-900/[0.06] dark:bg-zinc-800/40 dark:ring-white/10${openable ? ' group transition hover:ring-brand/40' : ''}`;
   const inner = (
     <>
       {isDefer ? (
@@ -537,7 +565,7 @@ function Row({ entry, onOpenPost, onNavigate, postTitle = null }) {
             type="button"
             onClick={doFix}
             aria-label={t(remediation.ctaKey)}
-            className="flex shrink-0 items-center gap-1 self-center rounded-lg px-2 py-1 text-[11px] font-bold text-amber-700 ring-1 ring-amber-500/30 transition hover:bg-amber-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-amber-300 dark:ring-amber-400/30"
+            className="flex shrink-0 items-center gap-1 self-center rounded-lg px-2 py-1 text-[11px] font-bold text-amber-700 ring-1 ring-amber-500/30 transition hover:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-400/30"
           >
             <Wrench size={13} aria-hidden="true" />
             <span className="hidden sm:inline">{t(remediation.ctaKey)}</span>
@@ -571,7 +599,7 @@ function SystemRevealLine({ count, onShowSystem, t, center = false }) {
       <button
         type="button"
         onClick={onShowSystem}
-        className="rounded underline decoration-zinc-400/60 underline-offset-2 transition hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:text-zinc-200"
+        className="rounded underline decoration-zinc-400/60 underline-offset-2 transition hover:text-zinc-700 dark:hover:text-zinc-200"
       >
         {t('activity.systemHidden', { count })}
       </button>
@@ -579,7 +607,7 @@ function SystemRevealLine({ count, onShowSystem, t, center = false }) {
   );
 }
 
-export default function ActivityView({ active, platformFilter = [], failuresOnly = false, actionGroups = [], campaigns = [], allClients = false, allRows = null, allFailed = [], allLoading = false, onOpenPost, onNavigate, onShowSystem, onClearFilters }) {
+export default function ActivityView({ active, platformFilter = [], failuresOnly = false, actionGroups = [], campaigns = [], allClients = false, allRows = null, allFailed = [], allLoading = false, agentDrafts = null, onOpenPost, onNavigate, onShowSystem, onClearFilters }) {
   const { data, isLoading: singleLoading, isError } = useActivity(active);
   const queryClient = useQueryClient();
   const t = useT();
@@ -599,7 +627,7 @@ export default function ActivityView({ active, platformFilter = [], failuresOnly
       {allFailed.map(({ q, client }) => (
         <p key={client.id} className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
           <span>{t('clientSwitcher.loadFailed', { name: client.displayName })}</span>
-          <button type="button" onClick={() => q.refetch()} className="font-bold text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light">
+          <button type="button" onClick={() => q.refetch()} className="font-bold text-brand hover:underline dark:text-brand-light">
             {t('clientSwitcher.retry')}
           </button>
         </p>
@@ -629,9 +657,9 @@ export default function ActivityView({ active, platformFilter = [], failuresOnly
   );
   const activity = useMemo(
     () =>
-      baseFiltered.filter((e) => (actionGroups.length
+      mergeBulk(baseFiltered.filter((e) => (actionGroups.length
         ? actionGroups.includes(actionGroupOf(e.action))
-        : actionGroupOf(e.action) !== 'system' || e.ok === false)),
+        : actionGroupOf(e.action) !== 'system' || e.ok === false))),
     [baseFiltered, actionGroups],
   );
   const hiddenSystemCount = useMemo(
@@ -720,7 +748,7 @@ export default function ActivityView({ active, platformFilter = [], failuresOnly
               the empty state carries the clear action itself instead of only
               pointing at the toolbar. */}
           {filtered && typeof onClearFilters === 'function' ? (
-            <button type="button" onClick={onClearFilters} className="mx-auto rounded-full px-3 py-1 text-[11px] font-bold text-brand transition hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light">
+            <button type="button" onClick={onClearFilters} className="mx-auto rounded-full px-3 py-1 text-[11px] font-bold text-brand transition hover:underline dark:text-brand-light">
               {t('activity.empty.clearFilters')}
             </button>
           ) : null}
@@ -743,7 +771,7 @@ export default function ActivityView({ active, platformFilter = [], failuresOnly
             <button
               type="button"
               aria-label={t('activity.filter.note')}
-              className="rounded text-zinc-500 transition hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-300"
+              className="rounded text-zinc-500 transition hover:text-zinc-600 dark:text-zinc-400 dark:hover:text-zinc-300"
             >
               <Info size={12} aria-hidden="true" />
             </button>
@@ -755,7 +783,7 @@ export default function ActivityView({ active, platformFilter = [], failuresOnly
           <section key={g.key}>
             <h3 className="mb-1.5 px-1 font-display text-sm font-bold text-zinc-500 dark:text-zinc-400">{g.header}</h3>
             <div className="space-y-1.5">
-              {g.entries.map((entry, i) => <Row key={`${entry.ts}-${i}`} entry={entry} onOpenPost={onOpenPost} onNavigate={onNavigate} postTitle={entry.postId ? postTitles.get(`${entry.campaign}|${entry.postId}`) || null : null} />)}
+              {g.entries.map((entry, i) => isBulkRow(entry) ? <ActivityBulk key={`${entry.action} ${entry.clientId || ''} ${entry.bulkId}`} entry={entry} drafts={agentDrafts} onOpenPost={onOpenPost} /> : <Row key={`${entry.ts}-${i}`} entry={entry} onOpenPost={onOpenPost} onNavigate={onNavigate} postTitle={entry.postId ? postTitles.get(`${entry.campaign}|${entry.postId}`) || null : null} />)}
             </div>
           </section>
         ))}

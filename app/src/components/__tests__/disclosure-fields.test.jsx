@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { chooseOption } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -138,10 +138,15 @@ describe('Composer gates the sections on rel.ttInteraction / rel.spoilerText / r
       spoilerText: 'spoilers ahead', xReplySettings: 'following',
     };
     renderComposer({ mode: 'edit', post });
+    // Each platform's own settings stand on its page.
+    const open = (name) => fireEvent.click(screen.getByRole('button', { name: new RegExp(`^Text for ${name}`) }));
+    open('TikTok');
     expect(screen.getByText('TikTok settings')).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: /disable comments/i })).toBeChecked();
     expect(screen.getByLabelText('Cover frame (ms)')).toHaveValue(1500);
+    open('Mastodon');
     expect(screen.getByLabelText('Content warning (Mastodon)')).toHaveValue('spoilers ahead');
+    open('X');
     expect(screen.getByLabelText('Who can reply (X)')).toHaveAttribute('data-value', 'following');
   });
 });

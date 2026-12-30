@@ -25,7 +25,6 @@ vi.mock('../../lib/api.js', async (importOriginal) => {
     useActivity: () => ({ data: { activity: [] }, isLoading: false, isError: false }),
     useActivityAll: () => [],
     useInsights: () => ({ data: { items: [] }, isLoading: false, isError: false }),
-    useInsightsAll: () => [],
     useCommentInboxAll: () => [],
     useSetActiveClient: () => ((...args) => spies.setActiveClient(...args)),
     useAccounts: () => ({ data: {} }),

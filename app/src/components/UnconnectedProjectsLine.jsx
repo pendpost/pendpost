@@ -69,7 +69,7 @@ export default function UnconnectedProjectsLine({ groups = [], onNavigate = null
         return (
           <div key={g.clientId || 'active'} data-project={g.clientId || ''} className="flex min-w-0 items-center gap-2 rounded-xl bg-zinc-900/[0.03] py-0.5 pl-2.5 pr-0.5 dark:bg-white/5">
             <Tip label={tip}>
-              <span tabIndex={0} aria-label={tip} className="flex min-w-0 items-center gap-2 rounded-lg text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
+              <span tabIndex={0} aria-label={tip} className="flex min-w-0 items-center gap-2 rounded-lg text-xs">
                 {g.clientName ? <ClientAvatar client={{ displayName: g.clientName, accent: g.accent, logo: null }} size={16} /> : null}
                 <span className="min-w-0 truncate font-semibold text-zinc-700 dark:text-zinc-200">{g.clientName}</span>
                 <span className="shrink-0 font-bold tabular-nums text-zinc-500 dark:text-zinc-400">{g.count}</span>

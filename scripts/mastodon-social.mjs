@@ -65,17 +65,21 @@
  *   delete           --id <statusId>             delete a LIVE status (cleanup)
  *   unschedule       --id <scheduledId>          cancel a natively-scheduled queue entry
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveMode, isMockableCommand } from '../lib/mode.mjs';
 import { enforceCeremonyClient } from '../lib/cli-client.mjs';
-import { recordAttempt } from '../lib/publish-hold.mjs';
+import { readCounts } from '../lib/follower-count.mjs';
+import { holdStops, recordAttempt } from '../lib/publish-hold.mjs';
+import { sendOnce, sendBlind, lookOnly, radarAnswer, sameVersion, sameSlot, pendingError, unconfirmedError, KEY_MS } from '../lib/lost-answer.mjs';
 import { runMockCommand } from '../lib/drivers/mock-driver.mjs';
 import { isPollPost, pollOptions, pollDurationMinutes, pollMultiple, pollBlocker, pollBlockRow, POLL_LANE_LIMITS } from '../lib/poll.mjs';
 import { isCarouselPost, carouselItems, carouselBlocker, carouselBlockRow, carouselUnsupported } from '../lib/carousel.mjs';
 import { avSyncBlocker, avSyncBlockRow } from '../lib/assets.mjs';
 import { envPath, describeFetchFailure } from '../lib/util.mjs';
+import { effectiveLaneText } from '../lib/capabilities.mjs';
 import { resolveCredential } from '../lib/cli-prompt.mjs';
 import { measurableInsightsPosts } from '../lib/insights-window.mjs';
 import { mastodonStatusLength } from '../lib/caption.mjs';
@@ -265,7 +269,7 @@ function resolveMediaPath(plan, post) {
 
 const isMastodon = (post) => (post.platforms || []).includes('mastodon');
 const isTextPost = (post) => post.type === 'text';
-const statusText = (post) => (post.mastodonCaption || post.caption || '').trim();
+const statusText = (post) => effectiveLaneText(post, 'mastodon');
 // Spec 25: Mastodon counts spoiler_text (the content warning) toward the SAME
 // 500-char status limit as the body (status_length_validator combines them), so
 // the pre-publish gate must measure the combined length or the instance 422s at
@@ -288,11 +292,10 @@ function mastoPollBody(post) {
 async function uploadMedia(mediaPath, post, deadline = null) {
   const form = new FormData();
   form.append('file', new Blob([fs.readFileSync(mediaPath)]), path.basename(mediaPath));
-  // Best-effort alt text: post.title is the only short human descriptor in the plan schema.
-  // Spec 05 follow-up: this makes every slide of an album share ONE alt string, which is
-  // wrong for a real album but is the honest state of the schema today (there is no
-  // mediaItems[].alt field). Flagged, not fixed here.
-  const alt = (post.title || '').trim();
+  // The image description (post.altText), at most the 1500 characters Mastodon takes. Without
+  // one the title stands in, as it always did. Every slide of an album shares the one string:
+  // the plan has no description per slide (the X, LinkedIn and Facebook lanes do the same).
+  const alt = ((post.altText || '').trim() || (post.title || '').trim()).slice(0, 1500);
   if (alt) form.append('description', alt);
   const up = await masto('POST', '/api/v2/media', { form, timeoutMs: MEDIA_UPLOAD_TIMEOUT_MS });
   const mediaId = up.data?.id;
@@ -330,16 +333,56 @@ async function uploadAlbum(paths, post) {
   return ids;
 }
 
+// ---------- one post, once (lib/lost-answer.mjs) ----------
+//
+// The instance keeps an Idempotency-Key for an hour: until then the same call simply finds what it
+// made. After that the key is worth nothing. A queue entry can still be looked up in the queue (the
+// very same text and minute, and it shows the key it was made with); a status that went out at once
+// cannot, so the owner looks.
+const keyHolds = (mark) => Date.now() - Date.parse(mark.at) < KEY_MS;
+// Another text with that key would only get the old status back.
+const lookAtStatus = async (mark, post) => (keyHolds(mark) && sameVersion(mark, post) ? { again: true } : null);
+async function lookAtQueue(mark, post, { taking = false } = {}) {
+  if (!taking && keyHolds(mark) && sameVersion(mark, post) && sameSlot(mark, post)) return { again: true };
+  const { data } = await masto('GET', '/api/v1/scheduled_statuses?limit=40');
+  const mine = (Array.isArray(data) ? data : []).filter((e) => (e.params?.idempotency
+    ? String(e.params.idempotency).startsWith(mark.ref.key)
+    : e.params?.text === mark.ref.text && Math.abs(Date.parse(e.scheduled_at) - Date.parse(mark.slot)) < 60_000));
+  if (mine.length === 1) return { found: mine[0] };
+  if (mine.length || data?.length >= 40) return null;
+  // Not in the queue. Before its time it cannot have been posted; after it, it may have been.
+  return Date.parse(mark.slot) - Date.now() > 2 * 60_000 ? { none: true } : null;
+}
+
+// `look`: what became of a hand-over whose answer was lost, without sending anything.
+async function cmdLook(args) {
+  const { abs, plan } = loadPlan(args.plan);
+  for (const post of plan.posts || []) {
+    if (args.only && post.id !== args.only) continue;
+    const seen = await lookOnly({ abs, post, lane: 'mastodon', idField: 'mastodonScheduledId', look: lookAtQueue, idOf: (r) => r.id, held: true });
+    RUN.results.push({ postId: post.id, platform: 'mastodon', action: 'look', ok: true, ...seen });
+  }
+}
+
 // One immediate publish - shared by publish-due and schedule's past-due
 // fallback: upload media when present, create the status, mint the fields.
 // The caller saves the plan and records the attempt/envelope rows.
-async function publishNow(plan, post, { text, mediaPath, carouselPaths = null, now }) {
+async function publishNow(abs, plan, post, { text, mediaPath, carouselPaths = null, now }) {
   // E2: an album uploads every slide in order; a single-media post keeps its one upload.
+  // The queue may hold it already, or have posted it (an entry whose answer was lost).
+  const queued = await lookOnly({ abs, post, lane: 'mastodon', idField: 'mastodonScheduledId', look: lookAtQueue, idOf: (r) => r.id, held: true });
+  if (queued.state === 'wait') throw pendingError('mastodon', queued.why);
+  if (queued.state === 'unsure') throw unconfirmedError('mastodon');
+  if (queued.state === 'found') {
+    post.mastodonScheduledId = queued.id;
+    post.status = 'scheduled';
+    throw pendingError('mastodon', 'it was still in the queue');
+  }
   let mediaIds = [];
   if (carouselPaths && carouselPaths.length) mediaIds = await uploadAlbum(carouselPaths, post);
   else if (mediaPath) mediaIds = [await uploadMedia(mediaPath, post)];
   // Idempotency-Key: a retried tick after a lost response must not double-post.
-  const { data: resp } = await masto('POST', '/api/v1/statuses', {
+  const create = async (arm) => { await arm(); return (await masto('POST', '/api/v1/statuses', {
     // Spec 25: a content warning (post.spoilerText) rides spoiler_text and marks
     // the status sensitive:true so it renders behind the CW until expanded;
     // unset -> neither field is sent, byte-identical to today.
@@ -347,7 +390,8 @@ async function publishNow(plan, post, { text, mediaPath, carouselPaths = null, n
     // exclusive with media, which a poll never carries).
     body: { status: text, ...(mediaIds.length ? { media_ids: mediaIds } : {}), visibility: 'public', ...(post.spoilerText ? { spoiler_text: post.spoilerText, sensitive: true } : {}), ...mastoPollBody(post) },
     headers: { 'Idempotency-Key': `${plan.campaign || 'plan'}:${post.id}` },
-  });
+  })).data; };
+  const resp = await sendOnce({ abs, post, lane: 'mastodon', idField: 'mastodonStatusId', idOf: (r) => r?.id, look: lookAtStatus, send: create });
   const statusId = resp?.id;
   if (!statusId) throw new Error(`status create returned no id: ${JSON.stringify(resp).slice(0, 200)}`);
   post.mastodonStatusId = String(statusId);
@@ -442,7 +486,7 @@ async function cmdPublishDue(args) {
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI runs; the scheduler's lanesOwed already drops a
     // held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'mastodon')) {
       console.log(`[skip] ${post.id}: publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry.`);
       continue;
     }
@@ -507,16 +551,16 @@ async function cmdPublishDue(args) {
 
     console.log(`[info] ${post.id}: publishing ${pollPost ? 'poll status' : (textPost ? 'text status' : 'media')} to Mastodon...`);
     try {
-      const resp = await publishNow(plan, post, { text, mediaPath, carouselPaths, now });
+      const resp = await publishNow(abs, plan, post, { text, mediaPath, carouselPaths, now });
       appendAttempt(post, { ts: new Date().toISOString(), platform: 'mastodon', action: 'publish', ok: true, errorCode: null, errorMessage: null, actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
       RUN.results.push({ postId: post.id, platform: 'mastodon', action: 'publish', ok: true, id: post.mastodonStatusId });
       console.log(`[ok] ${post.id}: published on Mastodon (status ${post.mastodonStatusId}${resp.url ? ` - ${resp.url}` : ''}).`);
       published += 1;
     } catch (err) {
-      appendAttempt(post, { ts: new Date().toISOString(), platform: 'mastodon', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
+      appendAttempt(post, { ts: new Date().toISOString(), platform: 'mastodon', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
-      RUN.results.push({ postId: post.id, platform: 'mastodon', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300) });
+      RUN.results.push({ postId: post.id, platform: 'mastodon', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300) });
       console.error(`[err] ${post.id}: Mastodon publish failed - ${err.message}`);
       continue;
     }
@@ -541,11 +585,12 @@ async function cmdSchedule(args) {
     if (args.only && post.id !== args.only) continue;
     if (!isMastodon(post)) continue;
     if (post.executionMode !== 'fully-scheduled') continue;
-    if (post.status !== 'planned') continue;
+    // 'scheduled' without an own id: another network holds the post already, this one is still owed.
+    if (post.status !== 'planned' && !(post.status === 'scheduled' && !post.mastodonScheduledId)) continue;
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI runs; the scheduler's lanesOwed already drops a
     // held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'mastodon')) {
       console.log(`[skip] ${post.id}: publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry.`);
       continue;
     }
@@ -593,11 +638,24 @@ async function cmdSchedule(args) {
         continue;
       }
       const target = pick.id;
-      const { ok, status, json } = await radarHttp(`${instanceUrl()}/api/v1/statuses`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${accessToken()}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: body, in_reply_to_id: target }),
-      });
+      let answer;
+      try {
+        answer = await sendBlind({ abs, post, lane: 'mastodon', idField: 'mastodonStatusId', idOf: (r) => r?.json?.id, call: async () => radarAnswer(await radarHttp(`${instanceUrl()}/api/v1/statuses`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${accessToken()}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: body, in_reply_to_id: target }),
+        })) });
+      } catch (err) {
+        if (!err.publishCode && !err.answer) throw err;
+        if (err.publishCode) {
+          appendAttempt(post, { ts: new Date().toISOString(), platform: 'mastodon', action: 'publish', ok: false, errorCode: err.publishCode, errorMessage: err.message.slice(0, 300), actor: ACTOR });
+          await savePlan(abs, plan, [post.id]);
+          RUN.results.push({ postId: post.id, platform: 'mastodon', action: 'publish', ok: false, errorCode: err.publishCode, errorMessage: err.message.slice(0, 300) });
+          continue;
+        }
+        answer = err.answer;
+      }
+      const { ok, status, json } = answer;
       if (!ok || !json?.id) {
         const gone = status === 404;
         const code = gone ? 'radar_target_gone' : (status === 401 || status === 403 ? 'needs_scope' : 'engine_failure');
@@ -657,16 +715,16 @@ async function cmdSchedule(args) {
       if (args['dry-run']) { console.log(`[dry] ${post.id}: past due - would publish immediately.`); continue; }
       console.log(`[info] ${post.id}: past due - publishing immediately (native window gone)...`);
       try {
-        const resp = await publishNow(plan, post, { text, mediaPath, carouselPaths, now });
+        const resp = await publishNow(abs, plan, post, { text, mediaPath, carouselPaths, now });
         appendAttempt(post, { ts: new Date().toISOString(), platform: 'mastodon', action: 'publish', ok: true, errorCode: null, errorMessage: null, actor: ACTOR });
         await savePlan(abs, plan, [post.id]);
         RUN.results.push({ postId: post.id, platform: 'mastodon', action: 'publish', ok: true, id: post.mastodonStatusId });
         console.log(`[ok] ${post.id}: published on Mastodon (status ${post.mastodonStatusId}${resp.url ? ` - ${resp.url}` : ''}).`);
         published += 1;
       } catch (err) {
-        appendAttempt(post, { ts: new Date().toISOString(), platform: 'mastodon', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
+        appendAttempt(post, { ts: new Date().toISOString(), platform: 'mastodon', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
         await savePlan(abs, plan, [post.id]);
-        RUN.results.push({ postId: post.id, platform: 'mastodon', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300) });
+        RUN.results.push({ postId: post.id, platform: 'mastodon', action: 'publish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300) });
         console.error(`[err] ${post.id}: Mastodon publish failed - ${err.message}`);
       }
       continue;
@@ -687,11 +745,13 @@ async function cmdSchedule(args) {
       else if (!textPost && !pollPost) mediaIds = [await uploadMedia(mediaPath, post)];
       // ':native' keys this apart from an immediate publish, so a later past-due
       // fallback is never swallowed by the idempotency cache of a failed schedule.
-      const { data: resp } = await masto('POST', '/api/v1/statuses', {
-        // Spec 25: same content-warning rule as the immediate publish above.
-        // Spec 10: a native poll rides the scheduled create too (mastoPollBody).
-        body: { status: text, ...(mediaIds.length ? { media_ids: mediaIds } : {}), visibility: 'public', scheduled_at: new Date(dueMs).toISOString(), ...(post.spoilerText ? { spoiler_text: post.spoilerText, sensitive: true } : {}), ...mastoPollBody(post) },
-        headers: { 'Idempotency-Key': `${plan.campaign || 'plan'}:${post.id}:native` },
+      // Spec 25: same content-warning rule as the immediate publish above.
+      // Spec 10: a native poll rides the scheduled create too (mastoPollBody).
+      const body = { status: text, ...(mediaIds.length ? { media_ids: mediaIds } : {}), visibility: 'public', scheduled_at: new Date(dueMs).toISOString(), ...(post.spoilerText ? { spoiler_text: post.spoilerText, sensitive: true } : {}), ...mastoPollBody(post) };
+      const base = `${plan.campaign || 'plan'}:${post.id}:native`;
+      const resp = await sendOnce({
+        abs, post, lane: 'mastodon', idField: 'mastodonScheduledId', idOf: (r) => r?.id, look: lookAtQueue, held: true,
+        send: async (arm) => { await arm({ key: base, text }); return scheduleStatus(body, base, post); },
       });
       const schedId = resp?.id;
       if (!schedId) throw new Error(`scheduled status create returned no id: ${JSON.stringify(resp).slice(0, 200)}`);
@@ -703,13 +763,36 @@ async function cmdSchedule(args) {
       console.log(`[ok] ${post.id}: natively scheduled (queue entry ${schedId}, fires ${resp.scheduled_at || new Date(dueMs).toISOString()}).`);
       scheduled += 1;
     } catch (err) {
-      appendAttempt(post, { ts: new Date().toISOString(), platform: 'mastodon', action: 'schedule-native', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
+      appendAttempt(post, { ts: new Date().toISOString(), platform: 'mastodon', action: 'schedule-native', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
-      RUN.results.push({ postId: post.id, platform: 'mastodon', action: 'schedule-native', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300) });
+      RUN.results.push({ postId: post.id, platform: 'mastodon', action: 'schedule-native', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300) });
       console.error(`[err] ${post.id}: Mastodon schedule failed - ${err.message}`);
     }
   }
   console.log(`[done] schedule complete - ${scheduled} natively scheduled, ${published} published (past due).`);
+}
+
+// Create the queue entry. The Idempotency-Key makes a retry after a lost answer find the entry
+// it already made. The instance keeps a key for an hour and then answers with the FIRST entry of
+// that key, or 404 once that entry was cancelled (Mastodon's PostStatusService), so a post that
+// was taken back and changed needs another key: it carries the last hand-over that worked. And an
+// answer with other words or another time is an entry whose id never reached the plan: it would
+// publish the old version, so it goes before the new one is made.
+async function scheduleStatus(body, base, post) {
+  const last = (post.attempts || []).filter((a) => a?.ok && a.platform === 'mastodon' && a.action === 'schedule-native').at(-1);
+  const send = async (key) => (await masto('POST', '/api/v1/statuses', { body, headers: { 'Idempotency-Key': key } })).data;
+  const key = last ? `${base}:${last.ts}` : base;
+  const own = `${key}:${crypto.createHash('sha256').update(JSON.stringify({ ...body, media_ids: null })).digest('hex').slice(0, 16)}`;
+  let resp;
+  try { resp = await send(key); } catch (err) {
+    if (err.status !== 404) throw err;
+    return send(own);
+  }
+  const other = (typeof resp?.params?.text === 'string' && resp.params.text !== body.status)
+    || (resp?.scheduled_at && Math.abs(Date.parse(resp.scheduled_at) - Date.parse(body.scheduled_at)) > 60_000);
+  if (!resp?.id || !other) return resp;
+  try { await masto('DELETE', `/api/v1/scheduled_statuses/${encodeURIComponent(resp.id)}`); } catch (err) { if (err.status !== 404) throw err; }
+  return send(own);
 }
 
 // Post-due reconcile (the analog of yt-social's release lane): the scheduled-
@@ -761,15 +844,15 @@ async function cmdResolve(args) {
           throw new Error('a slide is missing on disk - refusing to republish a partial album');
         }
         const mediaPath = (isTextPost(post) || isCarouselPost(post)) ? null : resolveMediaPath(plan, post);
-        const resp = await publishNow(plan, post, { text, mediaPath, carouselPaths: albumPaths, now });
+        const resp = await publishNow(abs, plan, post, { text, mediaPath, carouselPaths: albumPaths, now });
         appendAttempt(post, { ts: new Date().toISOString(), platform: 'mastodon', action: 'resolve-republish', ok: true, errorCode: null, errorMessage: null, actor: ACTOR });
         await savePlan(abs, plan, [post.id]);
         RUN.results.push({ postId: post.id, platform: 'mastodon', action: 'resolve-republish', ok: true, id: post.mastodonStatusId, permalink: resp.url || null });
         console.log(`[ok] ${post.id}: republished as status ${post.mastodonStatusId}.`);
       } catch (err) {
-        appendAttempt(post, { ts: new Date().toISOString(), platform: 'mastodon', action: 'resolve-republish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
+        appendAttempt(post, { ts: new Date().toISOString(), platform: 'mastodon', action: 'resolve-republish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300), actor: ACTOR });
         await savePlan(abs, plan, [post.id]);
-        RUN.results.push({ postId: post.id, platform: 'mastodon', action: 'resolve-republish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300) });
+        RUN.results.push({ postId: post.id, platform: 'mastodon', action: 'resolve-republish', ok: false, errorCode: err.publishCode || 'engine_failure', errorMessage: err.message.slice(0, 300) });
         console.error(`[err] ${post.id}: republish failed - ${err.message}`);
       }
       continue;
@@ -1376,6 +1459,14 @@ export async function cmdRadarReplies(args) {
   }
 }
 
+// How many follow this account now (lib/follower-count.mjs). Takes no --plan.
+async function cmdFollowers() {
+  await readCounts(RUN, [{
+    platform: 'mastodon', id: instanceUrl() && accessToken(), scope: 'read',
+    count: async () => { const { data: me } = await masto('GET', '/api/v1/accounts/verify_credentials'); return { count: me.followers_count, id: `${instanceUrl()}/${me.id}` }; },
+  }]);
+}
+
 const COMMANDS = {
   auth: cmdAuth,
   connect: cmdAuth,
@@ -1387,11 +1478,13 @@ const COMMANDS = {
   refresh: cmdRefresh,
   validate: cmdValidate,
   schedule: cmdSchedule,
+  look: cmdLook,
   resolve: cmdResolve,
   'publish-due': cmdPublishDue,
   status: cmdStatus,
   verify: cmdVerify,
   insights: cmdInsights,
+  followers: cmdFollowers,
   delete: cmdDelete,
   unschedule: cmdUnschedule,
   probe: cmdProbe,
@@ -1443,7 +1536,7 @@ async function main() {
     console.error(`Usage: node scripts/mastodon-social.mjs <${Object.keys(COMMANDS).join('|')}> [options]`);
     process.exit(2);
   }
-  if (['validate', 'schedule', 'resolve', 'publish-due', 'status', 'verify', 'insights'].includes(commandName) && !args.plan) {
+  if (['validate', 'schedule', 'look', 'resolve', 'publish-due', 'status', 'verify', 'insights'].includes(commandName) && !args.plan) {
     console.error(`[err] ${commandName} requires --plan <post-plan.json>`);
     process.exit(2);
   }

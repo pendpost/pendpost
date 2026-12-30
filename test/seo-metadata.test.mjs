@@ -184,7 +184,7 @@ function startWpServer({ existingCategories = [], categoryCreateFails = new Set(
         if (mediaAltFails) return send(400, { code: 'rest_invalid', message: 'alt update rejected' });
         return send(200, { id: 7 });
       }
-      if (req.method === 'POST' && u.pathname === '/wp-json/wp/v2/posts') return send(201, { id: 99, link: 'http://127.0.0.1/?p=99' });
+      if (req.method === 'POST' && /^\/wp-json\/wp\/v2\/posts(\/99)?$/.test(u.pathname)) return send(201, { id: 99, link: 'http://127.0.0.1/?p=99' });
       send(404, {});
     });
   });

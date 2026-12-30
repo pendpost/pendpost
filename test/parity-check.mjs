@@ -159,7 +159,8 @@ for (const r of routes) {
 // clientId property in its inputSchema. We import TOOLS (not regex the source)
 // so the schema is checked structurally.
 const READ_ONLY_TOOLS = new Set([
-  'plan_list', 'plan_get', 'account_status', 'assets_list', 'activity_log',
+  'saved_texts_list',
+  'plan_list', 'plan_get', 'plan_next_slot', 'posting_times', 'plan_calendar', 'account_status', 'assets_list', 'activity_log',
   'validate_media', 'platform_validate', 'pendpost_health', 'publish_preview', 'brand_lint',
   'generate_digest', 'config_get', 'health_recheck', 'agent_recheck', 'client_list', 'clients_overview',
   'cloud_status', 'cloud_capabilities', 'cloud_clients', 'cloud_subscription', 'cloud_recheck',
@@ -170,6 +171,8 @@ const READ_ONLY_TOOLS = new Set([
   // Stored-metrics READ (R8 / dim-3 M2); the twin of GET /api/insights, no engine
   // spawn. fetch_insights is the paired WRITE (it stores the swept metrics).
   'read_insights',
+  'read_followers',
+  'read_report',
   // The webhook/realtime ingestion seam READ (spec 23); no paired write tool (it only
   // changes what TRIGGERS specs 02/06/24's existing reply/moderate/react writes).
   'list_inbound_events',

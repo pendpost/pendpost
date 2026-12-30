@@ -2,9 +2,9 @@
 // is defined once): post a new scheduledAt, escalate native handoffs (FB
 // scheduled post / YouTube publishAt) to a confirm, then refresh the plan.
 import { useQueryClient } from '@tanstack/react-query';
-import { reschedulePost } from './api.js';
 import { useConfirm } from '../components/ui/confirm.jsx';
 import { useT } from './i18n.js';
+import { useMoves } from './useMoves.js';
 import { humanizeAction } from './failureCopy.js';
 
 // Immutably move one post to a new scheduledAt inside the nested plans cache
@@ -40,54 +40,41 @@ export function patchPlanRemove(plans, campaign, id) {
 export function useReschedule() {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
+  const { writeTime, sayMoved, refresh } = useMoves();
   const t = useT();
   return async (post, iso) => {
     // Optimistic: move the card to its new day now, so a drag/picker edit lands
     // instantly instead of waiting for the ['plans'] refetch. `prev` is the
-    // rollback snapshot; the finally-invalidate reconciles with server truth.
+    // rollback snapshot; the refresh at the end reconciles with server truth.
     const prev = queryClient.getQueryData(['plans']);
     queryClient.setQueryData(['plans'], (old) => patchPlanSchedule(old, post.campaign, post.id, iso));
-    // Issue 6: a card in all-clients mode carries clientId (App.jsx's merge
-    // stamp, threaded here from the drag payload / the card's own post object) -
-    // pass it so the write lands on ITS client, not whatever is active. Absent in
-    // single-client mode, so the call keeps its original arity there.
+    // Issue 6: a card in all-clients mode carries clientId (App.jsx's merge stamp, threaded here
+    // from the drag payload / the card's own post object), so the write lands on ITS client.
     try {
-      await (post.clientId ? reschedulePost(post.campaign, post.id, iso, false, post.clientId) : reschedulePost(post.campaign, post.id, iso));
-    } catch (err) {
-      if (err.code === 'needs_confirm') {
-        // Native handoff (FB scheduled post / YouTube publishAt): the platform
-        // object is deleted and re-created, so escalate to an explicit confirm.
-        // Keep the optimistic move on screen while the dialog is open so the
-        // card does not snap back and then jump forward again on confirm.
-        const ok = await confirm({
-          title: t('postDetail.confirm.title'),
-          // The Studio's own sentence: the server's needs_confirm line is English engine text.
-          body: t('reschedule.confirm.body'),
-          confirmLabel: t('postDetail.confirm.continue'),
-          danger: true,
-        });
-        if (!ok) {
-          // On decline: roll back to the original day and snap the calling
-          // ActionButton back to idle with no error flash.
-          queryClient.setQueryData(['plans'], prev);
-          throw { canceled: true };
-        }
-        await (post.clientId ? reschedulePost(post.campaign, post.id, iso, true, post.clientId) : reschedulePost(post.campaign, post.id, iso, true));
-      } else {
-        // Genuine failure: roll the card back to where it was, then surface the
-        // failure in-app (the callers here are fire-and-forget drag-drop / picker
-        // handlers, not ActionButtons) instead of window.alert.
+      // The move stays on screen while the platform question is open, so the card does not snap
+      // back and then jump forward again.
+      const result = await writeTime(post, iso);
+      if (!result) {
+        // Declined: roll back, and snap the calling ActionButton back to idle with no error flash.
         queryClient.setQueryData(['plans'], prev);
-        await confirm({
-          title: t('reschedule.failed.title'),
-          // One plain sentence (a timeout / offline pendpost keeps its own), never the raw line.
-          body: humanizeAction(err, t, { fallbackKey: 'reschedule.failed.body' }).text,
-          confirmLabel: t('reschedule.failed.confirmLabel'),
-          cancelLabel: t('app.action.close'),
-        });
+        throw { canceled: true };
       }
+      sayMoved(post, iso, result);
+    } catch (err) {
+      if (err?.canceled) throw err;
+      // Genuine failure: roll the card back to where it was, then surface the
+      // failure in-app (the callers here are fire-and-forget drag-drop / picker
+      // handlers, not ActionButtons) instead of window.alert.
+      queryClient.setQueryData(['plans'], prev);
+      await confirm({
+        title: t('reschedule.failed.title'),
+        // One plain sentence (a timeout / offline pendpost keeps its own), never the raw line.
+        body: humanizeAction(err, t, { fallbackKey: 'reschedule.failed.body' }).text,
+        confirmLabel: t('reschedule.failed.confirmLabel'),
+        cancelLabel: t('app.action.close'),
+      });
     } finally {
-      queryClient.invalidateQueries({ queryKey: ['plans'] });
+      refresh();
     }
   };
 }

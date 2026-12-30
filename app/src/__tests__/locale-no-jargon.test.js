@@ -22,8 +22,6 @@ const ALLOWLIST = {
   // Identifier Field help -> InfoTip (Setup.jsx `help={t(`setup.${field.tipKey}`)}`).
   'setup.idField.linkedinApiVersion.tip': 'tip-only',
   'setup.idField.gbpAccountId.tip': 'tip-only',
-  // Radar Bluesky lane: InfoTip label (Radar.jsx, radar/LaneReadinessLine.jsx).
-  'radar.source.bluesky.envHint': 'tip-only',
   // Cloud token skip reason: the file name sits behind the "?" (Cloud.jsx reasonTip).
   'cloud.tokens.reason.envTip': 'tip-only',
   // LinkedIn names this field "API version" (LinkedIn-Version header) in its docs.

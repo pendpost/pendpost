@@ -51,7 +51,7 @@ describe('Setup page heading (D13)', () => {
     const titles = screen.getAllByRole('heading', { name: /^(Einrichtung|Setup)$/ });
     expect(titles).toHaveLength(1);
     expect(titles[0].tagName).toBe('H1');
-    // The subtitle carries information (where secrets live), so it stays.
-    expect(screen.getByText(/(Geheimnisse|secrets)/)).toBeInTheDocument();
+    // The subtitle carries information (where your entries stay), so it stays.
+    expect(screen.getByText(/(bleibt auf diesem Computer|stays on this computer)\.$/)).toBeInTheDocument();
   });
 });

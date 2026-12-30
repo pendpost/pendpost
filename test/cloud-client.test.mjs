@@ -34,7 +34,7 @@ const cloud = await import('../lib/cloud-client.mjs');
 const { setCloudEnabled } = await import('../lib/cloud-config.mjs');
 
 const CAMP = 'rollout';
-const mkPost = async (id, actor) => createPost({ campaign: CAMP, post: { id, type: 'reel', platforms: ['instagram'], scheduledAt: '2020-01-01T00:00:00Z', path: 'data/media/clip.mp4', caption: `clip ${id}` }, actor });
+const mkPost = async (id, actor) => createPost({ campaign: CAMP, post: { id, type: 'reel', platforms: ['instagram'], scheduledAt: new Date(Date.now() - 10 * 60_000).toISOString(), path: 'data/media/clip.mp4', caption: `clip ${id}` }, actor });
 
 let pass = 0;
 const ok = (cond, msg) => { assert.ok(cond, msg); console.log(`  ok - ${msg}`); pass += 1; };

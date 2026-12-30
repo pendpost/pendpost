@@ -14,6 +14,8 @@
 }
 
 @layer base {
+  /* No browser ring either: see KEYBOARD FOCUS at the end. */
+  *:focus, *:focus-visible { outline: none; }
   body {
     @apply font-body antialiased bg-slate-50 text-slate-800 dark:bg-zinc-950 dark:text-zinc-100;
   }
@@ -166,4 +168,27 @@
   [style*="pp-rest"], [style*="pp-glow-pulse"] {
     animation: none !important;
   }
+}
+
+/* KEYBOARD FOCUS. The owner, 29.12.2026: "We'd never want a focus ring anywhere." So nothing in
+   the Studio draws a ring, and app/src/lib/__tests__/no-focus-rings.test.js keeps it so. Whoever moves with
+   the keyboard still has to see where they are: the control takes a soft fill in its own ink, laid
+   over its colour, so it works on a white, a tinted and a brand button alike. It shows for
+   :focus-visible only, never after a click on a button. A text field shows its caret, no more.
+   tabindex="-1" is focus set by the program (a dialog, a panel): only list items count there. */
+:is(a, button, summary, [tabindex="0"], [role^="menuitem"], [role="option"], [role="tab"], [role="radio"]):not(input, textarea, [role="dialog"], .pp-seek):focus-visible,
+.focus-mark:focus {
+  background-image: linear-gradient(color-mix(in srgb, currentColor 13%, transparent) 0 0);
+}
+/* A control that is a picture, or draws itself: the fill would lie behind it. */
+:is(a, button, [tabindex="0"]):has(> img, > video):focus-visible,
+input:is([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]):focus-visible {
+  filter: brightness(0.8);
+}
+.dark input:is([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]):focus-visible {
+  filter: brightness(1.5);
+}
+@media (forced-colors: active) {
+  /* Windows high contrast drops every fill; there the system's own mark is the only one left. */
+  *:focus-visible { outline: 2px solid Highlight; }
 }

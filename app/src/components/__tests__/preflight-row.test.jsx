@@ -1,10 +1,8 @@
 import { render, screen } from '@testing-library/react';
-import { chooseOption } from '../../test-utils/select.js';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import NeedsYouTray from '../NeedsYouTray.jsx';
-import Settings from '../Settings.jsx';
 import { I18nProvider, makeT } from '../../lib/i18n.js';
 import { TooltipProvider } from '../ui/Tooltip.jsx';
 import { ConfirmProvider } from '../ui/confirm.jsx';
@@ -20,7 +18,6 @@ vi.mock('../../lib/agentFix.js', async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, useAgentFixes: () => ({ data: undefined }) };
 });
-vi.mock('../AutonomyLedger.jsx', () => ({ default: () => null }));
 vi.mock('../../lib/api.js', () => ({
   useActiveClient: () => ({ activeClientId: 'acme' }),
   usePendpostHealth: () => ({ data: null }),
@@ -94,16 +91,5 @@ describe('pre-flight Needs you row', () => {
         expect(s).not.toMatch(/[—–ß]| - /);
       }
     }
-  });
-});
-
-describe('Settings: the pre-flight lead time', () => {
-  it('shows 2 h by default and saves Off as 0', async () => {
-    const user = userEvent.setup();
-    wrap(<Settings />);
-    const select = screen.getByRole('combobox', { name: 'Check before each post' });
-    expect(select).toHaveAttribute('data-value', '120');
-    await chooseOption(user, select, '0');
-    expect(saveConfig).toHaveBeenCalledWith('rev-1', { posting: { preflightLeadMinutes: 0 } });
   });
 });

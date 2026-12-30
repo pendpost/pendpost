@@ -66,8 +66,8 @@ ok(!/components/.test(dcSrc.slice(dcSrc.indexOf('function dcEmbedsFor'), dcSrc.i
   ok(/content: text, \.\.\.\(embeds \? \{ embeds \} : \{\}\)/.test(body), 'discord: the text path merges embeds into the JSON body only when present');
   // Spec 26 (Discord thread targeting) added a third conditional spread
   // (thread_name) after embeds on this SAME payload_json call - the pattern
-  // now anchors past both, so a future field addition here fails loudly too.
-  ok(/JSON\.stringify\(\{ content: text \|\| '', \.\.\.\(embeds \? \{ embeds \} : \{\}\), \.\.\.\(threadName \? \{ thread_name: threadName \} : \{\}\) \}\)/.test(body), 'discord: the media path merges embeds + thread_name into the payload_json only when present');
+  // now anchors past both (and past the image description media-alt put before them), so a future field addition here fails loudly too.
+  ok(/JSON\.stringify\(\{ content: text \|\| '', \.\.\.\(\(post\.altText \|\| ''\)\.trim\(\) \? \{ attachments: attachmentList\(\[mediaPath\], post\.altText\) \} : \{\}\), \.\.\.\(embeds \? \{ embeds \} : \{\}\), \.\.\.\(threadName \? \{ thread_name: threadName \} : \{\}\) \}\)/.test(body), 'discord: the media path merges the image description + embeds + thread_name into the payload_json only when present');
 }
 
 // ===== (2) read/write parity + validation + create -> approve -> edit ======

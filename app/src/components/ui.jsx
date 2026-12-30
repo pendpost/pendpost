@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, AlertOctagon, AlertTriangle, Info, Wrench, Pencil, Maximize2, FileText, HelpCircle, Tag, Smartphone, LayoutGrid, CheckCircle, CalendarClock, Clock, OctagonX, PlugZap } from 'lucide-react';
+import { X, AlertOctagon, AlertTriangle, Info, Wrench, Pencil, Maximize2, FileText, HelpCircle, Tag, Smartphone, LayoutGrid, CheckCircle, CalendarClock, Clock, Ban, PlugZap } from 'lucide-react';
 import { STATE_META, TIME_CHIP_META, STATUS_PILL_META, ROW_STATUS_META, postStatusWord, mediaAspect, isImageMedia, carouselFrame, postNeedsMedia, gridCropInfo, nextActorOf, fmtStampShort } from '../lib/format.js';
 import { StoryStickerLayer } from './ui/StoryStickerLayer.jsx';
 import { MediaPlayer } from './ui/MediaPlayer.jsx';
@@ -113,7 +113,7 @@ export function NextActorChip({ post, setup = null }) {
     case 'approve':
       return chip('bg-amber-500/15 text-amber-700 dark:text-amber-300 ring-amber-500/30', Clock, t('approval.pending'));
     case 'rejected':
-      return chip('bg-red-500/15 text-red-700 dark:text-red-300 ring-red-500/30', OctagonX, t('approval.rejected'));
+      return chip('bg-zinc-500/12 text-zinc-600 dark:text-zinc-300 ring-zinc-500/25', Ban, t('approval.rejected'));
     case 'scheduled':
       // The state is "goes out at {date · time}" however it was approved; the label
       // already carries the date and time (fmtStampShort), so there is no hover-only
@@ -230,6 +230,10 @@ export function CoverThumb({ media, image, className = '' }) {
       />
     );
   }
+  // A PDF (for LinkedIn): its sign. The pages themselves are drawn only where he looks at one.
+  if (/\.pdf(\?|$)/i.test(shown?.url || media?.file || '')) {
+    return <div className={`grid place-items-center text-zinc-500 dark:text-zinc-300 ${PLACEHOLDER} ${className}`}><FileText size={18} aria-hidden="true" /></div>;
+  }
   // US-ASSET-13: no cover JPEG - paint a frame of the video's OWN content so a
   // media item always shows a real preview, never a bare icon. preload=metadata
   // keeps it light (metadata, not the whole file); we seek to 20% of the clip -
@@ -281,7 +285,7 @@ function CardHero({ image }) {
         type="button"
         onClick={() => setZoom(true)}
         aria-label={t('ui.player.expand')}
-        className="group relative block w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+        className="group relative block w-full"
       >
         <img src={image} alt="" className="aspect-[1.91/1] w-full object-cover" />
         <span className="absolute right-2 top-2 grid h-7 w-7 place-items-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur transition group-hover:opacity-100">
@@ -300,6 +304,38 @@ export const isLinkedinArticle = ({ platforms, type }) => !!platforms?.includes(
 // branch in scripts/linkedin-social.mjs); without one the image is dropped and the
 // post goes out as plain text. Composer, PostPreview and the Freigaben card share it.
 export const showsLinkedinCard = (post) => isLinkedinArticle(post) && Boolean(post.link);
+// Facebook builds a card for a text post with a link too, from the linked page itself.
+export const showsFacebookCard = (post) => post.type === 'text' && !!post.platforms?.includes('facebook') && Boolean(post.link);
+export const showsLinkCard = (post) => showsLinkedinCard(post) || showsFacebookCard(post);
+
+// The link cards of a text post, one for each network that builds one.
+export function LinkCards({ post }) {
+  return (
+    <>
+      {showsLinkedinCard(post) ? <LinkCardPreview image={post.image} title={post.title} link={post.link} /> : null}
+      {showsFacebookCard(post) ? <FacebookLinkCard link={post.link} /> : null}
+    </>
+  );
+}
+
+const linkHost = (link) => {
+  try { return new URL(link).host.replace(/^www\./, ''); } catch { return ''; }
+};
+
+// pendpost does not know the title and picture of the linked page, so the card says where they
+// come from instead of showing a guess.
+function FacebookLinkCard({ link }) {
+  const t = useT();
+  return (
+    <div className="w-full max-w-md space-y-1.5">
+      <p className={EYEBROW}>{t('ui.fbLinkCard.title')}</p>
+      <div className={`space-y-0.5 rounded-xl p-3 ring-1 ring-zinc-900/10 dark:ring-white/10 ${INNER_SURFACE}`}>
+        <p className="break-words text-sm font-bold leading-snug text-zinc-800 dark:text-zinc-100">{linkHost(link) || link}</p>
+        <p className="text-[11px] text-zinc-600 dark:text-zinc-400">{t('ui.fbLinkCard.note')}</p>
+      </div>
+    </div>
+  );
+}
 
 // Read-only LinkedIn article-card preview (image + title + source host) so the
 // owner can verify the card before approving. Mirrors the 1.91:1 ratio LinkedIn
@@ -308,12 +344,7 @@ export const showsLinkedinCard = (post) => isLinkedinArticle(post) && Boolean(po
 // Composer) so PostDetail reuses it too.
 export function LinkCardPreview({ image, title, link }) {
   const t = useT();
-  let host = '';
-  try {
-    host = link ? new URL(link).host.replace(/^www\./, '') : '';
-  } catch {
-    host = ''; // invalid/partial URL - skip the host chip, still render the card
-  }
+  const host = linkHost(link); // '' for a partial URL: no host chip, the card still renders
   return (
     <div className="w-full max-w-md space-y-1.5">
       <p className={EYEBROW}>{t('ui.linkCard.title')}</p>
@@ -362,7 +393,7 @@ function YoutubeMeta({ title, description, tags }) {
 }
 
 // Per-type preview, the single place every post type renders its real shape.
-// text -> blog article card, or the LinkedIn card for a LinkedIn post with a link,
+// text -> blog article card, or the link card for a LinkedIn or Facebook post with a link,
 // else nothing (never the old red "media missing" error);
 // reel/story/youtube-short -> 9:16 video; video (FB/IG/LinkedIn feed) -> 4:5;
 // youtube-longform -> 16:9 + a title/description/tags panel. object-contain so a
@@ -385,10 +416,10 @@ export function PostPreview({ post, videoRef, onEdit }) {
     if (post.platforms?.includes('wordpress') || post.platforms?.includes('ghost')) {
       return <ArticleCardPreview image={post.image} title={post.title} excerpt={post.excerpt} />;
     }
-    // The LinkedIn card only where LinkedIn builds one. Every other text post (an X or
-    // Telegram post with a link, a LinkedIn post without one) publishes as plain text,
+    // A link card only where the network builds one. Every other text post (an X or
+    // Telegram post with a link, a LinkedIn or Facebook post without one) publishes as plain text,
     // so there is no card to preview: render nothing, never a card captioned LinkedIn.
-    return showsLinkedinCard(post) ? <LinkCardPreview image={post.image} title={post.title} link={post.link} /> : null;
+    return showsLinkCard(post) ? <div className="space-y-3"><LinkCards post={post} /></div> : null;
   }
   // Flywheel: a MEDIA-LESS type has nothing to preview and must never reach the red
   // alert below. A poll and a nostr-longform carry a media object with a null url (the
@@ -466,7 +497,7 @@ export function PostPreview({ post, videoRef, onEdit }) {
           {showGrid ? (
             <CoverThumb media={post.media} className={`w-full ${grid.tightest.aspect} rounded-xl bg-black/80 ring-1 ring-zinc-900/10 dark:ring-white/10`} />
           ) : isImage ? (
-            <button type="button" onClick={() => setLightbox({ kind: 'image' })} aria-label={t('ui.player.expand')} className="group relative block w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
+            <button type="button" onClick={() => setLightbox({ kind: 'image' })} aria-label={t('ui.player.expand')} className="group relative block w-full">
               <img src={post.media.url} alt="" loading="lazy" className={`w-full ${aspect} rounded-xl bg-black/80 object-contain ring-1 ring-zinc-900/10 dark:ring-white/10`} />
               <span className="absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur transition group-hover:opacity-100">
                 <Maximize2 size={15} aria-hidden="true" />
@@ -664,7 +695,7 @@ export function setupLinkOffered(platformValidate, platform, onNavigate) {
 
 // A blocker row's inline recovery: a small text action inside the row, with the shared
 // 44px hit box (TAP_TARGET) so it stays easy to hit without painting a bigger control.
-const ROW_ACTION = `${TAP_TARGET} inline-flex items-center gap-1 rounded font-bold text-brand underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light`;
+const ROW_ACTION = `${TAP_TARGET} inline-flex items-center gap-1 rounded font-bold text-brand underline-offset-2 hover:underline dark:text-brand-light`;
 
 // `onEdit` (optional) opens the editor on this post: every blocker row whose fix is content the
 // owner can change (a caption over the cap, a missing image link, a subreddit rule) carries Edit
@@ -777,7 +808,7 @@ export function PlatformBlockers({ platformValidate, presubmit, validateMedia, a
                   <button
                     type="button"
                     onClick={onFix}
-                    className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-700 transition hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-amber-300"
+                    className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-700 transition hover:underline dark:text-amber-300"
                   >
                     <Tag size={12} aria-hidden="true" />
                     {t('blockers.flairFix')}
@@ -792,7 +823,7 @@ export function PlatformBlockers({ platformValidate, presubmit, validateMedia, a
                   <button
                     type="button"
                     onClick={() => onNavigate('setup', platform)}
-                    className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-700 transition hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-amber-300"
+                    className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-700 transition hover:underline dark:text-amber-300"
                   >
                     <Wrench size={12} aria-hidden="true" />
                     {t('blockers.setupLink', { platform: label })}
@@ -833,7 +864,7 @@ export function FilterChip({ active, onClick, icon: Icon, color, label }) {
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ring-1 transition focus-visible:ring-2 focus-visible:ring-brand ${
+      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold ring-1 transition ${
         active
           ? 'bg-brand text-white ring-brand dark:bg-brand-light dark:text-zinc-900'
           : 'bg-zinc-200/50 text-zinc-600 ring-zinc-900/5 hover:bg-zinc-200 dark:bg-zinc-800/50 dark:text-zinc-300 dark:ring-white/10 dark:hover:bg-zinc-700/60'
@@ -858,11 +889,12 @@ export function Skeleton({ className = '' }) {
 // segment is really disabled, so the choice is never offered where it would do nothing.
 // `tip` (optional, per option): a word that needs a sentence of context (Approvals' "Replies":
 // the drafts Radar wrote) carries it in the house Tip; the label stays the accessible name.
-export function Segmented({ label, value, options, onChange, disabled = false }) {
+// `wide`: over the whole width, every segment the same part of it and 44 px high (tabs on a phone).
+export function Segmented({ label, value, options, onChange, disabled = false, wide = false }) {
   return (
     // w-fit: in a block parent (Radar's Feed / By search) a plain flex box stretched into a
     // full-width grey bar with two short segments at its start.
-    <div className={`flex w-fit max-w-full items-center rounded-xl bg-zinc-200/60 p-0.5 dark:bg-zinc-800/60 ${disabled ? 'opacity-50' : ''}`} role="group" aria-label={label} aria-disabled={disabled || undefined}>
+    <div className={`flex ${wide ? 'w-full' : 'w-fit'} max-w-full items-center rounded-xl bg-zinc-200/60 p-0.5 dark:bg-zinc-800/60 ${disabled ? 'opacity-50' : ''}`} role="group" aria-label={label} aria-disabled={disabled || undefined}>
       {options.map((o) => {
         const button = (
           <button
@@ -871,7 +903,7 @@ export function Segmented({ label, value, options, onChange, disabled = false })
             onClick={() => onChange(o.key)}
             disabled={disabled}
             aria-pressed={value === o.key}
-            className={`flex items-center gap-1 rounded-[10px] px-2.5 py-1 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${TAP_TARGET} ${
+            className={`flex items-center gap-1 rounded-[10px] px-2.5 py-1 text-xs font-bold transition ${TAP_TARGET} ${wide ? 'min-h-11 flex-1 justify-center' : ''} ${
               value === o.key ? 'bg-white text-brand shadow dark:bg-zinc-700 dark:text-brand-light' : 'text-zinc-600 dark:text-zinc-400'
             }`}
           >
@@ -907,7 +939,7 @@ export function SectionHeading({ title, tip, action }) {
         <h3 className="text-sm font-bold">{title}</h3>
         {tip ? (
           <Tip label={tip}>
-            <button type="button" aria-label={t('settings.fieldHelp', { field: title })} className="rounded text-zinc-500 transition hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-300">
+            <button type="button" aria-label={t('settings.fieldHelp', { field: title })} className="rounded text-zinc-500 transition hover:text-zinc-600 dark:text-zinc-400 dark:hover:text-zinc-300">
               <HelpCircle size={13} aria-hidden="true" />
             </button>
           </Tip>
@@ -938,7 +970,7 @@ export function StatusLegend() {
     <div className="space-y-1.5">
       <p className={EYEBROW}>{t('statusLegend.title')}</p>
       <ul className="space-y-1">
-        {Object.entries(TIME_CHIP_META).map(([tone, meta]) => {
+        {Object.entries(TIME_CHIP_META).filter(([, meta]) => meta.legend !== false).map(([tone, meta]) => {
           const Icon = meta.Icon;
           return (
             <li key={tone} className="flex items-center gap-2 text-[11px] text-zinc-600 dark:text-zinc-300">
@@ -1073,7 +1105,7 @@ export function CloseButton({ onClose, label }) {
         onClick={onClose}
         aria-label={label}
         // TAP_TARGET: the 30px glyph keeps its look, the finger gets 44px (canon Tier 2).
-        className={`rounded-full p-1.5 text-zinc-500 transition hover:bg-zinc-200/60 focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60 ${TAP_TARGET}`}
+        className={`rounded-full p-1.5 text-zinc-500 transition hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:bg-zinc-700/60 ${TAP_TARGET}`}
       >
         <X size={18} aria-hidden="true" />
       </button>

@@ -21,6 +21,7 @@ vi.mock('../lib/cloud.js', () => ({
   localTone: (running) => (running === false ? 'paused' : null),
 }));
 vi.mock('../components/ClientSwitcher.jsx', () => ({ default: () => null }));
+vi.mock('../components/AgentPermission.jsx', () => ({ FullPermissionSign: () => null }));
 
 function renderSidebar(props) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });

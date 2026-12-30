@@ -83,7 +83,7 @@ try {
   ]);
   r = await pushSweep({ send, notify, now: NOW });
   ok(r.replies.sent === 2 && tg.length === 1 && mac.length === 1, 'push: two new replies -> one Telegram message and one macOS notification');
-  ok(/^2 new replies to you on instagram, mastodon\. Open Radar to answer\. http:\/\/127\.0\.0\.1:\d+\/#radar$/.test(tg[0]), `push: one plain sentence with the count, the platforms and the Radar link (${tg[0]})`);
+  ok(/^2 new replies to you on instagram, mastodon\. Open Radar to answer\. Open pendpost on your computer\.$/.test(tg[0]), `push: one plain sentence with the count and the platforms, no link that a phone cannot open (${tg[0]})`);
   ok(engagePushText(mac[0]) === '2 new replies to you on instagram, mastodon. Open Radar to answer.' && !/[\u2014\u2013]/.test(tg[0]), 'push: the macOS text is the same sentence, no em dash');
   r = await pushSweep({ send, notify, now: NOW });
   ok(r.replies.sent === 0 && tg.length === 1 && mac.length === 1, 'push: the same batch is never pushed twice');

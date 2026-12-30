@@ -11,6 +11,7 @@ import { Select } from './ui/Select.jsx';
 import { useConfirm } from './ui/confirm.jsx';
 import { TAP_TARGET } from './ui/recipes.js';
 import InfoTip from './ui/InfoTip.jsx';
+import { GROUP_CARD } from './ui/SettingsPanel.jsx';
 
 // A failed Radar settings save is lib/api.js errAlert(err, t, 'radar.error.save'): one plain
 // sentence, with the server's raw line behind the "?" only, never inline.
@@ -135,7 +136,7 @@ function FieldLabel({ htmlFor, label, tip, t }) {
     <span className="flex items-center gap-1">
       <label htmlFor={htmlFor} className={EYEBROW}>{label}</label>
       <Tip label={tip}>
-        <button type="button" aria-label={t('radar.fieldHelp', { field: label })} className="rounded text-zinc-500 transition hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-300">
+        <button type="button" aria-label={t('radar.fieldHelp', { field: label })} className="rounded text-zinc-500 transition hover:text-zinc-600 dark:text-zinc-400 dark:hover:text-zinc-300">
           <HelpCircle size={12} aria-hidden="true" />
         </button>
       </Tip>
@@ -148,10 +149,10 @@ function FieldLabel({ htmlFor, label, tip, t }) {
 // "Täglicher Lauf" controls carry over from the Autonomy ledger (UX issue 4).
 function TipLabel({ label, tip, t }) {
   return (
-    <span className="flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+    <span className="flex items-center gap-1.5 text-sm font-medium">
       {label}
       <Tip label={tip}>
-        <button type="button" aria-label={t('radar.fieldHelp', { field: label })} className="rounded text-zinc-500 transition hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-300">
+        <button type="button" aria-label={t('radar.fieldHelp', { field: label })} className="rounded text-zinc-500 transition hover:text-zinc-600 dark:text-zinc-400 dark:hover:text-zinc-300">
           <HelpCircle size={12} aria-hidden="true" />
         </button>
       </Tip>
@@ -160,11 +161,8 @@ function TipLabel({ label, tip, t }) {
 }
 
 // The "Täglicher Lauf" block (UX issue 4): the daily research fire-time + paid-run budget,
-// moved here from the Autonomy ledger row 3 (AutonomyLedger.jsx) - this is Radar cadence
-// config, not an autonomy policy, so it belongs where the rest of Radar is tuned. Saves stay
-// the exact radar-subtree read-modify-write the ledger row used (`saveRadar`, replicated
-// below rather than imported, since AutonomyLedger's own saveRadar also backs its unrelated
-// drafting-policy rows and must stay there).
+// Radar cadence config, so it stands where the rest of Radar is tuned. A save is a
+// read-modify-write of the radar subtree.
 function DailyRunBlock({ radar, config, onNavigate, setError, t }) {
   const queryClient = useQueryClient();
   const agent = radar.agent || {};
@@ -180,8 +178,7 @@ function DailyRunBlock({ radar, config, onNavigate, setError, t }) {
       .catch((err) => setError(errAlert(err, t, 'radar.error.save')));
   };
   return (
-    <div className={`space-y-2 rounded-xl p-3 ${INNER_SURFACE}`}>
-      <SectionHeading title={t('settings.radar.dailyRun.title')} />
+    <div className="space-y-2">
       {/* THE one cadence decision (owner: decide it once). On => every active search is swept
           daily at the time below; off => Radar only searches when you press Scan now. The old
           per-query Off/On-demand/Daily selector is gone; a single search is paused in its own
@@ -195,10 +192,10 @@ function DailyRunBlock({ radar, config, onNavigate, setError, t }) {
       {dailyEnabled ? (
         <>
           {!agentConnected ? (
-            <p className="text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-400">
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
               {t('settings.agentDaily.needsAgent')}{' '}
               {onNavigate ? (
-                <button type="button" onClick={() => onNavigate('setup')} className="font-semibold text-brand underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light">{t('settings.radar.dailyRun.needsAgent.link')}</button>
+                <button type="button" onClick={() => onNavigate('setup')} className="font-semibold text-brand underline-offset-2 hover:underline dark:text-brand-light">{t('settings.radar.dailyRun.needsAgent.link')}</button>
               ) : null}
             </p>
           ) : null}
@@ -216,10 +213,10 @@ function DailyRunBlock({ radar, config, onNavigate, setError, t }) {
           </label>
           {/* D3 consequence sentence: the daily scan consumes budget 1, so unattended x/youtube
               follow-up checks need at least 2 - stated where the knob lives. */}
-          <p className="text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-400">{t('settings.radar.budget.consequence')}</p>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('settings.radar.budget.consequence')}</p>
         </>
       ) : (
-        <p className="text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-400">{t('settings.radar.autoScan.offHint')}</p>
+        <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('settings.radar.autoScan.offHint')}</p>
       )}
     </div>
   );
@@ -255,7 +252,7 @@ function QueryForm({ draft, onChange, onClose, saved, sourceIds, optionalOn = []
             <Check size={12} aria-hidden="true" />{t('radar.query.saved')}
           </span>
         ) : null}
-        <button type="button" onClick={onClose} aria-label={t('radar.query.close')} className={`shrink-0 rounded-lg p-1 text-zinc-600 hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-300 ${TAP_TARGET}`}>
+        <button type="button" onClick={onClose} aria-label={t('radar.query.close')} className={`shrink-0 rounded-lg p-1 text-zinc-600 hover:text-zinc-600 dark:text-zinc-400 dark:hover:text-zinc-300 ${TAP_TARGET}`}>
           <X size={14} aria-hidden="true" />
         </button>
       </div>
@@ -282,7 +279,7 @@ function QueryForm({ draft, onChange, onClose, saved, sourceIds, optionalOn = []
       {/* Structured narrowing, one disclosure down (canon: config never stacks on the intent it
           refines). Everything here is optional; the brief above already makes a search complete. */}
       <details open={advancedOpen} onToggle={(e) => setAdvancedOpen(e.currentTarget.open)} className="group rounded-xl">
-        <summary className="flex cursor-pointer list-none items-center gap-1.5 py-1 text-xs font-semibold text-zinc-600 hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-200">
+        <summary className="flex cursor-pointer list-none items-center gap-1.5 py-1 text-xs font-semibold text-zinc-600 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200">
           <ChevronDown size={13} aria-hidden="true" className="transition-transform group-open:rotate-180" />
           {t('radar.query.advanced')}
         </summary>
@@ -303,7 +300,7 @@ function QueryForm({ draft, onChange, onClose, saved, sourceIds, optionalOn = []
             <legend className="flex items-center gap-1">
               <span className={EYEBROW}>{t('radar.query.sources')}</span>
               <Tip label={t('radar.query.sources.tip')}>
-                <button type="button" aria-label={t('radar.fieldHelp', { field: t('radar.query.sources') })} className="rounded text-zinc-600 transition hover:text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-300">
+                <button type="button" aria-label={t('radar.fieldHelp', { field: t('radar.query.sources') })} className="rounded text-zinc-600 transition hover:text-zinc-600 dark:text-zinc-400 dark:hover:text-zinc-300">
                   <HelpCircle size={12} aria-hidden="true" />
                 </button>
               </Tip>
@@ -441,7 +438,7 @@ function OptionalSources({ radar, options, onPersist, t }) {
       {ready.map((o) => (
         <div key={o.id} className="space-y-0.5">
           <ToggleRow label={t(`radar.optional.${o.id}.label`)} tip={t(`radar.optional.${o.id}.tip`)} checked={o.on === true} onChange={() => toggle(o)} />
-          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">{t(`radar.optional.cost.${o.costNote}`, { cap: o.monthlyReadCap ?? '' })}</p>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">{t(`radar.optional.cost.${o.costNote}`, { cap: o.monthlyReadCap ?? '' })}</p>
         </div>
       ))}
     </div>
@@ -569,7 +566,7 @@ export default function RadarSearches({ focus = false, focusQueryId = null, onNa
     persistRadar({ ...radar, queries: (radar.queries || []).filter((x) => x.id !== q.id) });
   };
   return (
-    <section ref={sectionRef} className="space-y-3 rounded-2xl border border-zinc-200/70 p-4 dark:border-zinc-700/60">
+    <section ref={sectionRef} className={`space-y-3 p-4 ${GROUP_CARD}`}>
       <SectionHeading
         title={t('settings.radar.searches.title')}
         tip={t('settings.radar.subtitle')}
@@ -637,10 +634,10 @@ export default function RadarSearches({ focus = false, focusQueryId = null, onNa
                     {/* Comfortable tap targets (36px) kept close together; the destructive delete
                         still sits last, and its confirm is the real guard against a mis-tap. */}
                     <div className="flex shrink-0 items-center gap-0.5">
-                      <button type="button" onClick={() => startEdit(q)} aria-label={t('radar.query.edit')} className="flex h-9 w-9 items-center justify-center rounded-lg text-zinc-500 dark:text-zinc-400 transition hover:bg-zinc-900/5 hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-white/10 dark:hover:text-zinc-200">
+                      <button type="button" onClick={() => startEdit(q)} aria-label={t('radar.query.edit')} className="flex h-9 w-9 items-center justify-center rounded-lg text-zinc-500 dark:text-zinc-400 transition hover:bg-zinc-900/5 hover:text-zinc-700 dark:hover:bg-white/10 dark:hover:text-zinc-200">
                         <Pencil size={14} aria-hidden="true" />
                       </button>
-                      <button type="button" onClick={() => removeQuery(q)} aria-label={t('radar.query.remove')} className="flex h-9 w-9 items-center justify-center rounded-lg text-zinc-500 dark:text-zinc-400 transition hover:bg-red-500/10 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 dark:hover:text-red-400">
+                      <button type="button" onClick={() => removeQuery(q)} aria-label={t('radar.query.remove')} className="flex h-9 w-9 items-center justify-center rounded-lg text-zinc-500 dark:text-zinc-400 transition hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400">
                         <Trash2 size={14} aria-hidden="true" />
                       </button>
                     </div>
@@ -707,7 +704,7 @@ export function RadarGeo() {
 
   if (!enabled) return null;
   return (
-    <section className="space-y-3 rounded-2xl border border-zinc-200/70 p-4 dark:border-zinc-700/60">
+    <section className={`space-y-3 p-4 ${GROUP_CARD}`}>
       <SectionHeading
         title={t('settings.geo.title')}
         tip={t('settings.geo.subtitle')}
@@ -725,7 +722,7 @@ export function RadarGeo() {
           {questions.map((q) => (
             <li key={q} className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ring-1 ring-zinc-300/60 dark:ring-zinc-600/60">
               <span className="text-zinc-700 dark:text-zinc-200">{q}</span>
-              <button type="button" onClick={() => removeQuestion(q)} aria-label={t('settings.geo.remove', { question: q })} className="rounded text-zinc-500 transition hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-red-400">
+              <button type="button" onClick={() => removeQuestion(q)} aria-label={t('settings.geo.remove', { question: q })} className="rounded text-zinc-500 transition hover:text-red-600 dark:text-zinc-400 dark:hover:text-red-400">
                 <X size={12} aria-hidden="true" />
               </button>
             </li>
@@ -757,8 +754,8 @@ export function RadarGeo() {
 // The brand fact sheet editor - the per-tenant product identity the Radar agent judges every thread
 // against, in BOTH phases (scan + draft). Writes config.posting.radar.brand via the same partial
 // radar-subtree save the searches use (setConfig recurses into brand, so a partial write never wipes
-// a sibling). Empty facts => the agent falls back to pendpost's built-in fact sheet, so the empty
-// state SAYS that (the fallback is never invisible). Renders only when Radar is on, mirroring the
+// a sibling). Empty facts => drafts say nothing about the brand, and the empty
+// state SAYS that. Renders only when Radar is on, mirroring the
 // searches + GEO editors: nothing to tune while it is off.
 //
 // KISS pass (UX issue 5): reduced from four stacked elements (help paragraph, always-on char
@@ -771,13 +768,16 @@ export function RadarGeo() {
 // server keeps accepting `audience` (MCP callers unaffected) - it is only cut from this UI.
 const BRAND_FACTS_MAX = 2000;
 const BRAND_FACTS_WARN = 1800;
-export function RadarBrand() {
+export function RadarBrand({ focus = false }) {
   const t = useT();
+  const box = useRef(null);
+  useEffect(() => { if (focus) box.current?.scrollIntoView?.({ block: 'start' }); }, [focus]);
   const queryClient = useQueryClient();
   const { data: config } = useConfig(true);
   const radar = config?.posting?.radar || {};
   const enabled = radar.enabled === true;
   const brand = radar.brand && typeof radar.brand === 'object' ? radar.brand : {};
+  const { data: feed } = useSignals(enabled);
 
   const [facts, setFacts] = useState(brand.facts || '');
   const [isSupplyOnly, setIsSupplyOnly] = useState(brand.isSupplyOnly === true);
@@ -816,7 +816,7 @@ export function RadarBrand() {
       // completion step: any stored audience already folded into `facts` above stops being a
       // second, now-orphaned source of truth the moment the operator saves.
       await saveConfig(config.rev, { posting: { radar: { brand: { facts, audience: '', isSupplyOnly } } } });
-      queryClient.invalidateQueries({ queryKey: ['config'] });
+      ['config', 'radar'].forEach((k) => queryClient.invalidateQueries({ queryKey: [k] }));
     } catch (err) {
       setError(errAlert(err, t, 'radar.error.save'));
     } finally {
@@ -826,7 +826,7 @@ export function RadarBrand() {
 
   if (!enabled) return null;
   return (
-    <section className="space-y-3 rounded-2xl border border-zinc-200/70 p-4 dark:border-zinc-700/60">
+    <section ref={box} className={`space-y-3 p-4 ${GROUP_CARD}`}>
       <SectionHeading
         title={t('settings.brand.title')}
         tip={t('settings.brand.subtitle')}
@@ -861,7 +861,7 @@ export function RadarBrand() {
             {overCap ? t('settings.brand.overCap', { max: BRAND_FACTS_MAX }) : `${facts.length}/${BRAND_FACTS_MAX}`}
           </div>
         ) : null}
-        {!facts ? (
+        {!facts && feed?.factsMissing !== false ? (
           <p className={`rounded-xl px-3 py-2 text-xs ${INNER_SURFACE} text-zinc-600 dark:text-zinc-400`}>{t('settings.brand.usingDefault')}</p>
         ) : null}
       </div>
@@ -869,7 +869,7 @@ export function RadarBrand() {
       {/* The supply-only posture is a single, rarely-touched toggle - one quiet disclosure down,
           same idiom as the search-query "narrow it down" advanced fields. */}
       <details className="group rounded-xl">
-        <summary className="flex cursor-pointer list-none items-center gap-1.5 py-1 text-xs font-semibold text-zinc-500 hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:text-zinc-200">
+        <summary className="flex cursor-pointer list-none items-center gap-1.5 py-1 text-xs font-semibold text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200">
           <ChevronDown size={13} aria-hidden="true" className="transition-transform group-open:rotate-180" />
           {t('settings.brand.moreOptions')}
         </summary>

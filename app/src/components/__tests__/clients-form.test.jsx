@@ -11,7 +11,13 @@ import { ConfirmProvider } from '../ui/confirm.jsx';
 // page's client-side validation (slug + accent contrast) before any write fires.
 const createClient = vi.fn(() => Promise.resolve({ ok: true }));
 
-vi.mock('../../lib/api.js', () => ({
+// The settings, download and backup on this page have their own suite (projects-page.test.jsx).
+vi.mock('../projects/BackupCard.jsx', () => ({ default: () => null }));
+vi.mock('../projects/ProjectPosts.jsx', () => ({ default: () => null }));
+vi.mock('../projects/DownloadProject.jsx', () => ({ default: () => null }));
+vi.mock('../../lib/ownerData.js', async (importOriginal) => ({ ...(await importOriginal()), useBackup: () => ({ data: undefined }) }));
+vi.mock('../../lib/api.js', async (importOriginal) => ({
+  ...(await importOriginal()),
   usePlansAll: (clients) => (clients || []).map(() => ({ data: undefined, isLoading: true })),
   useClients: () => ({
     data: {

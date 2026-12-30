@@ -1,16 +1,18 @@
+import { unconfirmedBody } from '../lib/confirmBody.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Clock, AlertTriangle, CheckCircle2, XCircle, Pencil, Trash2, ImagePlus, ImageOff, Camera, CalendarClock, CalendarPlus, PauseCircle, CheckCheck, Send, ExternalLink, FileX2, ShieldCheck, ShieldAlert, ShieldX, Power, CornerUpLeft, MoreHorizontal, MessageSquare, ListPlus, ChevronLeft, ChevronRight, Cloud as CloudIcon, Zap, RefreshCw, Pin, PlugZap, ClipboardCopy, Wrench, Crop, FolderOpen, ChevronDown, Link2, Download } from 'lucide-react';
-import { fmtFull, fmtRelative, approvalExpiresAt, campaignBaseLabel, effectiveDelivery, unconnectedLanes, MANUAL_LANES, postStatusWord, handOffTarget, effectiveLaneText, mastodonThreadUrl, fieldsForPost, deriveThread, OVERRIDE_FIELD, PLATFORMS, TYPES, formatsForPlatform, typeOptionLabel, isImageMedia, visiblePlatforms, pollDurationKey, postNeedsMedia, publishRunOutcome, gridCropInfo, postDisplayTitle, failedDisplayKey, liveFailure, storyState, setupIdOf, resolveLivePermalink, splitLinks, fmtSoon, snoozeTrayLine, unsnoozeTrayLine, fmtTime, fmtDayMonth, fmtDayMonthTime } from '../lib/format.js';
+import { Clock, AlertTriangle, CheckCircle2, XCircle, Pencil, Trash2, ImagePlus, ImageOff, Camera, CalendarClock, CalendarPlus, PauseCircle, CheckCheck, Send, ExternalLink, FileX2, ShieldCheck, ShieldAlert, ShieldX, Power, CornerUpLeft, MoreHorizontal, MessageSquare, ListPlus, ChevronLeft, ChevronRight, Cloud as CloudIcon, Zap, RefreshCw, Pin, PlugZap, ClipboardCopy, Copy, Wrench, Crop, FolderOpen, ChevronDown, Link2, Download } from 'lucide-react';
+import { blueskyOn, isRadarReply, fmtFull, fmtRelative, approvalExpiresAt, campaignBaseLabel, effectiveDelivery, unconnectedLanes, MANUAL_LANES, postStatusWord, handOffTarget, handOffText, mastodonThreadUrl, fieldsForPost, deriveThread, OVERRIDE_FIELD, PLATFORMS, TYPES, formatsForPlatform, typeOptionLabel, isImageMedia, visiblePlatforms, pollDurationKey, postNeedsMedia, publishRunOutcome, gridCropInfo, postDisplayTitle, failedDisplayKey, liveFailure, storyState, setupIdOf, resolveLivePermalink, splitLinks, fmtSoon, snoozeTrayLine, unsnoozeTrayLine, fmtTime, fmtDayMonth, fmtDayMonthTime } from '../lib/format.js';
 import {
   useAccounts, usePendpostHealth, usePlatformValidate, usePresubmitCheck, useValidateMedia, useActiveClient, useRedditFlairs, useInsights, useConfig, useAssets,
   approvePost, rejectPost, deletePost, unschedulePost, reschedulePost, markPosted, verifyPost,
   runPublishDue, setCoverFrame, uploadCover, clearCover, updatePost, editPublished, discordScheduleEvent, mastodonPin,
 } from '../lib/api.js';
 import { VideoPicker } from './Composer.jsx';
-import { MetricChips, makeMetricLabel } from './Insights.jsx';
+import { MetricChips } from './insights/MetricChips.jsx';
+import { makeMetricLabel } from './insights/metricLabel.js';
 import { useCloudDelivery } from '../lib/cloud.js';
-import { PostStatusPill, PlatformIcons, PLATFORM_META, INNER_SURFACE, Modal, CloseButton, PostPreview, showsLinkedinCard, PlatformBlockers, setupLinkOffered, EYEBROW, FIELD, FIELD_MULTILINE } from './ui.jsx';
+import { PostStatusPill, PlatformIcons, PLATFORM_META, INNER_SURFACE, Modal, CloseButton, PostPreview, showsLinkCard, PlatformBlockers, setupLinkOffered, EYEBROW, FIELD, FIELD_MULTILINE } from './ui.jsx';
 import { Popover, PopoverTrigger, PopoverContent, PopoverClose } from './ui/Popover.jsx';
 import ClientBand from './ClientBand.jsx';
 import { Tip } from './ui/Tooltip.jsx';
@@ -19,23 +21,32 @@ import { PinTip } from './ui/PinTip.jsx';
 import { ServedBadge } from './ui/ServedBadge.jsx';
 import BrandLintBadge from './ui/BrandLintBadge.jsx';
 import ActionButton, { DWELL_MS as ACTION_DWELL_MS } from './ui/ActionButton.jsx';
+import { TextConflict } from './KeptLines.jsx';
+import { mergeKept } from '../lib/keptText.js';
 import { TAP_TARGET, STATUS_INK, MODAL_SCROLL } from './ui/recipes.js';
 import { destinationFor, shortId } from './ui/DestinationStrip.jsx';
 import { usePostSetup } from '../lib/setupByClient.js';
 import { ReviewStatusChip } from './ReviewLink.jsx';
-import { DateTimePicker } from './ui/DateTimePicker.jsx';
+import ClashLine, { NextSlotButton } from './ClashLine.jsx';
+import { PostSuggestion } from './TimeHints.jsx';
+import { PlannedTime } from './SlotSchedule.jsx';
 import { useConfirm, usePrompt } from './ui/confirm.jsx';
 import CommentsPanel from './CommentsPanel.jsx';
+import { PostWaiting } from './radar/ReplyNumbers.jsx';
 import PlaylistPanel from './PlaylistPanel.jsx';
 import ZapModal from './ZapModal.jsx';
 import MediaFileRow from './MediaFileRow.jsx';
 import { showToast } from './AppToast.jsx';
+import { BetaOffLine, LinkedInLine, PostPdf, hasNetFiles } from './NetPost.jsx';
+import { MaybeOut } from './BlueskyPost.jsx';
+import { InstagramLine } from './InstagramPeople.jsx';
+import { hasIgPeople } from '../lib/ig-people.js';
 import { patchPlanRemove } from '../lib/useReschedule.js';
 import { useT, tCount } from '../lib/i18n.js';
 import { humanizeAction, humanizeFailure, plainError, failureKey } from '../lib/failureCopy.js';
 import ActionError from './ui/ActionError.jsx';
 import { showApproveNotice } from '../lib/approveNotice.js';
-import { isLateChoice, lateAskOf } from '../lib/lateChoice.js';
+import { approvalNoteText, isLateChoice, lateAskOf } from '../lib/lateChoice.js';
 import LateApproveChoice from './LateApproveChoice.jsx';
 import { AtRiskLine } from './AtRiskMark.jsx';
 import { canPublishNowPost, isHeldRetry } from '../lib/postActions.js';
@@ -345,6 +356,7 @@ function PostExtras({ post, extras, t }) {
     // Issue #39: YouTube's category by its human name (an id outside the assignable
     // set shows as-is), and the altered/synthetic-content disclosure, each only when set.
     else if (key === 'youtubeCategoryId' && post.youtubeCategoryId) rows.push({ key, label: t('postDetail.field.youtubeCategory'), value: YOUTUBE_CATEGORY_IDS.has(String(post.youtubeCategoryId)) ? t(`youtube.category.${post.youtubeCategoryId}`) : String(post.youtubeCategoryId) });
+    else if (key === 'madeForKids' && post.madeForKids === true) rows.push({ key, label: t('postDetail.field.madeForKids'), check: true });
     else if (key === 'containsSyntheticMedia' && post.containsSyntheticMedia === true) rows.push({ key, label: t('postDetail.field.containsSyntheticMedia'), check: true });
     // The post's own language, only when set (unset = the brand's content language, no row).
     else if (key === 'language' && post.language) rows.push({ key, label: t('postDetail.field.language'), value: String(post.language) });
@@ -393,6 +405,15 @@ function PostExtras({ post, extras, t }) {
 // on YouTube, where a new time moves the same video.
 function platformState(post, platform, t) {
   const { ids } = post;
+  // What the network holds is not what is approved (lib/native-held.mjs).
+  const held = post.nativeOpen?.find((o) => o.platform === platform);
+  if (held) {
+    const key = held.state === 'parked' && held.error ? 'parkedOpen' : held.state;
+    const say = (part) => t(`postDetail.platform.${part}.${key}`, { platform: PLATFORM_META[platform]?.label || platform });
+    return { text: say('heldState'), tier: held.state === 'published' ? 'done' : 'warn', note: say('heldNote') };
+  }
+  // The answer got lost (components/BlueskyPost.jsx MaybeOut says what to do).
+  if (['linkedin', 'bluesky'].includes(platform) && post.publishHold?.lane === platform && post.publishHold.code === 'publish_unconfirmed') return { text: t('net.maybe.state'), tier: 'warn' };
   const nativeWarn = t('postDetail.platform.nativeWarn');
   if (platform === 'facebook') {
     if (ids.fbReelId) return { text: t('postDetail.platform.publishedReel', { id: ids.fbReelId }), tier: 'done' };
@@ -411,6 +432,7 @@ function platformState(post, platform, t) {
   if (platform === 'wordpress' && ids.wordpressPostId) return { text: t('postDetail.platform.published', { id: ids.wordpressPostId }), tier: 'done' };
   if (platform === 'ghost' && ids.ghostPostId) return { text: t('postDetail.platform.published', { id: ids.ghostPostId }), tier: 'done' };
   if (platform === 'nostr' && ids.nostrEventId) return { text: t('postDetail.platform.published', { id: ids.nostrEventId }), tier: 'done' };
+  if (platform === 'bluesky' && ids.blueskyPostId) return { text: t('postDetail.platform.publishedSr'), tier: 'done' };
   if (platform === 'gbp' && ids.gbpPostId) return { text: t('postDetail.platform.published', { id: ids.gbpPostId }), tier: 'done' };
   return { text: t('postDetail.platform.pending'), tier: 'pending' };
 }
@@ -453,7 +475,7 @@ export function ReceiptGlyph({ receipt, provenance }) {
   );
 }
 
-const ACTION_BTN = 'flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold transition focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50';
+const ACTION_BTN = 'flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold transition disabled:opacity-50';
 
 // The Composer's form-field surface, mirrored for the quick-edit controls so the
 // modal's format select + schedule trigger read as the same field family.
@@ -495,7 +517,7 @@ export default function PostDetail(props) {
   return <PostDetailBody {...props} />;
 }
 
-function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, posting, onClose, onEdit, onNavigate, onOpenPost }) {
+function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, posting, onClose, onEdit, onDuplicate, onNavigate, onOpenPost }) {
   const t = useT();
   const queryClient = useQueryClient();
   const { data: accounts } = useAccounts();
@@ -699,15 +721,39 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   const [saveHeld, setSaveHeld] = useState(false);
   const saveHoldTimer = useRef(null);
   useEffect(() => () => clearTimeout(saveHoldTimer.current), []);
+  // The same post in a new version (an agent, another tab, a publish): what he is typing stays,
+  // other fields take the new value, and a field both changed waits for his choice below.
+  const seeded = useRef(null); // { post, now } the drafts were last filled from
+  const ownSave = useRef(null); // { post, sent, keys, rev } his own save, until its new version is here
+  const [conflicts, setConflicts] = useState([]);
   useEffect(() => {
-    const seed = {};
-    for (const f of contentFields) seed[f.key] = post?.[f.key] || '';
-    setDrafts(seed);
-    setTypeDraft(post?.type || 'reel');
-    setPlatformsDraft(post?.platforms || []);
-    setScheduleDraft(post?.scheduledAt || null);
-    setFlairDraft({ id: post?.redditFlairId || '', text: post?.redditFlairText || '' });
-    setMoreFields(false);
+    const now = { type: post?.type || 'reel', platforms: post?.platforms || [], scheduledIso: post?.scheduledAt || null, flair: { id: post?.redditFlairId || '', text: post?.redditFlairText || '' } };
+    for (const f of contentFields) now[f.key] = post?.[f.key] || '';
+    const key = `${post?.campaign}:${post?.id}`;
+    const before = seeded.current;
+    // After his own save the answer is compared with what he sent: it may differ from it (prose
+    // check, link tracking), and what he typed while the save ran is newer than both.
+    const own = ownSave.current?.post === key ? ownSave.current : null;
+    // The new version can be here before the save has answered: a field that holds what he sent is his.
+    const mine = own && (own.rev === null || own.rev === post?.rev);
+    const base = before && mine ? Object.fromEntries(Object.keys(now).map((k) => [k, own.rev || JSON.stringify(now[k]) === JSON.stringify(own.sent[k]) ? own.sent[k] : before.now[k]])) : before?.now;
+    const merge = before?.post === key;
+    const m = merge
+      ? mergeKept(base, { ...drafts, type: typeDraft, platforms: platformsDraft, scheduledIso: scheduleDraft, flair: flairDraft }, now)
+      : { values: now, conflicts: [] };
+    // The version his own save made is no other person's change: what he typed since goes on from it.
+    if (own?.rev && own.rev === post?.rev) m.conflicts = [];
+    seeded.current = { post: key, now, rev: post?.rev };
+    if (!own || own.rev) ownSave.current = null;
+    const { type, platforms, scheduledIso, flair, ...texts } = m.values;
+    setDrafts(texts);
+    setTypeDraft(type);
+    setPlatformsDraft(platforms);
+    setScheduleDraft(scheduledIso);
+    setFlairDraft(flair);
+    // Only a text shows both versions; for the rest his choice stands in the field, as he set it.
+    setConflicts((prev) => [...(merge ? prev.filter((c) => !m.conflicts.some((x) => x.key === c.key)) : []), ...m.conflicts.filter((c) => typeof texts[c.key] === 'string')]);
+    if (!merge || own) setMoreFields(false);
     setMastodonPinBlocked(false);
     setMastodonPinAnnounce('');
     // PostDetail is never remounted between posts (goPrev/goNext swap the `post`
@@ -790,6 +836,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
     if (dirtyFields.some((f) => f.key === 'xReplyTo') && xr && (!/^[a-zA-Z0-9_-]+$/.test(xr) || xr === post.id)) {
       throw plainError(t('composer.error.xReplyToFormat'));
     }
+    if (conflicts.length) throw plainError(t('kept.chooseFirst'));
     const patch = {};
     for (const f of dirtyFields) {
       const v = drafts[f.key] ?? '';
@@ -802,10 +849,21 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
       patch.redditFlairText = flairDraft.text || null;
     }
     if (Object.keys(patch).length) {
+      const own = { post: `${post.campaign}:${post.id}`, rev: null, sent: { ...drafts, type: typeDraft, platforms: platformsDraft, scheduledIso: post.scheduledAt || null, flair: flairDraft } }; // the time is saved on its own, below
+      ownSave.current = own;
       try {
-        await updatePost(post.campaign, post.id, post.rev, patch);
+        const res = await updatePost(post.campaign, post.id, post.rev, patch);
+        own.rev = res?.rev || null;
+        if (!own.rev && ownSave.current === own) ownSave.current = null;
+        if (own.rev && seeded.current?.post === own.post && seeded.current.rev === own.rev) {
+          setConflicts((prev) => prev.filter((c) => !(c.key in patch)));
+          if (ownSave.current === own) ownSave.current = null;
+        }
       } catch (err) {
-        throw err?.code === 'stale_write' ? plainError(t('composer.error.staleWrite')) : err;
+        if (ownSave.current === own) ownSave.current = null;
+        if (err?.code !== 'stale_write') throw err;
+        refresh(); // the new version comes in beside what he typed, so his next Save counts
+        throw plainError(t('composer.error.staleWrite'));
       }
     }
     // Schedule goes through the reschedule mutation (NOT the PATCH) so the
@@ -1058,7 +1116,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
         if (err?.code !== 'needs_confirm') throw err;
         // An unconfirmed Facebook publish (err.error publish_unconfirmed): the owner's confirm
         // clears the pending Page check and publishes again without it, so say exactly that.
-        const bodyKey = err?.error === 'publish_unconfirmed' ? 'reschedule.confirm.unconfirmedBody' : 'reschedule.confirm.body';
+        const bodyKey = unconfirmedBody(err);
         const ok2 = await confirm({ title: t('postDetail.confirm.title'), body: withClientLine(t(bodyKey)), confirmLabel: t('postDetail.confirm.continue'), danger: true });
         if (!ok2) throw { canceled: true };
         await reschedulePost(post.campaign, post.id, post.scheduledAt, true);
@@ -1199,6 +1257,21 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
     }
   };
 
+  // The PDF taken out from here is saved at once, like a changed file.
+  const onNetChange = async (patch) => {
+    setError(null);
+    const again = post.approval === 'approved';
+    try {
+      await updatePost(post.campaign, post.id, post.rev, patch);
+      showToast({ kind: 'success', text: t(`net.post.${patch.platforms ? 'bskyOut' : 'igPeople' in patch ? 'peopleChanged' : 'pdfOut'}${again ? '' : 'Draft'}`) });
+    } catch (err) {
+      if (err?.code === 'stale_write') say(t('composer.error.staleWrite'));
+      else fail(err);
+    } finally {
+      refresh();
+    }
+  };
+
   // An edited-since-approval post is approval:'approved' but needs a FRESH decision:
   // offer Approve (re-approve) again. Reject stays available so the owner can pull it.
   const canApprove = (post.approval !== 'approved' || post.editedSinceApproval) && post.derivedState !== 'posted';
@@ -1258,7 +1331,9 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   // "Try again" leads only when a retry can plausibly land the post (a network or platform
   // hiccup, an unconfirmed publish). A held post the platform refuses the same way every time
   // keeps it in the ⋯ menu (for after the cause is fixed) and the banner leads with the fix.
-  const demoteRetry = retryHeld && failureCls !== null && failureCls !== 'retry';
+  // Nobody confirmed it: the line above has the three ways on, so "Try again" leaves the footer.
+  const maybeOut = !issue && failure?.code === 'publish_unconfirmed' && ['linkedin', 'bluesky'].includes(failure?.lane);
+  const demoteRetry = retryHeld && failureCls !== null && (maybeOut || failureCls !== 'retry');
   // The lanes whose (re)connect the IssueCard owns. Their "Set up" link leaves the
   // Before-publishing card and the Delivery row stops being a button, so the dialog offers
   // ONE connect control per lane (D8): the card's fix.
@@ -1426,11 +1501,8 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
     // Copy the lane's EFFECTIVE text (the same override precedence the engines
     // publish: xCaption/redditText/tgCaption/... else caption), not the bare caption -
     // otherwise the clipboard can differ from what the approval gate approved (gap G5).
-    // The clipboard holds ONE text: with several offline lanes that resolve
-    // differently, the shared caption is the only honest common ground, and each
-    // destination link already prefills its own lane's text via handOffTarget.
-    const texts = [...new Set(lanes.map((p) => effectiveLaneText(post, p)))];
-    const text = texts.length === 1 ? texts[0] : (post.caption || '').trim();
+    // Lanes whose texts differ come one under the other, each under its name (handOffText).
+    const text = handOffText(post, lanes, (p) => PLATFORM_META[p]?.label || p);
     if (text) await navigator.clipboard.writeText(text);
     const target = post.radarReplyTo?.url
       || post.externalUrl
@@ -1460,9 +1532,8 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   // P12 (owner, 19.11.2026): beside "Mark as posted", what posting by hand needs: the post's
   // text on the clipboard (the lane's EFFECTIVE text, the hand-off's own rule) and its media
   // file(s) saved. "Mark as posted" then asks for the live link (onMarkPosted).
-  const handTexts = [...new Set((post.platforms || []).map((p) => effectiveLaneText(post, p)))];
-  const handText = (handTexts.length === 1 ? handTexts[0] : post.caption || '').trim();
-  const mediaFiles = (post.type === 'carousel' && Array.isArray(post.media?.items) ? post.media.items : [post.media])
+  const handText = handOffText(post, post.platforms || [], (p) => PLATFORM_META[p]?.label || p);
+  const mediaFiles = [...(post.type === 'carousel' && Array.isArray(post.media?.items) ? post.media.items : [post.media]), hasNetFiles(post) ? post.liDocument : null]
     .filter((m) => m?.url && m.exists !== false);
   const onCopyText = async () => {
     await navigator.clipboard.writeText(handText);
@@ -1489,6 +1560,8 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
     // that reached at least one edit-capable lane (spec 12) - opens the
     // state-agnostic Composer either way.
     (editable || (post.derivedState === 'posted' && editableLanes.length)) && { key: 'edit', icon: Pencil, label: t('postDetail.action.openEditor'), run: () => onEdit(post) },
+    // Any post, posted or not. A post of another project is copied from inside that project.
+    onDuplicate && !(post.clientId && post.clientId !== activeClient?.id) && { key: 'duplicate', icon: Copy, label: t('post.duplicate'), run: () => onDuplicate(post) },
     canReject && { key: 'reject', icon: XCircle, label: t('approvals.action.reject'), danger: true, run: onReject },
     editable && post.executionMode === 'fully-scheduled' && { key: 'park', icon: PauseCircle, label: t('postDetail.action.parkIdle'), run: onPark },
     ...handEntries,
@@ -1528,7 +1601,8 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   // the SAME question PostPreview asks); any other text post previews nothing, so it
   // must not reserve an empty right column (a Telegram post with a link did).
   const isText = post.type === 'text';
-  const textHasCard = isText && (post.platforms?.includes('wordpress') || post.platforms?.includes('ghost') || showsLinkedinCard(post));
+  const pdf = hasNetFiles(post);
+  const textHasCard = isText && (post.platforms?.includes('wordpress') || post.platforms?.includes('ghost') || showsLinkCard(post));
 
   // ONE post-level delivery statement (replaces the per-platform "needs pendpost"
   // line). Summarize the effective mechanism across the still-pending platforms:
@@ -1623,16 +1697,16 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   // unrendered on the first click with no way to re-select it. Stable set = deselect
   // un-highlights, the chip stays, the toggle stays reversible.
   const pickerPlatforms = !accounts
-    ? PLATFORMS
+    ? PLATFORMS.filter((p) => p !== 'bluesky' || blueskyOn(posting) || (post.platforms || []).includes(p))
     : PLATFORMS.filter((p) => new Set([...visiblePlatforms(accounts, posting), ...(post.platforms || [])]).has(p));
   // The picker is for a post on the composer's own platforms (a Bluesky Radar reply has none).
-  const showPlatformPicker = (post.platforms || []).some((p) => PLATFORMS.includes(p)) && pickerPlatforms.some((p) => PLATFORM_META[p]);
+  const showPlatformPicker = (post.platforms || []).some((p) => PLATFORMS.includes(p) && !(p === 'bluesky' && isRadarReply(post))) && pickerPlatforms.some((p) => PLATFORM_META[p]);
 
   // The destination pill: a button-shaped, brand-tinted, content-width control that
   // collapses the destination NAME and its open action into one element. Shared by the
   // hand-off targets and the Radar reply's open-thread link (one design language). The
   // muted variant carries a url-less destination; the amber variant carries the fix.
-  const DEST_PILL = 'inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold ring-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand';
+  const DEST_PILL = 'inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold ring-1 transition';
   const DEST_PILL_BRAND = `${DEST_PILL} bg-brand/10 text-brand ring-brand/30 hover:bg-brand/20 dark:bg-brand-light/10 dark:text-brand-light dark:ring-brand-light/30 dark:hover:bg-brand-light/20`;
 
   // The scrollable body content shared by the two-column and single-column layouts.
@@ -1779,7 +1853,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
         />
       ) : null}
       {issue && (failure || waitFailure) ? <AgentDiagnosis post={post} diagnosis={diagnosis} renderAction={renderAgentAction} /> : null}
-      {issue ? null : failure ? (
+      {maybeOut ? <MaybeOut post={post} lane={failure.lane} name={PLATFORM_META[failure.lane].label} page={failure.lane === 'linkedin' && /\d+$/.test(accounts?.linkedin?.orgUrn || '') ? `https://www.linkedin.com/company/${accounts.linkedin.orgUrn.match(/\d+$/)[0]}/posts/` : null} onDone={refresh} /> : issue ? null : failure ? (
         /* A failure that asks nothing of the owner yet: pendpost is still retrying, the held
            post's footer "Try again" is the recovery, or the re-fire budget is spent and the
            way out is posting it by hand. */
@@ -1939,6 +2013,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
           </div>
         </div>
       ) : null}
+      {editable && (post.heldBetas || []).length ? <BetaOffLine post={post} change={onNetChange} /> : null}
       {/* Quick edit (single edit surface): platforms + format + schedule live
           inline, staged into the same dirty->Save model as the text fields, so
           routine changes never need the full Composer. */}
@@ -1961,7 +2036,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                     type="button"
                     onClick={() => setPlatformsDraft((prev) => (prev.includes(p) ? prev.filter((q) => q !== p) : PLATFORMS.filter((q) => prev.includes(q) || q === p)))}
                     aria-pressed={active}
-                    className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold ring-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
+                    className={`flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold ring-1 transition ${
                       active
                         ? 'bg-brand/10 text-brand ring-brand/30 dark:bg-brand-light/10 dark:text-brand-light dark:ring-brand-light/30'
                         : 'text-zinc-500 ring-zinc-900/10 hover:bg-zinc-200/40 dark:text-zinc-400 dark:ring-white/10 dark:hover:bg-zinc-800/40'
@@ -1975,7 +2050,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
             </div>
           </fieldset>
           ) : null}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 min-[440px]:grid-cols-2">
             <div className="space-y-1.5">
               <label className={EYEBROW} htmlFor="detail-type">{t('composer.field.format')}</label>
               {/* A12: offer only the formats the chosen lane(s) can publish (union
@@ -1990,9 +2065,16 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
             </div>
             <div className="space-y-1.5">
               <label className={EYEBROW}>{t('composer.field.schedule')}</label>
-              <DateTimePicker value={scheduleDraft} onChange={setScheduleDraft} disablePast triggerClassName={`${FIELD} w-full h-10`} />
+              <PlannedTime value={scheduleDraft} onChange={setScheduleDraft} disablePast slots={{ campaign: post.campaign, postId: post.id, platforms: platformsDraft, clientId: post.clientId }} triggerClassName={`${FIELD} w-full h-10`} />
             </div>
           </div>
+          {/* A clash with its two ways out, or the one-press move to the next free slot. Both act at
+              once with Undo, like the list row. With other edits open they only fill the time field,
+              because a move would reload the post and drop them. */}
+          {post.clash?.length
+            ? <ClashLine post={post} onSlot={anyDirty ? setScheduleDraft : null} />
+            : <NextSlotButton post={post} platforms={platformsDraft} onSlot={anyDirty ? setScheduleDraft : null} />}
+          <PostSuggestion post={post} platforms={platformsDraft} onSlot={anyDirty ? setScheduleDraft : null} />
         </section>
       ) : null}
 
@@ -2005,6 +2087,11 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
           {shownContentFields.map((f) => {
             const val = drafts[f.key] ?? '';
             const isOverride = OVERRIDE_KEYS.has(f.key);
+            const clash = conflicts.find((c) => c.key === f.key);
+            if (clash) {
+              const settle = () => setConflicts((l) => l.filter((c) => c.key !== f.key));
+              return <TextConflict key={f.key} label={t(`postDetail.field.${f.key}`)} mine={val} theirs={clash.theirs} onMine={settle} onTheirs={() => { setDraft(f.key, clash.theirs); settle(); }} />;
+            }
             return (
               <ContentField
                 key={f.key}
@@ -2027,7 +2114,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
               data-more-fields={tuckedFields}
               aria-expanded={false}
               onClick={() => setMoreFields(true)}
-              className={`${TAP_TARGET} -my-1 inline-flex items-center gap-1 rounded-lg px-1 py-1 text-xs font-semibold text-zinc-600 transition hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-300 dark:hover:text-white`}
+              className={`${TAP_TARGET} -my-1 inline-flex items-center gap-1 rounded-lg px-1 py-1 text-xs font-semibold text-zinc-600 transition hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white`}
             >
               <ChevronDown size={13} aria-hidden="true" />
               {tCount(t, 'postDetail.moreFields', tuckedFields)}
@@ -2096,7 +2183,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                 ? <CloudIcon size={11} aria-hidden="true" className="shrink-0" />
                 : <CalendarClock size={11} aria-hidden="true" className="shrink-0" />}
             {deliveryHint.tone === 'local'
-              ? t(deliveryHint.becauseFormat ? 'postDetail.delivery.needsLocalFormat' : 'postDetail.delivery.needsLocal', {
+              ? (pdf || (post.platforms.includes('bluesky') && !isRadarReply(post))) && post.cloudFires === false ? t('net.post.thisMac') : t(deliveryHint.becauseFormat ? 'postDetail.delivery.needsLocalFormat' : 'postDetail.delivery.needsLocal', {
                 platforms: deliveryHint.platforms.map((p) => PLATFORM_META[p].label).join(', '),
                 format: t(`type.${post.type}`),
               })
@@ -2104,10 +2191,13 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
           </p>
         ) : null}
         <ul className="space-y-1.5">
-          {post.platforms.map((p) => {
+          {[...new Set([...post.platforms, ...(post.nativeOpen || []).map((o) => o.platform)])].map((p) => {
             const meta = PLATFORM_META[p];
-            const state = platformState(post, p, t);
+            const raw = platformState(post, p, t);
             if (!meta) return null;
+            // The network refused the PDF or a name: nothing is on its way there until he acts.
+            const refused = raw.tier === 'pending' && failure?.lane === p && ['li_file_refused', 'ig_name_refused'].includes(failure?.code);
+            const state = refused ? { ...raw, text: t('net.post.notOut') } : raw;
             // US-PRE-10: a lane that cannot publish never says "Pending". An
             // unconnected lane's row reads the blocked-class label with the one
             // recovering action (the broken-lanes error model), so the row and
@@ -2162,7 +2252,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                       <span className="ml-1.5 font-normal text-[11px] text-zinc-600 dark:text-zinc-400">{laneAccount(p)}</span>
                     ) : null}
                   </span>
-                  <span className={`flex items-center gap-1 text-[11px] ${stateCls}`}>
+                  <span className={`flex items-center gap-1 text-[11px] ${refused ? `font-bold ${STATUS_INK.err}` : stateCls}`}>
                     {state.tier === 'done' ? <CheckCircle2 size={11} aria-hidden="true" /> : null}
                     {offline ? <PlugZap size={11} aria-hidden="true" /> : null}
                     {state.tier === 'done' ? <span className="sr-only">{t('postDetail.platform.publishedSr')}: </span> : null}
@@ -2173,7 +2263,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                         <button
                           type="button"
                           onClick={() => onNavigate('setup', p)}
-                          className={`${TAP_TARGET} rounded font-bold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`}
+                          className={`${TAP_TARGET} rounded font-bold hover:underline`}
                         >
                           {t('postDetail.delivery.blocked', { platform: meta.label })}
                         </button>
@@ -2201,7 +2291,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                         type="button"
                         onClick={() => onNavigate('setup', p)}
                         aria-label={t('approvals.card.connectTip', { platforms: meta.label })}
-                        className="shrink-0 rounded-lg p-1 text-zinc-600 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60"
+                        className="shrink-0 rounded-lg p-1 text-zinc-600 transition hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:bg-zinc-700/60"
                       >
                         <Wrench size={12} aria-hidden="true" />
                       </button>
@@ -2211,6 +2301,13 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                     <IconBadge icon={CalendarClock} tone="warn" label={state.warn} />
                   ) : null}
                 </div>
+                {p === 'linkedin' && hasNetFiles(post) ? (
+                  <LinkedInLine post={post} refused={failure?.lane === 'linkedin' && failure?.code === 'li_file_refused'} change={state.tier === 'done' ? null : onNetChange} onEdit={editable ? () => onEdit(post) : null} />
+                ) : null}
+                {p === 'instagram' && hasIgPeople(post) ? (
+                  <InstagramLine post={post} out={state.tier === 'done'} refused={failure?.lane === 'instagram' && failure?.code === 'ig_name_refused'} change={state.tier === 'done' ? null : onNetChange} />
+                ) : null}
+                {state.note ? <p className={`mt-1 pl-[25px] text-[11px] ${stateCls}`}>{state.note}</p> : null}
                 {verify ? (
                   <div className="mt-1 flex items-center gap-2 pl-[25px] text-[11px]">
                     <span className={`flex items-center gap-1 ${verifyCls}`}>
@@ -2219,7 +2316,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                       {verify.label}
                     </span>
                     {verify.permalink ? (
-                      <a href={verify.permalink} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light">
+                      <a href={verify.permalink} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 text-brand hover:underline dark:text-brand-light">
                         <ExternalLink size={11} aria-hidden="true" /> {t('postDetail.verify.viewLink')}
                       </a>
                     ) : null}
@@ -2278,22 +2375,21 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
       {/* The inbound-engagement (inbox) thread panel (spec 02, Pattern P6).
           US-CMT-10: the entry point is a VISIBLE quiet control here in the body
           (a headline capability, not an overflow secret); pull-on-demand stays -
-          the panel and its comment read only load once opened. No cached count
-          exists on the post, so the label carries no number until the panel's
-          own read supplies the thread (count absent, per the story's AC). */}
+          the panel and its comment read only load once opened. The
+          number is who still waits for an answer here, the same as in the Planner. */}
       {canComment && !showComments ? (
         <button
           type="button"
           onClick={() => setShowComments(true)}
-          className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold ${INNER_SURFACE} transition hover:ring-brand/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`}
+          className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold ${INNER_SURFACE} transition hover:ring-brand/40`}
         >
           <MessageSquare size={14} aria-hidden="true" className="text-zinc-600 dark:text-zinc-400" />
-          {t('postDetail.menu.comments')}
+          {t('postDetail.menu.comments')}<PostWaiting post={post} />
           <ChevronRight size={13} aria-hidden="true" className="ml-auto text-zinc-600 dark:text-zinc-400" />
         </button>
       ) : null}
       {canComment && showComments ? (
-        <CommentsPanel campaign={post.campaign} postId={post.id} enabled={showComments} />
+        <CommentsPanel campaign={post.campaign} postId={post.id} enabled={showComments} xLimit={accounts?.x?.postLimit} onNavigate={onNavigate} />
       ) : null}
 
       {/* "Add to playlist" picker (spec 15, Pattern P3+P4+P9): opened from the ⋯ menu
@@ -2309,7 +2405,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
       {post.approvalNote ? (
         <div className="space-y-1">
           <p className={EYEBROW}>{t('postDetail.section.approvalNote')}</p>
-          <p className={`whitespace-pre-wrap rounded-xl p-3 text-sm ${INNER_SURFACE}`}>{post.approvalNote}</p>
+          <p className={`whitespace-pre-wrap rounded-xl p-3 text-sm ${INNER_SURFACE}`}>{approvalNoteText(post.approvalNote, t)}</p>
         </div>
       ) : null}
       {/* The file row: name, size, present/missing, and on a video post the
@@ -2340,6 +2436,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
           dead ends into recoverable ones: the same "open in the editor" action the ⋯ menu
           offers, present as a control inside the state that needs it. */}
       <PostPreview key={`${post.campaign}-${post.id}`} post={post} videoRef={videoRef} onEdit={editable ? () => onEdit(post) : undefined} />
+      {pdf ? <PostPdf post={post} named={(post.platforms || []).length > 1} /> : null}
       {/* US-MEDIA-UP: swap the underlying media right here - upload, drop, or pick a
           library file - the same VideoPicker the editor uses, so a fresh clip no
           longer needs an "open in editor" detour. Single-media only (a carousel edits
@@ -2428,7 +2525,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
   // A post with a preview (media, link card, or article card) keeps the two-column
   // shape; a pure-text post has nothing to preview, so its body goes single-column
   // full-width instead of reserving ~38% for an empty tile.
-  const hasPreview = !isText || textHasCard;
+  const hasPreview = !isText || textHasCard || pdf;
   // P3: the live post per lane, where one is provable.
   const liveLinks = Object.fromEntries((post.platforms || []).map((p) => [p, resolveLivePermalink(post, p)]).filter(([, href]) => href));
 
@@ -2474,7 +2571,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                         rel="noopener noreferrer"
                         aria-label={label}
                         data-live-link={p}
-                        className={`${TAP_TARGET} inline-flex items-center gap-0.5 rounded-lg px-1 py-0.5 ring-1 ring-zinc-900/10 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:ring-white/10 dark:hover:bg-zinc-700/60`}
+                        className={`${TAP_TARGET} inline-flex items-center gap-0.5 rounded-lg px-1 py-0.5 ring-1 ring-zinc-900/10 transition hover:bg-zinc-200/60 dark:ring-white/10 dark:hover:bg-zinc-700/60`}
                       >
                         <meta.Icon size={13} className={meta.color} aria-hidden="true" />
                         <ExternalLink size={11} className="text-zinc-500 dark:text-zinc-400" aria-hidden="true" />
@@ -2503,7 +2600,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                   platform would trip an error; never alters approve/reject. */}
               <BrandLintBadge caption={post.caption} platforms={post.platforms} />
               {post.publishedVia === 'manual' && post.externalUrl && !Object.keys(liveLinks).length ? (
-                <a href={post.externalUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 rounded text-[11px] text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light">
+                <a href={post.externalUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 rounded text-[11px] text-brand hover:underline dark:text-brand-light">
                   <ExternalLink size={11} aria-hidden="true" /> {t('postDetail.viewLink')}
                 </a>
               ) : null}
@@ -2534,7 +2631,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                   <button
                     type="button"
                     onClick={() => onOpenPost?.(threadParent)}
-                    className="rounded text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light"
+                    className="rounded text-brand hover:underline dark:text-brand-light"
                   >
                     {t('postDetail.thread.repliesTo', { id: post.xReplyTo })}
                   </button>
@@ -2553,7 +2650,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                   <button
                     type="button"
                     onClick={onAddExternalUrl}
-                    className="rounded text-brand underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light"
+                    className="rounded text-brand underline-offset-2 hover:underline dark:text-brand-light"
                   >
                     {t('postDetail.addExternalUrl')}
                   </button>
@@ -2565,7 +2662,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
             {hasTriage ? (
               <>
                 <Tip label={t('postDetail.triage.prev')}>
-                  <button type="button" onClick={goPrev} disabled={!prevPost} aria-label={t('postDetail.triage.prev')} className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-40 dark:text-zinc-400 dark:hover:bg-zinc-700/60">
+                  <button type="button" onClick={goPrev} disabled={!prevPost} aria-label={t('postDetail.triage.prev')} className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-zinc-200/60 disabled:opacity-40 dark:text-zinc-400 dark:hover:bg-zinc-700/60">
                     <ChevronLeft size={16} aria-hidden="true" />
                   </button>
                 </Tip>
@@ -2573,7 +2670,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                   {t('postDetail.triage.counter', { n: triageIndex + 1, m: triage.length })}
                 </span>
                 <Tip label={t('postDetail.triage.next')}>
-                  <button type="button" onClick={goNext} disabled={!nextPost} aria-label={t('postDetail.triage.next')} className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-40 dark:text-zinc-400 dark:hover:bg-zinc-700/60">
+                  <button type="button" onClick={goNext} disabled={!nextPost} aria-label={t('postDetail.triage.next')} className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-zinc-200/60 disabled:opacity-40 dark:text-zinc-400 dark:hover:bg-zinc-700/60">
                     <ChevronRight size={16} aria-hidden="true" />
                   </button>
                 </Tip>
@@ -2623,7 +2720,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
           card) sticky on the right, stacking below lg. A pure-text post has no
           preview, so it drops to a single full-width column. MODAL_SCROLL (p-1/-m-1 on
           ALL four sides) keeps 4px of slack inside the clip box so the failure
-          banner's 1px top edge and the 2px focus rings render fully instead of being
+          banner's 1px top edge and the 1px borders render fully instead of being
           cut by the scroller (overflow-x-hidden used to leave top/bottom unpadded). */}
       <div className={MODAL_SCROLL}>
         {hasPreview ? (
@@ -2657,7 +2754,7 @@ function PostDetailBody({ post, posts = [], triage = null, triageIndex = -1, pos
                       <button
                         type="button"
                         onClick={() => act(it.run, it.label)}
-                        className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-bold transition hover:bg-zinc-200/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:hover:bg-zinc-700/60 ${it.danger ? 'text-red-600 dark:text-red-300' : 'text-zinc-700 dark:text-zinc-200'}`}
+                        className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-bold transition hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60 ${it.danger ? 'text-red-600 dark:text-red-300' : 'text-zinc-700 dark:text-zinc-200'}`}
                       >
                         <it.icon size={14} aria-hidden="true" />
                         {it.label}

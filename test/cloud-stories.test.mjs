@@ -48,6 +48,7 @@ const ok = (cond, msg) => { assert.ok(cond, msg); console.log(`  ok - ${msg}`); 
 let capabilities = null; // the /v1/capabilities body, or null = unreachable
 let resultsPayload = [];
 let pushedJobs = [];
+let withdrawn = [];
 global.fetch = async (input, init) => {
   const url = String(input);
   const method = (init && init.method) || 'GET';
@@ -64,6 +65,7 @@ global.fetch = async (input, init) => {
     pushedJobs.push(...(body.jobs || []));
     return json({ accepted: (body.jobs || []).map((j) => ({ jobId: j.jobId, enqueueRef: 'e1' })), refused: [] });
   }
+  if (url.endsWith('/v1/sync/withdraw')) { const ids = JSON.parse(init.body).jobIds; withdrawn.push(...ids); return json({ withdrawn: ids, skipped: [] }); }
   if (url.includes('/v1/sync/results')) return json({ results: resultsPayload });
   if (url.includes('/v1/vault/') && method === 'PUT') return json({ ok: true });
   if (url.includes('/v1/brands') && method === 'PUT') return json({ ok: true });
@@ -119,6 +121,31 @@ try {
   fs.writeFileSync(planAbs, JSON.stringify(plan, null, 2));
   await cloud.pushApprovedJobs();
   ok(pushedFor('st1').length === 1 && pushedFor('st1')[0].lane === 'meta', 'push: the alsoStory reel is pushed once the cloud publishes stories (refreshed before the push)');
+
+  // The same two answers for a Facebook text post and an own text, through the real push, with
+  // no story post open: the push has to ask by itself, and an answer that turns "no" (the cloud
+  // was rolled back) takes the jobs back in the same push instead of handing over more.
+  resultsPayload = [job('st1', 'done', [
+    { platform: 'facebook', ok: true, action: 'publish-reel', id: 'fbreel_1' }, { platform: 'instagram', ok: true, action: 'publish-reel', id: 'igreel_1' },
+    { platform: 'instagram', ok: true, action: 'publish-story', id: 'igstory_1' }, { platform: 'facebook', ok: true, action: 'publish-story', id: 'fbstory_1' },
+  ])];
+  await cloud.reconcileCloudResults();
+  await mk({ id: 'tx1', type: 'text', platforms: ['facebook'] });
+  await mk({ id: 'ow1', type: 'text', platforms: ['linkedin'], liCaption: 'only for LinkedIn' });
+  capabilities = { version: 1, lanes: LANES, stories: true };
+  resetCapabilitiesCache();
+  await cloud.pushApprovedJobs();
+  ok(!pushedFor('tx1').length && !pushedFor('ow1').length, 'push: a cloud that does not name them gets neither the Facebook text post nor the own text');
+  capabilities = { ...capabilities, facebookText: true, ownTextPlatforms: ['instagram', 'facebook', 'linkedin'] };
+  resetCapabilitiesCache();
+  await cloud.pushApprovedJobs();
+  ok(pushedFor('tx1').length === 1 && pushedFor('ow1').length === 1, 'push: it asks without a story post open, and hands both over');
+  capabilities = { version: 1, lanes: LANES, stories: true };
+  resetCapabilitiesCache();
+  withdrawn = [];
+  const before = pushedJobs.length;
+  await cloud.pushApprovedJobs();
+  ok(withdrawn.some((id) => id.includes(':tx1:')) && withdrawn.some((id) => id.includes(':ow1:')) && pushedJobs.length === before, `push: a cloud that stops naming them gives both back in the same push (${withdrawn.join()})`);
 
   // ---- (2) reconcile a done job with story rows ----
   resultsPayload = [job('st1', 'done', [

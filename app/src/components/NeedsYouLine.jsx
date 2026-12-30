@@ -46,7 +46,7 @@ export function useTraySnoozes() {
   return useSyncExternalStore(subscribeTraySnoozes, getTraySnoozes, getTraySnoozes);
 }
 
-const ICON_BTN = `${TAP_TARGET} grid h-7 w-7 shrink-0 place-items-center rounded-xl text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-white`;
+const ICON_BTN = `${TAP_TARGET} grid h-7 w-7 shrink-0 place-items-center rounded-xl text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-white`;
 
 // One tray line: glyph, the words, then the actions, on ONE line at every width (the words take
 // what is left and wrap or truncate inside their own column).
@@ -70,7 +70,7 @@ export function TrayLine({ glyph, children, action = null, under = null, indent 
           onClick={onOpen}
           data-open-post=""
           {...openProps}
-          className="absolute -inset-x-2 inset-y-0 rounded-lg transition-colors hover:bg-zinc-900/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand dark:hover:bg-white/[0.04]"
+          className="absolute -inset-x-2 inset-y-0 rounded-lg transition-colors hover:bg-zinc-900/[0.03] dark:hover:bg-white/[0.04]"
         />
       ) : null}
       <div className={`flex min-h-12 items-center gap-3 py-1 ${pad}`}>
@@ -133,10 +133,10 @@ export function RunButton({ label, busyLabel = null, icon: Icon = null, onRun, a
 // count beside it there), `fallbackSlot` the grey slot without an agent (else the post's title),
 // `defaultAction` the group's own fix (Reconnect, Fix with agent, Discard, Resume) until the agent
 // answers, null when opening the line IS the fix, `extra` the project chip, `indent` the nested
-// other-project lines, `onOpen` what the line opens.
+// other-project lines, `onOpen` what the line opens, `told` the line on when the owner was told of it.
 export default function NeedsYouLine({
   row, diagnosis = null, glyph = null, phone = false, onOpenPost, onEdit, onNavigate,
-  reasonText = null, reasonShort = null, countText = null, fallbackSlot = null, defaultAction, extra = null, indent = false, onOpen = null, openLabel = null,
+  reasonText = null, reasonShort = null, countText = null, fallbackSlot = null, defaultAction, extra = null, indent = false, onOpen = null, openLabel = null, told = null,
 }) {
   const t = useT();
   const view = useTrayView();
@@ -251,7 +251,7 @@ export default function NeedsYouLine({
         data-agent-chip=""
         aria-expanded={chipOpen}
         onClick={() => setChipOpen((v) => !v)}
-        className={`${TAP_TARGET} inline-flex min-h-7 items-center gap-1 whitespace-nowrap rounded-full bg-zinc-500/10 px-2 text-xs font-semibold text-zinc-600 transition hover:bg-zinc-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-300`}
+        className={`${TAP_TARGET} inline-flex min-h-7 items-center gap-1 whitespace-nowrap rounded-full bg-zinc-500/10 px-2 text-xs font-semibold text-zinc-600 transition hover:bg-zinc-500/20 dark:text-zinc-300`}
       >
         <Bot size={12} aria-hidden="true" />
         {t('tray.agent.why')}
@@ -296,7 +296,7 @@ export default function NeedsYouLine({
       onOpen={open}
       openLabel={lineLabel}
       title={phone ? (fullReason !== reason ? fullReason : undefined) : hover}
-      under={under}
+      under={under || told ? <>{under}{told}</> : null}
       action={(
         <>
           {chip}
@@ -344,7 +344,7 @@ export function TrayGear({ onNavigate }) {
         <div className="flex items-center justify-between gap-2 pt-1">
           <Button size="sm" variant="subtle" className={TAP_TARGET} onClick={() => setTrayView(null)}>{t('tray.gear.reset')}</Button>
           {onNavigate ? (
-            <button type="button" onClick={() => { setOpen(false); onNavigate('settings', 'agent'); }} className={`${TAP_TARGET} rounded text-sm font-semibold text-brand underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light`}>
+            <button type="button" onClick={() => { setOpen(false); onNavigate('settings', 'agent'); }} className={`${TAP_TARGET} rounded text-sm font-semibold text-brand underline-offset-2 hover:underline dark:text-brand-light`}>
               {t('tray.gear.all')}
             </button>
           ) : null}

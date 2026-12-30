@@ -29,9 +29,9 @@ fs.writeFileSync(path.join(WS, 'data', 'plans', 'active-plans.json'), JSON.strin
 // Connect the X lane so its needsSetup does NOT mask the over-cap content blocker under
 // test (accountStatus reads these from the active client's .env). Telegram is left
 // UNCONNECTED on purpose so the setup-only case has a genuinely needsSetup lane.
-fs.writeFileSync(path.join(WS, '.env'), 'X_CLIENT_ID=id\nX_CLIENT_SECRET=secret\nX_REFRESH_TOKEN=tok\nX_HANDLE=pendpost\nMASTODON_INSTANCE_URL=https://masto.example\nMASTODON_ACCESS_TOKEN=tok\n', { mode: 0o600 });
+fs.writeFileSync(path.join(WS, '.env'), 'X_CLIENT_ID=id\nX_CLIENT_SECRET=secret\nX_REFRESH_TOKEN=tok\nX_HANDLE=pendpost\nMASTODON_INSTANCE_URL=https://masto.example\nMASTODON_ACCESS_TOKEN=tok\nMETA_PAGE_TOKEN=tok\nMETA_PAGE_ID=1\nMETA_IG_USER_ID=2\nMETA_APP_ID=3\nMETA_APP_SECRET=s\n', { mode: 0o600 });
 
-const { createCampaign, createPost, approvePost } = await import('../lib/writes.mjs');
+const { createCampaign, createPost, approvePost, platformValidate } = await import('../lib/writes.mjs');
 const { loadPlanStore } = await import('../lib/plans.mjs');
 
 const CAMP = 'acme';
@@ -59,6 +59,24 @@ try {
   ok(Array.isArray(xb.problemCodes) && xb.problemCodes.length === xb.problems.length && xb.problemCodes.every((c) => c && c.code && c.fix),
     `not_ready blocked[] carries problemCodes with code + fix (got ${JSON.stringify(xb)})`);
   ok(xb.problemCodes.some((c) => c.code === 'validate.xTooLong' && c.fix === 'edit'), 'the over-cap X caption is coded xTooLong, fixed in the editor');
+
+  // ---- 1b. a text post for Instagram and Facebook: Instagram cannot take it -----------
+  // Facebook published its half and nothing said that Instagram got nothing (r1-repairs, 15).
+  for (const [id, extra] of [['words', { type: 'text' }], ['ask', { type: 'poll', poll: { options: ['a', 'b'], durationMinutes: 60 } }]]) {
+    await createPost({ campaign: CAMP, post: { id, platforms: ['instagram', 'facebook'], scheduledAt: '2020-01-01T00:00:00Z', caption: 'Open on Sunday from nine.', ...extra }, actor: 'agent:claude' });
+    const seen = (await platformValidate({ campaign: CAMP, postId: id })).platforms;
+    ok(seen.instagram.problemCodes.some((c) => c && c.code === 'validate.igNeedsMedia' && c.fix === 'edit'), `${id}: the check says that Instagram cannot take it`);
+    ok(!seen.facebook.problemCodes.some((c) => c && c.code === 'validate.igNeedsMedia'), `${id}: and says it for Instagram alone`);
+  }
+  const words = await approvePost({ late: 'now', campaign: CAMP, postId: 'words', actor: 'owner' });
+  ok(words.code === 'not_ready' && words.blocked.some((b) => b.platform === 'instagram'), `the approval stops and names Instagram (got ${JSON.stringify(words).slice(0, 200)})`);
+
+  // Done by hand on Instagram, or out there already: Instagram holds nothing back any more.
+  const { laneBlockers, preflightContext } = await import('../lib/writes.mjs');
+  const stored = getPost('words');
+  ok(laneBlockers(stored, preflightContext(stored)).some((b) => b.platform === 'instagram'), 'control: Instagram blocks while it is open');
+  const byHand = { ...stored, manualCompletions: { instagram: { at: '2026-01-01T00:00:00Z' } } };
+  ok(!laneBlockers(byHand, preflightContext(byHand)).some((b) => b.platform === 'instagram'), 'marked as done by hand, Instagram does not hold Facebook back');
 
   // ---- 2. force:true overrides a content blocker ------------------------------------
   // Issue #40: the X 280 cap is ALSO a brand-lint error (caption-hard-cap), and force never

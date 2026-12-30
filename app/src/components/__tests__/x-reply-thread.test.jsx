@@ -232,9 +232,9 @@ describe('Composer xReplyTo edit affordance', () => {
     renderComposer(null);
     await user.click(screen.getByRole('button', { name: 'X' }));
     await user.type(screen.getByLabelText(/replies to/i), 'x-launch-thread');
-    // A Termin is now mandatory to save - pick today from the schedule picker.
-    await user.click(screen.getByRole('button', { name: 'Pick a date' }));
-    await user.click(document.querySelector('button[aria-current="date"]'));
+    // A Termin is now mandatory to save - the exact time, because no slot is offered here.
+    await user.click(screen.getByRole('button', { name: 'Pick a time' }));
+    await user.click(screen.getByRole('button', { name: 'Use this time' }));
     await user.click(screen.getByRole('button', { name: /create draft/i }));
     await waitFor(() => expect(createPost).toHaveBeenCalled());
     expect(createPost.mock.calls[0][1]).toMatchObject({ xReplyTo: 'x-launch-thread' });

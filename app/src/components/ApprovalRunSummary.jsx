@@ -29,7 +29,7 @@ export default function ApprovalRunSummary({
   return (
     <div data-run-summary="" role="status" aria-live="polite" className="flex min-w-0 basis-full flex-wrap items-center gap-x-1.5 gap-y-1">
       <Tip label={tip}>
-        <span tabIndex={0} aria-label={tip} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg text-xs font-semibold text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-200">
+        <span tabIndex={0} aria-label={tip} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg text-xs font-semibold text-zinc-700 dark:text-zinc-200">
           <CircleAlert size={15} className="text-amber-700 dark:text-amber-400" aria-hidden="true" />
           {head}
         </span>
@@ -43,7 +43,7 @@ export default function ApprovalRunSummary({
                 tabIndex={0}
                 data-cause={c.key}
                 aria-label={label}
-                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-zinc-900/5 px-2 text-[11px] font-bold tabular-nums text-zinc-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:bg-white/10 dark:text-zinc-300"
+                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-zinc-900/5 px-2 text-[11px] font-bold tabular-nums text-zinc-600 dark:bg-white/10 dark:text-zinc-300"
               >
                 {c.kind === 'failed'
                   ? <XCircle size={13} className="text-zinc-500 dark:text-zinc-400" aria-hidden="true" />

@@ -7,14 +7,10 @@ import { axeClean } from '../../test-utils/axe.js';
 import Composer, { InteractiveFields } from '../Composer.jsx';
 import { PostPreview } from '../ui.jsx';
 import { StoryStickerLayer } from '../ui/StoryStickerLayer.jsx';
+import { updatePost } from '../../lib/api.js';
 import { TooltipProvider } from '../ui/Tooltip.jsx';
 import { ConfirmProvider } from '../ui/confirm.jsx';
 
-// B10 Part A: the Composer must wire the InteractiveFields globalHashtags prop
-// from the active client's config (config.posting.hashtagPresets) instead of the
-// hardcoded [] - so the global-mode panel shows the real presets, not the empty
-// fallback. We mock the api layer (including useConfig) and assert the joined
-// presets render once an IG-story draft is composed.
 vi.mock('../../lib/api.js', () => ({
   useActiveClient: () => ({ activeClient: null, activeClientId: null }),
   useAssets: () => ({ data: { assets: [], dir: '/tmp/assets' } }),
@@ -34,23 +30,16 @@ vi.mock('../../lib/api.js', () => ({
 
 function renderPanel(props = {}) {
   const onStickersChange = vi.fn();
-  const onHashtagsModeChange = vi.fn();
-  const onHashtagsChange = vi.fn();
   const utils = render(
     <TooltipProvider>
       <InteractiveFields
         stickers={[]}
         onStickersChange={onStickersChange}
-        hashtagsMode="global"
-        onHashtagsModeChange={onHashtagsModeChange}
-        hashtags=""
-        onHashtagsChange={onHashtagsChange}
-        globalHashtags={['#brand', '#launch']}
         {...props}
       />
     </TooltipProvider>,
   );
-  return { ...utils, onStickersChange, onHashtagsModeChange, onHashtagsChange };
+  return { ...utils, onStickersChange };
 }
 
 describe('InteractiveFields (FR4 authoring)', () => {
@@ -81,22 +70,10 @@ describe('InteractiveFields (FR4 authoring)', () => {
     expect(screen.getByRole('button', { name: /Instagram: preview only/i })).toHaveAccessibleDescription(/add this sticker by hand/i);
   });
 
-  it('shows the inherited global presets read-only in global mode', () => {
-    renderPanel({ hashtagsMode: 'global', globalHashtags: ['#brand', '#launch'] });
-    expect(screen.getByText('#brand #launch')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Per-post hashtags')).not.toBeInTheDocument();
-  });
-
-  it('reveals the custom per-post hashtags field in custom mode', () => {
-    renderPanel({ hashtagsMode: 'custom', hashtags: '#a #b' });
-    expect(screen.getByLabelText('Per-post hashtags')).toHaveValue('#a #b');
-  });
-
-  it('toggles from global to custom via the checkbox', async () => {
-    const user = userEvent.setup();
-    const { onHashtagsModeChange } = renderPanel({ hashtagsMode: 'global' });
-    await user.click(screen.getByRole('checkbox', { name: /use global hashtag presets/i }));
-    expect(onHashtagsModeChange).toHaveBeenCalledWith('custom');
+  it('promises no hashtags: they were shown here and never posted', () => {
+    renderPanel();
+    expect(screen.queryByText(/hashtag/i)).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
   });
 
   it('has no axe violations', async () => {
@@ -105,7 +82,7 @@ describe('InteractiveFields (FR4 authoring)', () => {
   });
 });
 
-describe('Composer wires globalHashtags from config (B10 Part A)', () => {
+describe('Composer: the Instagram story form', () => {
   function renderComposer(props = {}) {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
@@ -127,15 +104,22 @@ describe('Composer wires globalHashtags from config (B10 Part A)', () => {
     );
   }
 
-  it('shows config.posting.hashtagPresets joined in the global-mode panel', async () => {
+  it('shows no hashtag presets, also when the project has some', async () => {
     const user = userEvent.setup();
     renderComposer();
-    // Default IG is selected; switch the type to story so InteractiveFields shows.
     await chooseOption(user, screen.getByLabelText('Format'), 'story');
-    // Global mode is the default; the panel must show the real presets, not the
-    // composer.hashtags.noGlobal fallback (which Composer.jsx hardcoded [] today).
-    expect(await screen.findByText('#brand #launch')).toBeInTheDocument();
-    expect(screen.queryByText(/No global presets configured/i)).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /add sticker/i })).toBeInTheDocument();
+    expect(screen.queryByText('#brand #launch')).toBeNull();
+    expect(screen.queryByText(/hashtag presets/i)).toBeNull();
+  });
+
+  it('an edit leaves a stored hashtag list alone', async () => {
+    const user = userEvent.setup();
+    const { container } = renderComposer({ mode: 'edit', post: { id: 'n1', campaign: 'launch', rev: 'r1', type: 'text', platforms: ['nostr'], caption: 'Hello', hashtags: ['nostr'], scheduledAt: '2099-01-01T10:00:00.000Z', approval: 'draft' } });
+    await user.type(container.querySelector('#composer-caption'), ' you');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(updatePost).toHaveBeenCalledTimes(1);
+    expect(updatePost.mock.calls[0][3]).not.toHaveProperty('hashtags');
   });
 });
 

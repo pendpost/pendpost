@@ -41,14 +41,24 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolveMode, isMockableCommand } from '../lib/mode.mjs';
 import { enforceCeremonyClient } from '../lib/cli-client.mjs';
+import { readCounts } from '../lib/follower-count.mjs';
 import { handOffAfterCeremony } from '../lib/cli-cloud-handoff.mjs';
 import { resolveCredential } from '../lib/cli-prompt.mjs';
-import { recordAttempt } from '../lib/publish-hold.mjs';
+import { holdStops, recordAttempt } from '../lib/publish-hold.mjs';
+import { sendOnce } from '../lib/lost-answer.mjs';
 import { runMockCommand } from '../lib/drivers/mock-driver.mjs';
 import { isPollPost, pollOptions, pollDurationMinutes, pollMultiple, pollBlocker, pollBlockRow, POLL_LANE_LIMITS } from '../lib/poll.mjs';
 import { isCarouselPost, carouselItems, carouselBlocker, carouselBlockRow } from '../lib/carousel.mjs';
 import { captionBlocker, captionBlockRow } from '../lib/caption.mjs';
+import { laneCaption } from '../lib/capabilities.mjs';
+import { postTitle } from '../lib/post-title.mjs';
 import { avSyncBlocker, avSyncBlockRow, findCoverSibling } from '../lib/assets.mjs';
+import { approvedPdf, uploadDocument, uploadPicture, LI_PICTURE_RE, LI_ALT_MAX } from '../lib/linkedin-files.mjs';
+import { isPage, lookFor, lookOnPage } from '../lib/linkedin-pending.mjs';
+import { openMarks } from '../lib/publish-hold.mjs';
+import { asLinkedInDocument } from '../lib/li-document.mjs';
+import { betaAllows, betaOffMessage } from '../lib/network-betas.mjs';
+import { heldBetas } from '../lib/plans.mjs';
 import { envPath, describeFetchFailure } from '../lib/util.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -258,7 +268,7 @@ async function api(method, pathname, { query, body, token, extraHeaders } = {}) 
   let data;
   try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
   if (!res.ok) {
-    throw new Error(`LinkedIn ${method} ${pathname}: HTTP ${res.status} ${data.code || ''} - ${data.message || text || ''}`);
+    throw Object.assign(new Error(`LinkedIn ${method} ${pathname}: HTTP ${res.status} ${data.code || ''} - ${data.message || text || ''}`), { httpStatus: res.status });
   }
   return { data, headers: res.headers };
 }
@@ -418,16 +428,19 @@ function linkedinPollDuration(minutes) {
   return 'FOURTEEN_DAYS';
 }
 
-async function createPost(post, videoUrn, token, thumbnailUrn = null, imageUrns = null) {
+async function createPost(post, videoUrn, token, thumbnailUrn = null, imageUrns = null, file = null) {
   const body = {
     author: authorUrnFor(post),
-    commentary: escapeCommentary(post.caption),
+    commentary: escapeCommentary(laneCaption(post, 'linkedin')),
     visibility: 'PUBLIC',
     distribution: { feedDistribution: 'MAIN_FEED', targetEntities: [], thirdPartyDistributionChannels: [] },
     lifecycleState: 'PUBLISHED',
     isReshareDisabledByAuthor: false,
   };
-  if (Array.isArray(imageUrns) && imageUrns.length) {
+  if (file) {
+    // One picture (with its alt text) or one PDF (with the name shown above its pages).
+    body.content = { media: file };
+  } else if (Array.isArray(imageUrns) && imageUrns.length) {
     // Spec 05: a native multiImage post - 2..20 already-registered image URNs, in order.
     // altText rides each image where the post carries one (single shared string here).
     body.content = { multiImage: { images: imageUrns.map((id) => ({ id, ...(post.altText ? { altText: String(post.altText).slice(0, 4000) } : {}) })) } };
@@ -435,7 +448,7 @@ async function createPost(post, videoUrn, token, thumbnailUrn = null, imageUrns 
     // Native poll: the question is the caption; 2..4 options; single/multi vote.
     body.content = {
       poll: {
-        question: (post.caption || '').trim(),
+        question: (laneCaption(post, 'linkedin')).trim(),
         options: pollOptions(post).map((o) => ({ text: o })),
         settings: {
           duration: linkedinPollDuration(pollDurationMinutes(post)),
@@ -445,7 +458,7 @@ async function createPost(post, videoUrn, token, thumbnailUrn = null, imageUrns 
     };
   } else if (videoUrn) {
     // Org video post.
-    body.content = { media: { title: post.title || 'pendpost', id: videoUrn } };
+    body.content = { media: { title: postTitle(post, laneCaption(post, 'linkedin')), id: videoUrn } };
   } else if (post.link) {
     // Article share. Setting the title EXPLICITLY bypasses LinkedIn's JS-less
     // preview crawler, which would otherwise read the SPA homepage og:title for
@@ -457,7 +470,7 @@ async function createPost(post, videoUrn, token, thumbnailUrn = null, imageUrns 
     // article falls back to `description` (the original single-field convention that
     // the live blog posts + article-fields.test.mjs still use).
     const cardDescription = post.liDescription || post.description;
-    const article = { source: post.link, title: post.title || 'pendpost' };
+    const article = { source: post.link, title: articleTitle(post) };
     if (cardDescription) article.description = cardDescription;
     if (thumbnailUrn) article.thumbnail = thumbnailUrn;
     body.content = { article };
@@ -467,13 +480,21 @@ async function createPost(post, videoUrn, token, thumbnailUrn = null, imageUrns 
   return headers.get('x-restli-id');
 }
 
+// The headline of a link card. Without a title or a text the site's own name stands there.
+function articleTitle(post) {
+  let host = 'Link';
+  try { host = new URL(post.link).hostname.replace(/^www\./, ''); } catch { /* not an address: the plain word stays */ }
+  return postTitle(post, laneCaption(post, 'linkedin'), host);
+}
+
 // socialActions/{shareUrn}/comments - post a comment AS THE ORG on its OWN share
 // (spec 11: universal self first-comment, mirrors the YT postComment idiom
 // yt-social.mjs:369-375). LinkedIn returns the new comment's urn in the
-// x-restli-id response header, same convention as createPost above.
+// x-restli-id response header, same convention as createPost above. `object` names the post the
+// comment belongs to; without it LinkedIn refuses every comment (422, "object" is missing).
 async function postComment(shareUrn, text, token) {
   const { headers } = await api('POST', `/socialActions/${encodeURIComponent(shareUrn)}/comments`, {
-    body: { actor: orgUrn(), message: { text } },
+    body: { actor: orgUrn(), object: shareUrn, message: { text } },
     token,
   });
   return { id: headers.get('x-restli-id') };
@@ -554,11 +575,13 @@ const RUN = { results: [], blocked368: false };
 let JSON_MODE = false;
 let ACTOR = 'cli';
 
+// Relative paths anchor at the workspace root (PENDPOST_ROOT), NOT process.cwd():
+// the lib spawns engines with cwd=repo root + PENDPOST_ROOT=activeRoot(), so a
+// multi-client tenant's data/media/<f> must resolve under its own subtree.
+const mediaRoot = () => (process.env.PENDPOST_ROOT ? path.resolve(process.env.PENDPOST_ROOT) : path.resolve(__dirname, '..'));
+
 function resolveMediaPath(plan, post) {
-  // Relative paths anchor at the workspace root (PENDPOST_ROOT), NOT process.cwd():
-  // the lib spawns engines with cwd=repo root + PENDPOST_ROOT=activeRoot(), so a
-  // multi-client tenant's data/media/<f> must resolve under its own subtree.
-  const root = process.env.PENDPOST_ROOT ? path.resolve(process.env.PENDPOST_ROOT) : path.resolve(__dirname, '..');
+  const root = mediaRoot();
   if (post.path) {
     const abs = path.isAbsolute(post.path) ? post.path : path.resolve(root, post.path);
     if (fs.existsSync(abs)) return abs;
@@ -581,8 +604,7 @@ function resolveMediaPath(plan, post) {
 //     mirroring the read model's overrideExists precedence.
 export function resolveCoverPath(post, mediaPath = null) {
   if (post.cover?.path) {
-    const root = process.env.PENDPOST_ROOT ? path.resolve(process.env.PENDPOST_ROOT) : path.resolve(__dirname, '..');
-    const abs = path.resolve(root, post.cover.path);
+    const abs = path.resolve(mediaRoot(), post.cover.path);
     if (fs.existsSync(abs)) return abs;
   }
   return findCoverSibling(mediaPath);
@@ -702,18 +724,22 @@ async function cmdValidate(args) {
 
   for (const post of targets) {
     console.log(`\n----- ${post.id} -----`);
+    if (post.liDocument || post.type === 'image') {
+      console.log(`[info] ${post.liDocument ? 'PDF' : 'picture'} post - checked on the post itself, nothing is uploaded here.`);
+      continue;
+    }
     if (isTextPost(post)) {
       console.log('[info] text/article post - no media upload needed.');
       console.log(`[preview] author:       ${orgUrn()}`);
-      if (post.link) console.log(`[preview] article:      ${post.link} (title: ${post.title || 'pendpost'})`);
+      if (post.link) console.log(`[preview] article:      ${post.link} (title: ${articleTitle(post)})`);
       console.log(`[preview] thumbnail:    ${post.image || '(none - the article card will have no image)'}`);
       // Same precedence the real create uses: liDescription (LinkedIn-specific) else description.
       const cardDescription = post.liDescription || post.description;
       if (cardDescription) console.log(`[preview] description:  ${cardDescription}`);
       console.log('[preview] commentary (RAW):');
-      console.log(post.caption || '');
+      console.log(laneCaption(post, 'linkedin'));
       console.log('\n[preview] commentary (ESCAPED little-text - exactly what gets POSTed; # stays a hashtag):');
-      console.log(escapeCommentary(post.caption));
+      console.log(escapeCommentary(laneCaption(post, 'linkedin')));
       continue;
     }
     const mediaPath = resolveMediaPath(plan, post);
@@ -724,14 +750,18 @@ async function cmdValidate(args) {
     const videoUrn = await uploadVideo(mediaPath, token);
     console.log(`[ok] ${post.id}: HD video uploaded + AVAILABLE (${videoUrn}). Not a post; LinkedIn garbage-collects unreferenced assets.`);
     console.log(`[preview] author:       ${orgUrn()}`);
-    console.log(`[preview] media title:  ${post.title || 'pendpost'}`);
+    console.log(`[preview] media title:  ${postTitle(post, laneCaption(post, 'linkedin'))}`);
     console.log('[preview] commentary (RAW):');
-    console.log(post.caption || '');
+    console.log(laneCaption(post, 'linkedin'));
     console.log('\n[preview] commentary (ESCAPED little-text - exactly what gets POSTed; # stays a hashtag):');
-    console.log(escapeCommentary(post.caption));
+    console.log(escapeCommentary(laneCaption(post, 'linkedin')));
   }
   console.log('\n================ VALIDATION COMPLETE - review the captions, then approve publishing. ================');
 }
+
+// What a failed publish is called. A page that refuses this login (403) stays closed until somebody
+// with a role on the page connects, so it is not tried again and again.
+const errorCodeOf = (err, post) => err.publishCode || err.liCode || (err.httpStatus === 403 && post.liAuthor !== 'member' ? 'li_page_role' : 'engine_failure');
 
 async function cmdPublishDue(args) {
   const { abs, plan } = loadPlan(args.plan);
@@ -744,10 +774,11 @@ async function cmdPublishDue(args) {
     if (!isLinkedIn(post)) continue;
     if (post.executionMode !== 'fully-scheduled') continue;
     if (post.status !== 'planned') continue;
+    if (post.liPostId) continue; // out already; the post is still open for another network
     // Publish hold (lib/publish-hold.mjs): the failure cap is spent - never re-fire on
     // its own. Backstop for direct CLI runs; the scheduler's lanesOwed already drops a
     // held post from the fire loop. Reschedule or edit clears the hold.
-    if (post.publishHold) {
+    if (holdStops(post, 'linkedin')) {
       console.log(`[skip] ${post.id}: publish hold after repeated failures (${post.publishHold.code ?? post.publishHold.message ?? 'unknown'}) - reschedule or edit the post to retry.`);
       continue;
     }
@@ -767,18 +798,28 @@ async function cmdPublishDue(args) {
     // cloud job (singletonKey dedupe) can carry a clean verdict past a later edit - so
     // refuse an over-cap commentary here BEFORE the API rejects it. Commentary is the
     // shared caption on every LinkedIn shape (a poll's question is its caption too).
-    const capBlock = captionBlocker(post.caption, 'linkedin');
+    const capBlock = captionBlocker(laneCaption(post, 'linkedin'), 'linkedin');
     if (capBlock) {
       console.log(`[warn] ${post.id}: ${capBlock} - skipping.`);
       RUN.results.push(captionBlockRow(post, 'linkedin', capBlock));
       continue;
     }
 
-    const textPost = isTextPost(post);
+    // A PDF goes out in place of the shared file, so the checks below see a post without one.
+    const liDocument = post.liDocument || null;
+    const shown = liDocument ? asLinkedInDocument(post) : post;
+    const picturePost = !liDocument && post.type === 'image';
+    // Still being tried out: only with the switch, or as approved while it was on.
+    if ((liDocument || picturePost) && !betaAllows({ heldBetas: heldBetas(post) }, 'linkedinFiles')) {
+      console.log(`[warn] ${post.id}: ${betaOffMessage('linkedinFiles')} - skipping.`);
+      RUN.results.push({ postId: post.id, platform: 'linkedin', action: 'publish', ok: false, errorCode: 'unsupported', errorMessage: betaOffMessage('linkedinFiles') });
+      continue;
+    }
+    const textPost = isTextPost(shown);
     // Spec 10: a native poll org post - the question is the caption; carries no media.
-    const pollPost = isPollPost(post);
+    const pollPost = isPollPost(shown);
     if (pollPost) {
-      const blocker = pollBlocker(post, post.caption, POLL_LANE_LIMITS.linkedin);
+      const blocker = pollBlocker(post, laneCaption(post, 'linkedin'), POLL_LANE_LIMITS.linkedin);
       if (blocker) {
         console.log(`[warn] ${post.id}: ${blocker} - skipping.`);
         RUN.results.push(pollBlockRow(post, 'linkedin', blocker));
@@ -787,7 +828,7 @@ async function cmdPublishDue(args) {
     }
     // Spec 05: a native multiImage post - 2..20 images, in order. Fail-closed BEFORE any
     // upload (count/cap + slides-on-disk) so no half-registered image set is created.
-    const carouselPost = isCarouselPost(post);
+    const carouselPost = isCarouselPost(shown);
     let carouselPaths = [];
     if (carouselPost) {
       carouselPaths = carouselItems(post).map((it) => resolveMediaPath(plan, { file: it.file, path: it.path }));
@@ -802,7 +843,7 @@ async function cmdPublishDue(args) {
     if (!textPost && !pollPost && !carouselPost) {
       mediaPath = resolveMediaPath(plan, post);
       if (!mediaPath) { console.log(`[warn] ${post.id}: due but local media not found (${post.path || post.file}) - skipping.`); continue; }
-      if (!/\.(mp4|mov)$/i.test(mediaPath)) { console.log(`[warn] ${post.id}: not a video file - skipping (this script posts org videos).`); continue; }
+      if (!(picturePost ? LI_PICTURE_RE : /\.(mp4|mov)$/i).test(mediaPath)) { console.log(`[warn] ${post.id}: not a ${picturePost ? 'JPG, PNG or GIF' : 'video'} file - skipping.`); continue; }
       // Fresh-bytes A/V-sync backstop: probe the actual bytes about to upload (not the
       // manifest's stale author-time avSyncOk) - a measured desync is a malformed mux.
       const avBlock = await avSyncBlocker(mediaPath);
@@ -825,7 +866,9 @@ async function cmdPublishDue(args) {
     }
 
     if (args['dry-run']) {
-      if (pollPost) console.log(`[dry] ${post.id}: would create a PUBLISHED poll post for ${author} (${authorLabel}, ${pollOptions(post).length} options).`);
+      if (openMarks(post, 'linkedin').length) console.log(`[dry] ${post.id}: would first look on LinkedIn whether the earlier attempt went live.`);
+      else if (liDocument || picturePost) console.log(`[dry] ${post.id}: would upload ${path.basename(liDocument?.path || mediaPath)} + create a PUBLISHED post for ${author} (${authorLabel}).`);
+      else if (pollPost) console.log(`[dry] ${post.id}: would create a PUBLISHED poll post for ${author} (${authorLabel}, ${pollOptions(post).length} options).`);
       else if (carouselPost) console.log(`[dry] ${post.id}: would upload ${carouselPaths.length} images + create a PUBLISHED multiImage post for ${author} (${authorLabel}).`);
       else console.log(textPost
         ? `[dry] ${post.id}: would create a PUBLISHED text/article post for ${author} (${authorLabel})${post.image ? ` with thumbnail ${post.image}` : ' (no thumbnail)'}${post.description ? ' + card description' : ''}.`
@@ -833,29 +876,41 @@ async function cmdPublishDue(args) {
       continue;
     }
 
-    console.log(`[info] ${post.id}: publishing ${pollPost ? 'poll post' : (carouselPost ? 'multiImage post' : (textPost ? 'text/article post' : 'HD render'))} to ${author} (${authorLabel})...`);
+    console.log(`[info] ${post.id}: publishing ${liDocument ? 'PDF' : picturePost ? 'picture' : pollPost ? 'poll post' : (carouselPost ? 'multiImage post' : (textPost ? 'text/article post' : 'HD render'))} to ${author} (${authorLabel})...`);
     try {
-      // Article-card thumbnail: download the remote hero (post.image) + register it
-      // as a LinkedIn image asset. Fail-soft - on any error the share still posts,
-      // just without a thumbnail.
-      let thumbnailUrn = null;
-      if (textPost && post.image) {
-        try {
-          thumbnailUrn = await uploadArticleThumbnail(post.image, token, author);
-          console.log(`[info]   article thumbnail registered (${thumbnailUrn}).`);
-        } catch (thumbErr) {
-          console.log(`[warn] ${post.id}: thumbnail upload failed (${thumbErr.message}) - posting article share without a thumbnail.`);
-        }
-      }
-      const videoUrn = (textPost || pollPost || carouselPost) ? null : await uploadVideo(mediaPath, token, resolveCoverPath(post, mediaPath), author);
-      // Spec 05: register each carousel slide IN ORDER; a slide failure throws -> the
-      // catch below pushes a structured ok:false row and NO post is created (fail-closed).
-      let imageUrns = null;
-      if (carouselPost) {
-        imageUrns = [];
-        for (const slide of carouselPaths) imageUrns.push(await uploadLocalImage(slide, token, author));
-      }
-      const postUrn = await createPost(post, videoUrn, token, thumbnailUrn, imageUrns);
+      const ctx = { api, token, owner: author };
+      // The answer can get lost (lib/lost-answer.mjs): the next run looks at the page's own posts
+      // first. The posts of a person cannot be read back, so there the owner looks.
+      const postUrn = await sendOnce({
+        abs, post, lane: 'linkedin', idField: 'liPostId', look: isPage(author) ? lookOnPage({ api, token }) : null,
+        send: async (arm) => {
+          // Article-card thumbnail: download the remote hero (post.image) + register it
+          // as a LinkedIn image asset. Fail-soft - on any error the share still posts,
+          // just without a thumbnail.
+          let thumbnailUrn = null;
+          if (textPost && shown.image) {
+            try {
+              thumbnailUrn = await uploadArticleThumbnail(post.image, token, author);
+              console.log(`[info]   article thumbnail registered (${thumbnailUrn}).`);
+            } catch (thumbErr) {
+              console.log(`[warn] ${post.id}: thumbnail upload failed (${thumbErr.message}) - posting article share without a thumbnail.`);
+            }
+          }
+          const videoUrn = (textPost || pollPost || carouselPost || picturePost) ? null : await uploadVideo(mediaPath, token, resolveCoverPath(post, mediaPath), author);
+          // Spec 05: register each carousel slide IN ORDER; a slide failure throws -> the
+          // catch below pushes a structured ok:false row and NO post is created (fail-closed).
+          let imageUrns = null;
+          if (carouselPost) {
+            imageUrns = [];
+            for (const slide of carouselPaths) imageUrns.push(await uploadLocalImage(slide, token, author));
+          }
+          let file = null;
+          if (liDocument) file = { title: liDocument.title, id: await uploadDocument(approvedPdf(liDocument), ctx) };
+          else if (picturePost) file = { id: await uploadPicture(mediaPath, ctx), ...(post.altText ? { altText: String(post.altText).slice(0, LI_ALT_MAX) } : {}) };
+          await arm(lookFor({ author, text: escapeCommentary(laneCaption(shown, 'linkedin')), link: shown.link, mediaIds: [videoUrn, file?.id, ...(imageUrns || [])] }));
+          return createPost(shown, videoUrn, token, thumbnailUrn, imageUrns, file);
+        },
+      });
 
       post.liPostId = postUrn;
       post.status = 'posted';
@@ -884,9 +939,10 @@ async function cmdPublishDue(args) {
         }
       }
     } catch (err) {
-      appendAttempt(post, { ts: new Date().toISOString(), platform: 'linkedin', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300), lateMin, actor: ACTOR });
+      const row = { errorCode: errorCodeOf(err, post), errorMessage: err.message.slice(0, 300) };
+      appendAttempt(post, { ts: new Date().toISOString(), platform: 'linkedin', action: 'publish', ok: false, ...row, lateMin, actor: ACTOR });
       await savePlan(abs, plan, [post.id]);
-      RUN.results.push({ postId: post.id, platform: 'linkedin', action: 'publish', ok: false, errorCode: 'engine_failure', errorMessage: err.message.slice(0, 300) });
+      RUN.results.push({ postId: post.id, platform: 'linkedin', action: 'publish', ok: false, ...row });
       console.error(`[err] ${post.id}: LinkedIn publish failed - ${err.message}`);
       continue;
     }
@@ -1016,10 +1072,9 @@ async function cmdInsights(args) {
     try {
       const { data } = await api('GET', pathname, { token });
       // LinkedIn answers 200 with an EMPTY elements list for a post it has no numbers for (no
-      // activity yet): that is "nothing to count", not a failure. Record zeros, flagged noData.
+      // activity yet): not a failure, and not zeros either. No numbers, flagged noData.
       if (Array.isArray(data.elements) && data.elements.length === 0) {
-        RUN.results.push({ postId: post.id, platform: 'linkedin', action: 'insights', ok: true, id: post.liPostId, noData: true,
-          metrics: { impressions: 0, likes: 0, comments: 0, shares: 0, clicks: 0, reach: 0, engagement: 0 } });
+        RUN.results.push({ postId: post.id, platform: 'linkedin', action: 'insights', ok: true, id: post.liPostId, noData: true, metrics: {} });
         continue;
       }
       const s = data.elements?.[0]?.totalShareStatistics;
@@ -1235,6 +1290,15 @@ async function cmdDiscover() {
   }
 }
 
+// How many follow this account now (lib/follower-count.mjs). Takes no --plan.
+// Only a company page has a number here, not the profile of a person.
+async function cmdFollowers() {
+  await readCounts(RUN, [{
+    platform: 'linkedin', id: orgUrn(), scope: 'rw_organization_admin',
+    count: async () => (await api('GET', `/networkSizes/${encodeURIComponent(orgUrn())}`, { query: { edgeType: 'COMPANY_FOLLOWED_BY_MEMBER' }, token: await ensureFreshToken() })).data?.firstDegreeSize,
+  }]);
+}
+
 const COMMANDS = {
   auth: cmdAuth,
   comments: cmdComments,
@@ -1248,6 +1312,7 @@ const COMMANDS = {
   status: cmdStatus,
   verify: cmdVerify,
   insights: cmdInsights,
+  followers: cmdFollowers,
   demographics: cmdDemographics,
   probe: cmdProbe,
   discover: cmdDiscover,

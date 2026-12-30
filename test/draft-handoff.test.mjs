@@ -193,7 +193,7 @@ function startWpServer() {
       const send = (status, obj) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
       if (req.method === 'GET' && u.pathname === '/wp-json/wp/v2/tags') return send(200, []);
       if (req.method === 'GET' && u.pathname === '/wp-json/wp/v2/categories') return send(200, []);
-      if (req.method === 'POST' && u.pathname === '/wp-json/wp/v2/posts') return send(201, { id: 99, link: 'http://127.0.0.1/?p=99', status: body?.status });
+      if (req.method === 'POST' && /^\/wp-json\/wp\/v2\/posts(\/99)?$/.test(u.pathname)) return send(201, { id: 99, link: 'http://127.0.0.1/?p=99', status: body?.status });
       send(404, {});
     });
   });
@@ -239,7 +239,7 @@ const wpEngine = path.join(REPO, 'scripts', 'wordpress-social.mjs');
     ok(postCall && postCall.body.status === 'draft', 'wordpress live publish-due: the create body carries status=draft, not publish');
   });
 
-  // ===== (5b) publish-due, publishAsDraft unset: byte-identical to today =====
+  // ===== (5b) publish-due, publishAsDraft unset: a draft first, then the call that publishes it =====
   await withWpServer(async ({ WS: WS2, calls }) => {
     const planPath = path.join(WS2, 'plan.json');
     fs.writeFileSync(planPath, JSON.stringify({
@@ -252,8 +252,8 @@ const wpEngine = path.join(REPO, 'scripts', 'wordpress-social.mjs');
     const envelope = envelopeOf(await runLive(wpEngine, WS2, ['publish-due', '--plan', planPath, '--only', 'wplive']));
     const row = envelope.results.find((r) => r.action === 'publish');
     ok(row && row.ok === true && !('draft' in row), 'wordpress live publish-due: publishAsDraft unset -> no draft flag');
-    const postCall = calls.find((c) => c.method === 'POST' && c.pathname === '/wp-json/wp/v2/posts');
-    ok(postCall && postCall.body.status === 'publish', 'wordpress live publish-due: the create body still carries status=publish (default, unaffected)');
+    const wrote = calls.filter((c) => c.method === 'POST' && c.pathname.startsWith('/wp-json/wp/v2/posts'));
+    ok(wrote.length === 2 && wrote[0].body.status === 'draft' && wrote[1].pathname.endsWith('/99') && wrote[1].body.status === 'publish', 'wordpress live publish-due: one draft is made and that same post is published (lib/lost-answer.mjs)');
   });
 
   // ===== (5c) schedule + FUTURE date + publishAsDraft: immediate draft-create,
@@ -290,8 +290,8 @@ const wpEngine = path.join(REPO, 'scripts', 'wordpress-social.mjs');
     const envelope = envelopeOf(await runLive(wpEngine, WS2, ['schedule', '--plan', planPath, '--only', 'wpschedlive']));
     const row = envelope.results.find((r) => r.action === 'schedule-native');
     ok(row && row.ok === true, 'wordpress live schedule: publishAsDraft unset still natively schedules (unaffected)');
-    const postCall = calls.find((c) => c.method === 'POST' && c.pathname === '/wp-json/wp/v2/posts');
-    ok(postCall && postCall.body.status === 'future' && 'date_gmt' in postCall.body, 'wordpress live schedule: the create body carries status=future + date_gmt (default, unaffected)');
+    const wrote = calls.filter((c) => c.method === 'POST' && c.pathname.startsWith('/wp-json/wp/v2/posts'));
+    ok(wrote.length === 2 && wrote[0].body.status === 'draft' && wrote[1].pathname.endsWith('/99') && wrote[1].body.status === 'future' && 'date_gmt' in wrote[1].body, 'wordpress live schedule: one draft is made and that same post gets status=future + date_gmt');
   });
 
   // ===== (5e) approval-still-gates, LIVE: an unapproved publishAsDraft post

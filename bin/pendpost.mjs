@@ -52,6 +52,7 @@ Environment:
   PENDPOST_CLI_STYLE     form of the connect commands pendpost shows: auto
                          (default) | npx | node
   PENDPOST_STDIO_ATTACH  --stdio attaches to a running pendpost: auto (default) | off
+  PENDPOST_AGENT_KEY     --stdio: the key of this agent, from Setup, "Your agent"
   PENDPOST_TOOLSET       which MCP tools tools/list returns: full (default) | core |
                          a comma list of groups and/or tool names
 

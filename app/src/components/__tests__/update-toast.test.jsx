@@ -1,7 +1,7 @@
 import { render, screen, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import UpdateToast, { formatVersion, postDashboardUpdate } from '../UpdateToast.jsx';
+import UpdateToast, { formatVersion, postDashboardUpdate, startUpdate } from '../UpdateToast.jsx';
 import { I18nProvider } from '../../lib/i18n.js';
 import { TooltipProvider } from '../ui/Tooltip.jsx';
 
@@ -119,10 +119,19 @@ describe('UpdateToast: offer', () => {
     expect(screen.getByRole('button', { name: /aktualisieren/i })).toBeInTheDocument();
   });
 
-  it('the same version on a newer commit is "Small improvements ready"', () => {
+  it('a change of the same version never shows a notice', () => {
     status = answer({ target: { version: RUN.version, commit: NEW.commit } });
-    renderToast({}, 'de-CH');
-    expect(screen.getByText('Kleine Verbesserungen bereit')).toBeInTheDocument();
+    const { container } = renderToast();
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('Help and feedback starts it, and the toast then shows the progress', async () => {
+    status = answer({ target: { version: RUN.version, commit: NEW.commit } });
+    const onUpdate = vi.fn(async () => ({ ok: true, started: true, state: 'downloading' }));
+    renderToast({ onUpdate });
+    await act(async () => { startUpdate(); });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/starting the update/i)).toBeInTheDocument();
   });
 
   it('an offer with no target version falls back to the plain sentence', () => {
@@ -138,7 +147,7 @@ describe('UpdateToast: offer', () => {
     expect(formatVersion(null)).toBe(null);
   });
 
-  it('has 44px tap targets, focus rings and a polite live region', () => {
+  it('has 44px tap targets and a polite live region', () => {
     status = answer();
     renderToast();
     const toast = screen.getByRole('status');
@@ -146,13 +155,29 @@ describe('UpdateToast: offer', () => {
     for (const b of screen.getAllByRole('button')) {
       expect(b.className).toMatch(/after:h-11/);
       expect(b.className).toMatch(/after:min-w-11/);
-      expect(b.className).toMatch(/focus-visible:ring-2/);
     }
   });
 });
 
-describe('UpdateToast: dismiss per commit', () => {
-  it('a dismissal survives the next app open for the same commit', async () => {
+describe('UpdateToast: dismiss per version', () => {
+  it('closing it holds for every later commit of that version', async () => {
+    status = answer();
+    const first = renderToast();
+    await userEvent.click(screen.getByRole('button', { name: /dismiss/i }));
+    first.unmount();
+    status = answer({ target: { version: NEW.version, commit: NEWER.commit }, id: NEWER.commit });
+    expect(renderToast().container).toBeEmptyDOMElement();
+  });
+
+  it('closing it in one tab closes it in the other', () => {
+    status = answer();
+    const { container } = renderToast();
+    storage.setItem('pendpost.update.dismissed', JSON.stringify(NEW.version));
+    act(() => { const e = new Event('storage'); e.key = 'pendpost.update.dismissed'; window.dispatchEvent(e); });
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('a dismissal survives the next app open', async () => {
     status = answer();
     const first = renderToast();
     await userEvent.click(screen.getByRole('button', { name: /dismiss/i }));
@@ -162,7 +187,7 @@ describe('UpdateToast: dismiss per commit', () => {
     expect(again.container).toBeEmptyDOMElement();
   });
 
-  it('a newer commit shows the offer again', async () => {
+  it('a newer version shows the offer again', async () => {
     status = answer();
     const first = renderToast();
     await userEvent.click(screen.getByRole('button', { name: /dismiss/i }));

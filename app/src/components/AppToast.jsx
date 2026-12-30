@@ -33,52 +33,71 @@ import InfoTip from './ui/InfoTip.jsx';
 // a bulk or row-menu approve, whose button is gone by the time the engine asks. kind 'ask'
 // gives it the calendar glyph. A toast with a choice stays until it is answered or closed;
 // hideToast() lets the choice close it once answered.
+//
+// `more` (same shape as action) is a second way out beside the Undo: a move that lands on another
+// post's minute offers "Next free slot" and "Undo".
+//
+// `keep`: this notice holds the only Undo of something that has not happened yet (hide, delete a
+// comment). The next notice joins it instead of taking its place, until its own time is up.
 let emit = null;
-export function showToast({ kind = 'success', text, raw = null, action = null, duration = null, choice = null }) {
+let count = 0;
+export function showToast({ kind = 'success', text, raw = null, action = null, more = null, duration = null, choice = null, keep = false }) {
   const shaped = text && typeof text === 'object' && 'text' in text;
   const sentence = shaped ? text.text : text;
   const detail = (shaped ? text.raw : raw) || null;
-  if (emit) emit({ kind, text: sentence, raw: detail, action, duration, choice, key: Date.now() });
+  if (emit) emit({ kind, text: sentence, raw: detail, action, more, duration, choice, keep, key: (count += 1) });
 }
 export function hideToast() {
   if (emit) emit(null);
 }
 
 export default function AppToast() {
-  const t = useT();
-  const [toast, setToast] = useState(null);
+  const [toasts, setToasts] = useState([]);
   useEffect(() => {
-    emit = setToast;
-    return () => { if (emit === setToast) emit = null; };
+    // One notice at a time, plus those that keep an Undo. null (hideToast) closes only the former.
+    const take = (next) => setToasts((now) => [...now.filter((x) => x.keep), ...(next ? [next] : [])]);
+    emit = take;
+    return () => { if (emit === take) emit = null; };
   }, []);
-  // Quiet means it leaves on its own: success after a glance, an error after a
-  // reading pause. A toast carrying a raw line (the "?") stays until closed. A 'progress' notice is the
-  // exception - an in-flight action (a YouTube upload can run many seconds) keeps
-  // its notice until the OUTCOME toast replaces it, so the click never reads as
-  // dead air. It carries a spinner and never auto-dismisses.
-  useEffect(() => {
-    if (!toast || toast.kind === 'progress' || toast.raw || toast.choice) return undefined;
-    const id = setTimeout(() => setToast(null), toast.duration || (toast.kind === 'error' ? 8000 : 4000));
-    return () => clearTimeout(id);
-  }, [toast]);
   // While a toast shows, its height rides --pp-toast-h on <html>, so a list can keep its last
   // row's ⋯ clear of it (planner bulk round 2).
   const boxRef = useRef(null);
   useLayoutEffect(() => {
     const root = document.documentElement;
-    if (!toast || !boxRef.current) { root.style.removeProperty('--pp-toast-h'); return undefined; }
+    if (!toasts.length || !boxRef.current) { root.style.removeProperty('--pp-toast-h'); return undefined; }
     root.style.setProperty('--pp-toast-h', `${boxRef.current.offsetHeight + 24}px`);
     return () => root.style.removeProperty('--pp-toast-h');
+  }, [toasts]);
+  if (!toasts.length) return null;
+  return (
+    <div ref={boxRef} className="pointer-events-none fixed bottom-4 right-4 z-50 flex max-w-sm flex-col items-end gap-2">
+      {toasts.map((toast) => <Notice key={toast.key} toast={toast} onClose={() => setToasts((now) => now.filter((x) => x !== toast))} />)}
+    </div>
+  );
+}
+
+function Notice({ toast, onClose }) {
+  const t = useT();
+  // Quiet means it leaves on its own: success after a glance, an error after a
+  // reading pause. A toast carrying a raw line (the "?") stays until closed. A 'progress' notice is the
+  // exception - an in-flight action (a YouTube upload can run many seconds) keeps
+  // its notice until the OUTCOME toast replaces it, so the click never reads as
+  // dead air. It carries a spinner and never auto-dismisses.
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    if (toast.kind === 'progress' || toast.raw || toast.choice) return undefined;
+    const id = setTimeout(() => close.current(), toast.duration || (toast.kind === 'error' ? 8000 : 4000));
+    return () => clearTimeout(id);
   }, [toast]);
-  if (!toast) return null;
   const isError = toast.kind === 'error';
   const isProgress = toast.kind === 'progress';
   return (
-    <div ref={boxRef} data-app-toast="" className="glass-panel fixed bottom-4 right-4 z-50 flex max-w-sm items-center gap-2.5 rounded-2xl px-3.5 py-2.5 shadow-lg">
+    <div data-app-toast="" className="glass-panel pointer-events-auto flex max-w-full items-center gap-2.5 rounded-2xl px-3.5 py-2.5 shadow-lg">
       <div
         role={isError ? 'alert' : 'status'}
         aria-live={isError ? 'assertive' : 'polite'}
-        className="flex min-w-0 flex-1 items-center gap-2.5"
+        className={`flex min-w-0 flex-1 items-center gap-2.5 ${toast.more && toast.action ? 'max-sm:flex-wrap' : ''}`}
       >
         {isProgress
           ? <Loader2 size={15} className="shrink-0 animate-spin text-brand motion-reduce:animate-none dark:text-brand-light" aria-hidden="true" />
@@ -87,18 +106,19 @@ export default function AppToast() {
           : isError
             ? <AlertTriangle size={15} className="shrink-0 text-red-600 dark:text-red-300" aria-hidden="true" />
             : <CheckCircle2 size={15} className="shrink-0 text-brand dark:text-brand-light" aria-hidden="true" />}
-        <span className="min-w-0 flex-1 text-xs font-bold">{toast.text}</span>
+        <span className={`min-w-0 flex-1 text-xs font-bold ${toast.more && toast.action ? 'max-sm:basis-[calc(100%-2.5rem)]' : ''}`}>{toast.text}</span>
         {toast.choice ? <span className="shrink-0">{toast.choice}</span> : null}
-        {toast.action ? (
+        {[toast.more, toast.action].filter(Boolean).map((way) => (
           <button
+            key={way.label}
             type="button"
-            onClick={() => { setToast(null); toast.action.onClick(); }}
+            onClick={() => { onClose(); way.onClick(); }}
             // The toast stays compact; TAP_TARGET gives the Undo its 44px hit area invisibly.
-            className={`shrink-0 rounded-lg px-1.5 py-0.5 text-xs font-bold text-brand underline-offset-2 transition hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light ${TAP_TARGET}`}
+            className={`shrink-0 rounded-lg px-1.5 py-0.5 text-xs font-bold text-brand underline-offset-2 transition hover:underline dark:text-brand-light ${TAP_TARGET}`}
           >
-            {toast.action.label}
+            {way.label}
           </button>
-        ) : null}
+        ))}
       </div>
       {/* Outside the live region on purpose. px-2 keeps the "?"'s 44px box (16px past each
           side of the glyph) clear of the action before it and the close button's box after it. */}
@@ -109,9 +129,9 @@ export default function AppToast() {
       ) : null}
       <button
         type="button"
-        onClick={() => setToast(null)}
+        onClick={onClose}
         aria-label={t('app.action.close')}
-        className={`shrink-0 rounded-lg p-1 text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200 ${TAP_TARGET}`}
+        className={`shrink-0 rounded-lg p-1 text-zinc-500 transition hover:bg-zinc-200/60 hover:text-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-700/60 dark:hover:text-zinc-200 ${TAP_TARGET}`}
       >
         <X size={13} aria-hidden="true" />
       </button>

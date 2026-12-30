@@ -37,7 +37,7 @@ export default function LinkCaptureRow({ value, onChange, onSave, saving = false
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label={inputLabel ? undefined : placeholder}
-        className={`w-44 rounded-lg border-0 px-2 py-1 text-xs ${FIELD_SURFACE} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand`}
+        className={`w-44 rounded-lg border-0 px-2 py-1 text-xs ${FIELD_SURFACE}`}
       />
       <button
         type="button"

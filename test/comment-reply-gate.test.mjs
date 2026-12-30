@@ -95,6 +95,15 @@ try {
   const ownerBare = await replyToComment({ campaign: 'c', postId: 'p1', commentId: 'ig_1', text: 'thanks for the note', actor: 'owner' });
   ok(ownerBare.ok === true && ownerBare.platform === 'meta', 'replyToComment as actor owner still executes WITHOUT confirm (GUI unchanged)');
 
+  // An answer takes its comment off "Replies to you", whoever sent it and from wherever.
+  const { loadState } = await import('../lib/state.mjs');
+  ok(loadState().comments.seen.some((s) => s.key === 'meta:p1:ig_1') && loadState().comments.items.length === 0, 'without a list (monitoring never ran) the answer is remembered, so the first check does not bring the comment in as waiting');
+  const waiting = (commentId) => ({ lane: 'meta', campaign: 'c', postId: 'p1', commentId, platform: 'instagram', text: 'hi', author: 'fan' });
+  loadState().comments = { items: [waiting('ig_1'), waiting('ig_2')], seen: [], lastSweep: '2026-01-01T00:00:00Z' };
+  await replyToComment({ campaign: 'c', postId: 'p1', commentId: 'ig_1', text: 'hello there', actor: 'agent:claude', confirm: true });
+  ok(loadState().comments.items.map((i) => i.commentId).join() === 'ig_2', 'an answered comment leaves the list, the others stay');
+  ok(loadState().comments.seen.some((s) => s.key === 'meta:p1:ig_1' && s.reason === 'replied' && s.actor === 'agent:claude'), 'it is kept as replied, with who answered');
+
   // ===== (d) reply_to_review: the exact same gate =====
   const revAgentBare = await replyToReview({ reviewId: rid, text: 'thanks so much', actor: 'agent:claude' });
   ok(revAgentBare.ok !== true && revAgentBare.code === 'needs_confirm', 'replyToReview refuses a non-owner actor without confirm (needs_confirm)');
@@ -103,6 +112,17 @@ try {
   ok(revAgentConfirmed.ok === true && revAgentConfirmed.reviewId === rid, 'replyToReview with confirm:true executes for a non-owner actor (ok:true)');
   const revOwnerBare = await replyToReview({ reviewId: rid, text: 'thanks so much', actor: 'owner' });
   ok(revOwnerBare.ok === true && revOwnerBare.platform === 'gbp', 'replyToReview as actor owner still executes WITHOUT confirm (GUI unchanged)');
+
+  // An answer engine stopped by its time limit may already have posted: never a plain failure.
+  const { execScript, noReplyEnvelope } = await import('../lib/writes.mjs');
+  const slow = path.join(WS, 'slow.mjs');
+  fs.writeFileSync(slow, 'setTimeout(() => {}, 20000);');
+  const late = await execScript(slow, ['reply'], 300);
+  ok(late.envelope === null && noReplyEnvelope(late.err, late.stderrTail, 'x').code === 'reply_unconfirmed', 'a time limit reads as reply_unconfirmed');
+  fs.writeFileSync(slow, 'process.exit(3);');
+  const dead = await execScript(slow, ['reply'], 5000);
+  ok(noReplyEnvelope(dead.err, dead.stderrTail, 'x').code === 'reply_unconfirmed', 'an engine that ended without a word may have sent it: unconfirmed, never a plain failure');
+  ok(noReplyEnvelope({ code: 'ENOENT' }, '', 'x').code === 'engine_failure', 'an engine that never started stays engine_failure');
 
   // ===== MCP face: schema + description state the gate =====
   const { TOOLS, handleMcp } = await import('../lib/mcp.mjs');

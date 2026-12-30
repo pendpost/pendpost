@@ -26,6 +26,17 @@ vi.mock('../../lib/api.js', async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, ...api };
 });
+// The server says where the posts would go (lib/planner-faces.mjs); here it moves by the asked days.
+const slots = vi.hoisted(() => ({ getMoveTargets: vi.fn() }));
+vi.mock('../../lib/slots.js', async (importOriginal) => ({ ...await importOriginal(), ...slots }));
+const byDays = (posts) => async ({ posts: keys, mode, days = 1 }) => ({
+  ok: true, skipped: [], spread: 0,
+  moves: keys.map((k) => posts.find((p) => p.id === k.postId)).map((p) => {
+    const d = new Date(p.scheduledAt);
+    d.setDate(d.getDate() + (mode === 'days' ? days : 1));
+    return { campaign: p.campaign, postId: p.id, from: p.scheduledAt, scheduledAt: d.toISOString() };
+  }),
+});
 vi.mock('../../lib/agentFix.js', async (importOriginal) => {
   const actual = await importOriginal();
   return { ...actual, useAgentFixes: () => ({ data: undefined }) };
@@ -437,15 +448,14 @@ describe('bulk move (S3, S3e)', () => {
     const user = userEvent.setup();
     const a = mk('a');
     const b = mk('b');
+    slots.getMoveTargets.mockImplementation(byDays([a, b]));
     renderList([a, b]);
     await user.click(boxOf('Post a'));
     await user.click(boxOf('Post b'));
     expect(glyph('move')).toHaveAccessibleName('Move 2');
     await user.click(glyph('move'));
-    const days = await screen.findByRole('spinbutton', { name: 'Number of days' });
-    await user.clear(days);
-    await user.type(days, '2');
-    await user.click(screen.getByRole('button', { name: 'Move 2 posts' }));
+    await user.click(await screen.findByRole('button', { name: 'One day more' }));
+    await user.click(screen.getByRole('button', { name: 'Move by days' }));
     await waitFor(() => expect(api.reschedulePost).toHaveBeenCalledTimes(2));
     const [, , iso] = api.reschedulePost.mock.calls[0];
     const from = new Date(a.scheduledAt);
@@ -463,15 +473,17 @@ describe('bulk move (S3, S3e)', () => {
     const user = userEvent.setup();
     const held = Object.assign(new Error('needs confirm'), { code: 'needs_confirm', error: 'publish_unconfirmed' });
     api.reschedulePost.mockImplementation((_c, id, _iso, confirm) => (id === 'b' && !confirm ? Promise.reject(held) : Promise.resolve({ ok: true })));
-    renderList([mk('a'), mk('b')]);
+    const both = [mk('a'), mk('b')];
+    slots.getMoveTargets.mockImplementation(byDays(both));
+    renderList(both);
     await user.click(boxOf('Post a'));
     await user.click(boxOf('Post b'));
     await user.click(glyph('move'));
-    await user.click(await screen.findByRole('button', { name: 'Move 2 posts' }));
+    await user.click(await screen.findByRole('button', { name: 'Move by days' }));
     const dialog = await screen.findByRole('dialog');
-    expect(dialog.textContent).toMatch(/Facebook never confirmed/);
+    expect(dialog.textContent).toMatch(/Nobody could confirm/);
     await user.click(within(dialog).getByRole('button', { name: /cancel/i }));
-    expect(await screen.findByText('1 post moved. 1 not moved: Post b not confirmed')).toBeInTheDocument();
+    expect(await screen.findByText(/^Moved to .+\. 1 not moved: Post b not confirmed$/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
     expect(api.reschedulePost).toHaveBeenCalledTimes(2); // a, then b's first try only
   });

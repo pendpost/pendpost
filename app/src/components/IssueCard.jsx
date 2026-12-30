@@ -114,7 +114,7 @@ export default function IssueCard({ post, issue, onNavigate, onEdit, onDiscard, 
             href={portalUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-0.5 rounded text-[11px] font-bold text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand dark:text-brand-light"
+            className="inline-flex items-center gap-0.5 rounded text-[11px] font-bold text-brand hover:underline dark:text-brand-light"
           >
             <ExternalLink size={11} aria-hidden="true" /> {t('action.topUpCredits')}
           </a>
